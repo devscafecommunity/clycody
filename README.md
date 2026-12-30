@@ -108,12 +108,16 @@ All settings: [docs/config.md](docs/config.md).
 | `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
 | `Ctrl+Shift+E` / `Ctrl+E` | Focus explorer / editor |
 | `Ctrl+\` (or `Alt+Shift+D`) / `Alt+Shift+H` | Split right / down |
-| `Alt+Arrows` | Move focus between panes (left of the first pane = explorer) |
+| `Alt+Arrows` | Move focus between panes (left of the first pane = explorer, below the last = bottom panel) |
 | `Ctrl+W`, `Ctrl+PgUp/PgDn` | Close tab, previous/next tab |
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo (typing is grouped per word) |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut (whole line without a selection) / paste — also sets the system clipboard via OSC 52 |
 | `Ctrl+A`, `Ctrl+Shift+K` | Select all, delete line |
 | `F8` / `Shift+F8` | Next / previous problem |
+| `F12` (or `Ctrl+click`) / `Shift+F12` | Go to definition / find all references (needs a language server) |
+| `Alt+I` | Type and documentation at the cursor (`PgUp`/`PgDn` scroll, `Esc` closes) |
+| `Alt+-` | Go back to where the last jump started |
+| `Ctrl+Shift+M` | Show and focus the problems panel (arrows, `Enter`; `Esc` returns to the editor) |
 | `Ctrl+Q` | Quit (asks again if there are unsaved files) |
 
 Mouse: click tabs (middle-click or `×` closes), drag split dividers and dock borders, click to place

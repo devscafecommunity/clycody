@@ -25,12 +25,16 @@ are optional, never required.
 | Split/Tab | `Alt+Arrow` | `focus.direction` |
 | Editor | `Ctrl+Z` / `Ctrl+Shift+Z` | `edit.undo` / `edit.redo` |
 | Editor | `F12` / `Shift+F12` | `lsp.goto_def` / `lsp.refs` |
+| Editor | `Alt+I` | `lsp.hover` |
+| Global | `Alt+-` | `nav.back` |
+| Global | `Ctrl+Shift+M` | `panel.problems` |
 | Diff review | `Alt+]` / `Alt+[` | `diff.next_hunk` / `diff.prev_hunk` |
 | Diff review | `Alt+A` / `Alt+R` | `diff.accept_hunk` / `diff.reject_hunk` |
 
 ## Mouse (SGR 1006)
 
 - Left click tab → focus pane + switch tab; middle click closes; `x` closes with dirty guard.
+- `Ctrl+click` in the editor → go to definition; click a bottom panel tab → switch list.
 - Drag split divider / dock handle → resize (clamped).
 - Click fold gutter → toggle fold without moving the cursor.
 - Wheel → scroll hovered pane; `Shift+Wheel` → horizontal / tab strip.

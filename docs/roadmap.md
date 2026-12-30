@@ -22,10 +22,8 @@ Cargo workspace, crate boundaries, design docs, CI. (#1)
 Suggested order. Earlier items unblock later ones.
 
 1. ✅ **Config layering + hot reload**: see [config.md](config.md). Lives in `clycody-config`.
-2. **Go to definition / references, hover, completion** in `clycody-lsp/src/client.rs`.
-   - Add request/response with ids (the session has only notifications today) and an `LspCommand::Request { id, kind }` → `LspEvent::Response`.
-   - Actions: `lsp.goto_def` (F12), `lsp.refs` (Shift+F12, results in the bottom dock), hover popup, completion popup (overlay in the `HitMap` like the palette).
-   - Switch to incremental `didChange` (ranges in the negotiated position encoding).
+2. ✅ **Go to definition, references, hover**: requests in `clycody-lsp/src/requests.rs`, UI in `clycody-tui/src/nav.rs`.
+   - Next: **completion** (popup overlay like the hover one; a new `RequestKind`) and incremental `didChange` (ranges in the negotiated position encoding).
 3. **Folding (AST + indent)**: `FoldState` and its projection already exist in `clycody-core/src/fold.rs`.
    - Produce `FoldRegion`s from tree-sitter (block nodes per language) with an indent fallback.
    - Render via `FoldState::visible_lines`, add a fold gutter `HitTarget`, and add fold actions plus the `editor.fold_mode` config.
@@ -36,7 +34,8 @@ Suggested order. Earlier items unblock later ones.
 Also planned for Phase 2:
 
 - [x] Unified diagnostics panel (#6)
-- [ ] Go to definition / references, hover, completion
+- [x] Go to definition / references, hover, go back (`Alt+-`)
+- [ ] Completion
 - [ ] Folding (AST + indent)
 - [x] Config layering + hot reload, keymap overrides
 - [ ] Full command palette (`>`, `@`, `:`)

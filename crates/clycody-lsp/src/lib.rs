@@ -4,6 +4,7 @@
 //! - [`client`]: one server session (initialize, document sync, diagnostics,
 //!   replies to server requests, shutdown), generic over the transport so tests
 //!   run against an in-process fake server.
+//! - [`requests`]: questions about a position (definition, references, hover).
 //! - [`manager`]: owns a tokio runtime and starts one server per language on
 //!   first use. Events are delivered through a callback, so the UI thread
 //!   never blocks on I/O.
@@ -13,11 +14,13 @@
 
 pub mod client;
 pub mod manager;
+pub mod requests;
 pub mod transport;
 
 use std::path::{Path, PathBuf};
 
 pub use manager::LspManager;
+pub use requests::{Location, Reply, Request, RequestKind};
 
 /// How `Position::character` counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -120,6 +123,9 @@ pub enum LspCommand {
         /// File.
         path: PathBuf,
     },
+    /// Ask about a position. Always answered by [`LspEvent::Response`] while
+    /// the server lives.
+    Request(Request),
 }
 
 /// Messages from servers.
@@ -144,6 +150,13 @@ pub enum LspEvent {
         diagnostics: Vec<Diagnostic>,
         /// Encoding of `character` offsets.
         encoding: PositionEncoding,
+    },
+    /// Reply to an [`LspCommand::Request`].
+    Response {
+        /// [`Request::id`].
+        id: u64,
+        /// Reply, or a message explaining the failure.
+        result: Result<Reply, String>,
     },
     /// Progress or log text worth showing in the status bar.
     Status {
@@ -260,6 +273,17 @@ pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(s))
 }
 
+/// Column in `enc` units of char column `col` in `line`: the inverse of
+/// [`col_to_char`].
+pub fn char_to_col(line: &str, col: usize, enc: PositionEncoding) -> u32 {
+    let units = |c: char| match enc {
+        PositionEncoding::Utf32 => 1,
+        PositionEncoding::Utf8 => c.len_utf8(),
+        PositionEncoding::Utf16 => c.len_utf16(),
+    };
+    line.chars().take(col).map(units).sum::<usize>() as u32
+}
+
 /// Char column of `col` (in `enc` units) within `line`, clamped to the line.
 pub fn col_to_char(line: &str, col: u32, enc: PositionEncoding) -> usize {
     let col = col as usize;
@@ -321,6 +345,15 @@ mod tests {
             2,
             "emoji is 4 bytes"
         );
+        for enc in [
+            PositionEncoding::Utf8,
+            PositionEncoding::Utf16,
+            PositionEncoding::Utf32,
+        ] {
+            for col in 0..=5 {
+                assert_eq!(col_to_char(line, char_to_col(line, col, enc), enc), col);
+            }
+        }
         assert_eq!(col_to_char(line, 99, PositionEncoding::Utf16), 5);
         assert_eq!(col_to_char(line, 99, PositionEncoding::Utf32), 5);
         assert_eq!(col_to_char(line, 99, PositionEncoding::Utf8), 5);
