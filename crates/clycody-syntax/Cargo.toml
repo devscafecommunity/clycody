@@ -1,6 +1,6 @@
 [package]
 name = "clycody-syntax"
-description = "tree-sitter integration"
+description = "tree-sitter integration for clycody: parsing, highlight spans, fold regions"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,28 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 
+[features]
+default = ["lang-rust", "lang-python", "lang-javascript", "lang-typescript", "lang-json", "lang-toml", "lang-bash"]
+lang-rust = ["dep:tree-sitter-rust"]
+lang-python = ["dep:tree-sitter-python"]
+lang-javascript = ["dep:tree-sitter-javascript"]
+lang-typescript = ["dep:tree-sitter-typescript", "lang-javascript"]
+lang-json = ["dep:tree-sitter-json"]
+lang-toml = ["dep:tree-sitter-toml-ng"]
+lang-bash = ["dep:tree-sitter-bash"]
+
 [dependencies]
 clycody-core.workspace = true
+ropey.workspace = true
+tree-sitter.workspace = true
+streaming-iterator.workspace = true
+tree-sitter-rust = { workspace = true, optional = true }
+tree-sitter-python = { workspace = true, optional = true }
+tree-sitter-javascript = { workspace = true, optional = true }
+tree-sitter-typescript = { workspace = true, optional = true }
+tree-sitter-json = { workspace = true, optional = true }
+tree-sitter-toml-ng = { workspace = true, optional = true }
+tree-sitter-bash = { workspace = true, optional = true }
 
 [lints]
 workspace = true

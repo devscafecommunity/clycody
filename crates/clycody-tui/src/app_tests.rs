@@ -512,3 +512,41 @@ fn palette_mouse_and_status_expiry() {
     assert!(!a.tick(std::time::Instant::now()));
     assert!(a.tick(std::time::Instant::now() + std::time::Duration::from_secs(6)));
 }
+
+#[test]
+fn syntax_highlighting_renders_and_follows_edits() {
+    use crate::theme;
+    use clycody_syntax::Highlight;
+    let (mut a, d) = app("syntax");
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    let fg_at = |a: &mut App, x: u16, y: u16| {
+        let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
+        t.draw(|f| {
+            a.prepare(Rect::new(0, 0, W, H));
+            view::render(f, a);
+        })
+        .unwrap();
+        t.backend().buffer()[(x, y)].fg
+    };
+    let body = a.frame.panes[0].body;
+    let x0 = body.x + 5; // gutter for a short file
+    let row: String = screen(&mut a)[1]
+        .chars()
+        .skip(x0 as usize)
+        .take(2)
+        .collect();
+    assert_eq!(row, "fn");
+    let kw = theme::syntax(Highlight::Keyword).fg.unwrap();
+    assert_eq!(fg_at(&mut a, x0, body.y), kw, "`fn` is a keyword");
+    assert!(screen(&mut a)[H as usize - 1].contains("Rust"));
+    // Turn line 1 into a comment: the incremental tree must follow.
+    key(&mut a, "ctrl+home");
+    typ(&mut a, "// ");
+    let comment = theme::syntax(Highlight::Comment).fg.unwrap();
+    assert_eq!(fg_at(&mut a, x0 + 3, body.y), comment);
+    key(&mut a, "ctrl+z");
+    key(&mut a, "ctrl+z");
+    assert_eq!(fg_at(&mut a, x0, body.y), kw, "undo re-parses from scratch");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    assert!(screen(&mut a)[H as usize - 1].contains("Plain Text"));
+}

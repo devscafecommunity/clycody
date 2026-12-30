@@ -7,7 +7,6 @@
 // Not wired yet; keeps the crate graph from the architecture doc.
 use clycody_agent as _;
 use clycody_lsp as _;
-use clycody_syntax as _;
 
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};

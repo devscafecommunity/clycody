@@ -5,7 +5,7 @@ keyboard *and* mouse, LSP + tree-sitter, and native local coding agents — with
 and without Vim's modal learning curve on day one.
 
 > Status: **Phase 1 in progress** — a working editor: explorer, tabs, splits, palette, mouse,
-> undo/redo, save. Syntax highlighting and LSP are next (see the [roadmap](docs/roadmap.md)).
+> undo/redo, save, tree-sitter highlighting. LSP diagnostics are next (see the [roadmap](docs/roadmap.md)).
 
 ## Goals
 
@@ -49,6 +49,13 @@ cargo build --release
 ./target/release/clycody src/main.rs
 cargo test --workspace
 ```
+
+## Syntax highlighting
+
+tree-sitter grammars compiled in by default: Rust, Python, JavaScript/JSX, TypeScript/TSX, JSON,
+TOML, Bash. Each is a Cargo feature of `clycody-syntax` (`lang-rust`, `lang-python`, …), so a
+minimal build can drop them. Parsing is incremental on edits and only the visible lines are
+highlighted each frame.
 
 ## Keys (default `cua` preset)
 

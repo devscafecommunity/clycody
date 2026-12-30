@@ -12,7 +12,7 @@ Cargo workspace, crate boundaries, design docs, CI.
 - [x] `clycody-layout`: split tree, tabs, docks, hit-map, cua keymap, palette model + fuzzy ranking
 - [x] `clycody-tui`: terminal guard, reader thread, frame-paced loop, keyboard + SGR mouse
 - [x] File explorer dock (gitignore-aware), fuzzy file palette + command palette + go to line
-- [ ] tree-sitter highlighting for one language
+- [x] tree-sitter highlighting (Rust, Python, JS/JSX, TS/TSX, JSON, TOML, Bash; incremental, visible range only)
 - [ ] One LSP (rust-analyzer): diagnostics
 
 ## Phase 2 — Daily driver

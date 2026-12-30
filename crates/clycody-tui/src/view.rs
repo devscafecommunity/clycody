@@ -117,6 +117,19 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     };
     let gutter = editor::gutter_width(text.len_lines());
     let cursor_line = text.char_to_line(view.sel.head);
+    // Highlights for the visible lines only.
+    let first = text.line_to_char(view.scroll_line);
+    let last_line = view.scroll_line + body.h as usize;
+    let last = if last_line < text.len_lines() {
+        text.line_to_char(last_line)
+    } else {
+        text.len_chars()
+    };
+    let hl = match app.syntax.get(&doc) {
+        Some(s) => s.syntax.highlights(text.rope(), first..last),
+        None => Vec::new(),
+    };
+    let hl = Highlights { first, kinds: &hl };
     for row in 0..body.h {
         let line = view.scroll_line + row as usize;
         if line >= text.len_lines() {
@@ -130,7 +143,31 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             theme::dim()
         };
         put(buf, body.x, y, body.right(), &nr, nr_style);
-        draw_line(buf, app, text, view, line, body.x + gutter, y, body.right());
+        draw_line(
+            buf,
+            app,
+            text,
+            view,
+            &hl,
+            line,
+            body.x + gutter,
+            y,
+            body.right(),
+        );
+    }
+}
+
+/// Highlight kinds for chars starting at `first`.
+struct Highlights<'a> {
+    first: usize,
+    kinds: &'a [Option<clycody_syntax::Highlight>],
+}
+
+impl Highlights<'_> {
+    fn style(&self, pos: usize) -> Style {
+        pos.checked_sub(self.first)
+            .and_then(|i| self.kinds.get(i).copied().flatten())
+            .map_or_else(theme::text, theme::syntax)
     }
 }
 
@@ -140,6 +177,7 @@ fn draw_line(
     app: &App,
     text: &DocumentBuffer,
     view: &View,
+    hl: &Highlights<'_>,
     line: usize,
     x0: u16,
     y: u16,
@@ -153,10 +191,11 @@ fn draw_line(
     let mut last_x = x0;
     for (i, c) in content.chars().enumerate() {
         let w = editor::char_width(c, d, tab_w);
+        let style = hl.style(start + i);
         let style = if !sel.is_empty() && (sel.start..sel.end).contains(&(start + i)) {
-            theme::selection()
+            style.patch(theme::selection())
         } else {
-            theme::text()
+            style
         };
         if d >= view.scroll_col {
             let x = x0 as usize + d - view.scroll_col;
@@ -313,7 +352,12 @@ fn draw_status(buf: &mut Buffer, app: &App) {
                 clycody_core::LineEnding::Lf => "LF",
                 clycody_core::LineEnding::Crlf => "CRLF",
             };
-            right.push_str(&format!("Ln {}, Col {}  {eol}  UTF-8  ", l + 1, c + 1));
+            let lang = app.lang(doc).map_or("Plain Text", |l| l.name());
+            right.push_str(&format!(
+                "Ln {}, Col {}  {eol}  UTF-8  {lang}  ",
+                l + 1,
+                c + 1
+            ));
         }
     }
     right.push_str("cua ");

@@ -1,6 +1,7 @@
 //! Colours. Backgrounds use the terminal default so user themes show through;
 //! accents use the 256-colour palette for broad terminal support.
 
+use clycody_syntax::Highlight;
 use ratatui::style::{Color, Modifier, Style};
 
 /// Default text.
@@ -95,4 +96,24 @@ pub fn overlay() -> Style {
     Style::default()
         .fg(Color::Indexed(252))
         .bg(Color::Indexed(236))
+}
+
+/// Syntax colours (256-colour palette, dark-terminal friendly).
+pub fn syntax(h: Highlight) -> Style {
+    let fg = |c| Style::default().fg(Color::Indexed(c));
+    match h {
+        Highlight::Keyword => fg(176),
+        Highlight::Function => fg(222),
+        Highlight::Macro => fg(80),
+        Highlight::Type => fg(79),
+        Highlight::String => fg(173),
+        Highlight::Escape => fg(215),
+        Highlight::Number => fg(151),
+        Highlight::Constant | Highlight::Builtin | Highlight::Tag => fg(75),
+        Highlight::Comment => fg(65).add_modifier(Modifier::ITALIC),
+        Highlight::Property | Highlight::Label => fg(117),
+        Highlight::Operator => fg(252),
+        Highlight::Punctuation => fg(248),
+        Highlight::Attribute => fg(180),
+    }
 }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use clycody_core::ops::Change;
-use clycody_core::{DocId, DocumentBuffer, Edit, EditSource, Selection};
+use clycody_core::{DocId, DocVersion, DocumentBuffer, Edit, EditSource, Selection};
 use clycody_layout::frame::{self, LayoutConfig, TabInfo};
 use clycody_layout::palette::{self, Mode, Palette};
 use clycody_layout::tree::{Divider, ratio_at};
@@ -14,6 +14,8 @@ use clycody_layout::{
     Action, Axis, Direction, DockSide, FrameLayout, HitTarget, Key, Keymap, PaneId, Rect, Scope,
     TabContent, TabId, Workspace,
 };
+
+use clycody_syntax::{Lang, Syntax};
 
 use crate::clipboard;
 use crate::editor::{self, EditorConfig, EditorKey, View};
@@ -94,6 +96,15 @@ enum Drag {
     Select { pane: PaneId, tab: TabId },
 }
 
+/// Syntax state of one document.
+#[derive(Debug)]
+pub struct DocSyntax {
+    /// Parser and tree.
+    pub syntax: Syntax,
+    /// Document version the tree matches.
+    pub parsed: Option<DocVersion>,
+}
+
 const STATUS_TTL: Duration = Duration::from_secs(5);
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 const PALETTE_ROWS: usize = 12;
@@ -108,6 +119,8 @@ pub struct App {
     pub docs: BTreeMap<DocId, DocumentBuffer>,
     /// View state per tab.
     pub views: HashMap<TabId, View>,
+    /// Syntax trees per document (languages with a grammar only).
+    pub syntax: HashMap<DocId, DocSyntax>,
     /// Key bindings.
     pub keymap: Keymap,
     /// Editor settings.
@@ -150,6 +163,7 @@ impl App {
             ws: Workspace::new(),
             docs: BTreeMap::new(),
             views: HashMap::new(),
+            syntax: HashMap::new(),
             keymap: Keymap::cua(),
             cfg: EditorConfig::default(),
             layout_cfg: LayoutConfig::default(),
@@ -206,6 +220,11 @@ impl App {
                 .to_string(),
             None => "untitled".into(),
         }
+    }
+
+    /// Language of a document, if highlighted.
+    pub fn lang(&self, doc: DocId) -> Option<Lang> {
+        self.syntax.get(&doc).map(|s| s.syntax.lang())
     }
 
     fn dirty_docs(&self) -> Vec<DocId> {
@@ -283,6 +302,15 @@ impl App {
                     .map_err(|e| format!("{}: {e}", abs.display()))?;
                 self.next_doc += 1;
                 self.docs.insert(id, buf);
+                if let Some(syntax) = Lang::from_path(&canon).and_then(Syntax::new) {
+                    self.syntax.insert(
+                        id,
+                        DocSyntax {
+                            syntax,
+                            parsed: None,
+                        },
+                    );
+                }
                 id
             }
         };
@@ -339,6 +367,7 @@ impl App {
         self.views.remove(&tab);
         if !shared {
             self.docs.remove(&doc);
+            self.syntax.remove(&doc);
         }
     }
 
@@ -348,15 +377,27 @@ impl App {
         let Some(buf) = self.docs.get_mut(&doc) else {
             return;
         };
-        let edits = change.edits.clone();
+        // The buffer normalizes CRLF; do it up front so tree-sitter sees the same bytes.
+        let edits: Vec<Edit> = change
+            .edits
+            .into_iter()
+            .map(|e| Edit {
+                text: e.text.replace("\r\n", "\n"),
+                ..e
+            })
+            .collect();
+        let before = buf.rope().clone();
         let res = if typing {
-            buf.apply_typing(EditSource::User, change.edits)
+            buf.apply_typing(EditSource::User, edits.clone())
         } else {
-            buf.apply(EditSource::User, change.edits)
+            buf.apply(EditSource::User, edits.clone())
         };
         if let Err(e) = res {
             self.warn(format!("Edit rejected: {e}"));
             return;
+        }
+        if let Some(s) = self.syntax.get_mut(&doc) {
+            s.syntax.edit(&clycody_syntax::input_edits(&before, &edits));
         }
         let others: Vec<TabId> = self
             .ws
@@ -527,6 +568,10 @@ impl App {
                 } else {
                     buf.redo()
                 };
+                if let Some(s) = self.syntax.get_mut(&doc) {
+                    s.syntax.invalidate();
+                    s.parsed = None;
+                }
                 match r {
                     Some(r) => self.set_selection(tab, Selection::point(r.cursor)),
                     None => self.info(if action == Action::EditUndo {
@@ -1048,6 +1093,14 @@ impl App {
                 continue;
             };
             let buf = &self.docs[&doc];
+            if let Some(s) = self
+                .syntax
+                .get_mut(&doc)
+                .filter(|s| s.parsed != Some(buf.version()))
+            {
+                s.syntax.parse(buf.rope());
+                s.parsed = Some(buf.version());
+            }
             let view = self.views.entry(tab).or_default();
             view.sel = view.sel.clamp(buf);
             view.scroll_line = view.scroll_line.min(buf.len_lines().saturating_sub(1));
