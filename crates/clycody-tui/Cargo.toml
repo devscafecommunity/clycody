@@ -1,0 +1,18 @@
+[package]
+name = "clycody-tui"
+description = "ratatui + crossterm frontend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+clycody-core.workspace = true
+clycody-layout.workspace = true
+ratatui.workspace = true
+crossterm.workspace = true
+
+[lints]
+workspace = true

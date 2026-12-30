@@ -1,0 +1,24 @@
+[package]
+name = "clycody-cli"
+description = "clycody binary: arg parsing, config merge, workspace trust, runtime wiring and shutdown"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[[bin]]
+name = "clycody"
+path = "src/main.rs"
+
+[dependencies]
+clycody-core.workspace = true
+clycody-syntax.workspace = true
+clycody-layout.workspace = true
+clycody-lsp.workspace = true
+clycody-agent.workspace = true
+clycody-tui.workspace = true
+
+[lints]
+workspace = true
