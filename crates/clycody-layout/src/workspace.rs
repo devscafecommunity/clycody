@@ -1,0 +1,404 @@
+//! Panes, tabs, docks and focus: the editable layout state.
+
+use std::collections::BTreeMap;
+
+use clycody_core::DocId;
+
+use crate::geom::Rect;
+use crate::tree::{Axis, Direction, SplitTree};
+
+/// Pane identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PaneId(pub u64);
+
+/// Tab identifier (unique across panes; each tab owns its own view state).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct TabId(pub u64);
+
+/// What a tab shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TabContent {
+    /// A text document.
+    Document(DocId),
+}
+
+/// A tab inside a pane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tab {
+    /// Identifier.
+    pub id: TabId,
+    /// Content.
+    pub content: TabContent,
+}
+
+/// A tiling leaf with its tab strip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pane {
+    /// Identifier.
+    pub id: PaneId,
+    /// Tabs, left to right.
+    pub tabs: Vec<Tab>,
+    /// Index of the active tab (meaningless when `tabs` is empty).
+    pub active: usize,
+}
+
+impl Pane {
+    /// Active tab, if any.
+    pub fn active_tab(&self) -> Option<&Tab> {
+        self.tabs.get(self.active)
+    }
+}
+
+/// Edge docks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DockSide {
+    /// File explorer.
+    Left,
+    /// Problems / agent / terminal.
+    Bottom,
+}
+
+/// State of one dock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dock {
+    /// Visible?
+    pub open: bool,
+    /// Width (left) or height (bottom) in cells, including the handle.
+    pub size: u16,
+}
+
+/// The whole editable layout: split tree, panes, docks and focus.
+#[derive(Debug, Clone)]
+pub struct Workspace {
+    /// Split tree of panes.
+    pub tree: SplitTree,
+    panes: BTreeMap<PaneId, Pane>,
+    focused: PaneId,
+    /// Left dock.
+    pub left: Dock,
+    /// Bottom dock.
+    pub bottom: Dock,
+    next_pane: u64,
+    next_tab: u64,
+}
+
+impl Default for Workspace {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Workspace {
+    /// One empty pane, explorer open, bottom dock closed.
+    pub fn new() -> Self {
+        let first = PaneId(1);
+        let mut panes = BTreeMap::new();
+        panes.insert(
+            first,
+            Pane {
+                id: first,
+                tabs: Vec::new(),
+                active: 0,
+            },
+        );
+        Self {
+            tree: SplitTree::new(first),
+            panes,
+            focused: first,
+            left: Dock {
+                open: true,
+                size: 28,
+            },
+            bottom: Dock {
+                open: false,
+                size: 10,
+            },
+            next_pane: 2,
+            next_tab: 1,
+        }
+    }
+
+    /// Focused pane id.
+    pub fn focused(&self) -> PaneId {
+        self.focused
+    }
+
+    /// Focuses `pane` if it exists.
+    pub fn focus(&mut self, pane: PaneId) -> bool {
+        let ok = self.panes.contains_key(&pane);
+        if ok {
+            self.focused = pane;
+        }
+        ok
+    }
+
+    /// Pane by id.
+    pub fn pane(&self, id: PaneId) -> Option<&Pane> {
+        self.panes.get(&id)
+    }
+
+    /// Focused pane.
+    pub fn focused_pane(&self) -> &Pane {
+        &self.panes[&self.focused]
+    }
+
+    /// Active tab of the focused pane.
+    pub fn active_tab(&self) -> Option<&Tab> {
+        self.focused_pane().active_tab()
+    }
+
+    /// All panes in tree order.
+    pub fn panes(&self) -> impl Iterator<Item = &Pane> {
+        self.tree
+            .panes()
+            .into_iter()
+            .filter_map(|id| self.panes.get(&id))
+    }
+
+    /// Every tab in every pane, with its pane.
+    pub fn tabs(&self) -> impl Iterator<Item = (PaneId, &Tab)> {
+        self.panes
+            .values()
+            .flat_map(|p| p.tabs.iter().map(move |t| (p.id, t)))
+    }
+
+    /// First tab showing `content` in `pane`.
+    pub fn find_in_pane(&self, pane: PaneId, content: TabContent) -> Option<TabId> {
+        self.panes
+            .get(&pane)?
+            .tabs
+            .iter()
+            .find(|t| t.content == content)
+            .map(|t| t.id)
+    }
+
+    /// Opens `content` in `pane` (re-activating an existing tab) and focuses it.
+    pub fn open(&mut self, pane: PaneId, content: TabContent) -> Option<TabId> {
+        if let Some(id) = self.find_in_pane(pane, content) {
+            self.activate(pane, id);
+            return Some(id);
+        }
+        let id = TabId(self.next_tab);
+        let p = self.panes.get_mut(&pane)?;
+        self.next_tab += 1;
+        let at = if p.tabs.is_empty() { 0 } else { p.active + 1 };
+        p.tabs.insert(at, Tab { id, content });
+        p.active = at;
+        self.focused = pane;
+        Some(id)
+    }
+
+    /// Activates tab `tab` of `pane` and focuses the pane.
+    pub fn activate(&mut self, pane: PaneId, tab: TabId) -> bool {
+        let Some(p) = self.panes.get_mut(&pane) else {
+            return false;
+        };
+        let Some(i) = p.tabs.iter().position(|t| t.id == tab) else {
+            return false;
+        };
+        p.active = i;
+        self.focused = pane;
+        true
+    }
+
+    /// Cycles the focused pane's active tab by `delta`.
+    pub fn cycle_tab(&mut self, delta: isize) {
+        let p = self
+            .panes
+            .get_mut(&self.focused)
+            .expect("focused pane exists");
+        if !p.tabs.is_empty() {
+            let n = p.tabs.len() as isize;
+            p.active = (p.active as isize + delta).rem_euclid(n) as usize;
+        }
+    }
+
+    /// Closes `tab` in `pane`. An emptied pane is removed unless it is the last one.
+    pub fn close(&mut self, pane: PaneId, tab: TabId) -> Option<Tab> {
+        let p = self.panes.get_mut(&pane)?;
+        let i = p.tabs.iter().position(|t| t.id == tab)?;
+        let removed = p.tabs.remove(i);
+        if i < p.active || (p.active == p.tabs.len() && p.active > 0) {
+            p.active -= 1;
+        }
+        if p.tabs.is_empty() {
+            self.remove_pane(pane);
+        }
+        Some(removed)
+    }
+
+    /// Removes a pane from the tree (not the last one); focus moves to a neighbour.
+    pub fn remove_pane(&mut self, pane: PaneId) -> bool {
+        let order = self.tree.panes();
+        if order.len() <= 1 || !self.tree.remove(pane) {
+            return false;
+        }
+        self.panes.remove(&pane);
+        if self.focused == pane {
+            let idx = order.iter().position(|p| *p == pane).unwrap_or(0);
+            let remaining = self.tree.panes();
+            self.focused = remaining[idx.min(remaining.len() - 1)];
+        }
+        true
+    }
+
+    /// Splits the focused pane; the new pane shows the same content as the
+    /// active tab (if any) and receives focus.
+    pub fn split_focused(&mut self, axis: Axis) -> PaneId {
+        let new = PaneId(self.next_pane);
+        self.next_pane += 1;
+        self.tree.split(self.focused, axis, new);
+        self.panes.insert(
+            new,
+            Pane {
+                id: new,
+                tabs: Vec::new(),
+                active: 0,
+            },
+        );
+        let content = self.active_tab().map(|t| t.content);
+        self.focused = new;
+        if let Some(c) = content {
+            self.open(new, c);
+        }
+        new
+    }
+
+    /// Moves focus to the nearest pane in `dir`, given this frame's pane rects.
+    pub fn focus_direction(&mut self, dir: Direction, rects: &[(PaneId, Rect)]) -> bool {
+        let Some(&(_, cur)) = rects.iter().find(|(p, _)| *p == self.focused) else {
+            return false;
+        };
+        let (cx, cy) = (
+            cur.x as i32 * 2 + cur.w as i32,
+            cur.y as i32 * 2 + cur.h as i32,
+        );
+        let best = rects
+            .iter()
+            .filter(|(p, r)| {
+                *p != self.focused
+                    && match dir {
+                        Direction::Left => r.right() <= cur.x,
+                        Direction::Right => r.x >= cur.right(),
+                        Direction::Up => r.bottom() <= cur.y,
+                        Direction::Down => r.y >= cur.bottom(),
+                    }
+            })
+            .min_by_key(|(_, r)| {
+                let (x, y) = (r.x as i32 * 2 + r.w as i32, r.y as i32 * 2 + r.h as i32);
+                let (along, across) = match dir {
+                    Direction::Left | Direction::Right => ((x - cx).abs(), (y - cy).abs()),
+                    Direction::Up | Direction::Down => ((y - cy).abs(), (x - cx).abs()),
+                };
+                (along + across * 2, along)
+            });
+        match best {
+            Some(&(p, _)) => {
+                self.focused = p;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Dock by side.
+    pub fn dock_mut(&mut self, side: DockSide) -> &mut Dock {
+        match side {
+            DockSide::Left => &mut self.left,
+            DockSide::Bottom => &mut self.bottom,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(n: u64) -> TabContent {
+        TabContent::Document(DocId(n))
+    }
+
+    #[test]
+    fn open_reuses_and_inserts_after_active() {
+        let mut ws = Workspace::new();
+        let p = ws.focused();
+        let a = ws.open(p, doc(1)).unwrap();
+        let b = ws.open(p, doc(2)).unwrap();
+        ws.activate(p, a);
+        let c = ws.open(p, doc(3)).unwrap();
+        let order: Vec<_> = ws.focused_pane().tabs.iter().map(|t| t.id).collect();
+        assert_eq!(order, vec![a, c, b]);
+        assert_eq!(ws.open(p, doc(2)), Some(b));
+        assert_eq!(ws.active_tab().unwrap().id, b);
+        assert!(ws.open(PaneId(99), doc(1)).is_none());
+        assert!(!ws.activate(p, TabId(99)));
+        assert_eq!(ws.find_in_pane(p, doc(3)), Some(c));
+    }
+
+    #[test]
+    fn cycle_and_close_adjust_active() {
+        let mut ws = Workspace::new();
+        let p = ws.focused();
+        ws.cycle_tab(1); // no tabs: no panic
+        let ids: Vec<_> = (1..=3).map(|n| ws.open(p, doc(n)).unwrap()).collect();
+        ws.cycle_tab(1);
+        assert_eq!(ws.active_tab().unwrap().id, ids[0]);
+        ws.cycle_tab(-1);
+        assert_eq!(ws.active_tab().unwrap().id, ids[2]);
+        ws.close(p, ids[2]);
+        assert_eq!(ws.active_tab().unwrap().id, ids[1]);
+        ws.activate(p, ids[1]);
+        ws.close(p, ids[0]);
+        assert_eq!(ws.active_tab().unwrap().id, ids[1]);
+        ws.close(p, ids[1]);
+        assert!(ws.active_tab().is_none(), "last pane survives empty");
+        assert!(ws.close(p, ids[1]).is_none());
+        assert_eq!(ws.tabs().count(), 0);
+    }
+
+    #[test]
+    fn split_duplicates_active_and_close_collapses() {
+        let mut ws = Workspace::new();
+        let p1 = ws.focused();
+        ws.open(p1, doc(1));
+        let p2 = ws.split_focused(Axis::Vertical);
+        assert_eq!(ws.focused(), p2);
+        assert_eq!(ws.active_tab().unwrap().content, doc(1));
+        assert_eq!(ws.panes().count(), 2);
+        let t = ws.active_tab().unwrap().id;
+        ws.close(p2, t);
+        assert_eq!(ws.panes().count(), 1);
+        assert_eq!(ws.focused(), p1);
+        assert!(!ws.remove_pane(p1));
+        assert!(!ws.focus(p2));
+        let empty = ws.split_focused(Axis::Horizontal);
+        assert_eq!(ws.pane(empty).unwrap().tabs.len(), 1);
+    }
+
+    #[test]
+    fn directional_focus() {
+        let mut ws = Workspace::new();
+        let p1 = ws.focused();
+        let p2 = ws.split_focused(Axis::Vertical);
+        let p3 = ws.split_focused(Axis::Horizontal);
+        let rects = ws.tree.layout(Rect::new(0, 0, 81, 21), 1, 1).panes;
+        assert!(ws.focus_direction(Direction::Left, &rects));
+        assert_eq!(ws.focused(), p1);
+        assert!(!ws.focus_direction(Direction::Left, &rects));
+        assert!(ws.focus_direction(Direction::Right, &rects));
+        assert_eq!(
+            ws.focused(),
+            p2,
+            "top-right is closest to the left pane centre (tie → first)"
+        );
+        assert!(ws.focus_direction(Direction::Down, &rects));
+        assert_eq!(ws.focused(), p3);
+        assert!(ws.focus_direction(Direction::Up, &rects));
+        assert_eq!(ws.focused(), p2);
+        assert!(!ws.focus_direction(Direction::Up, &[]));
+        ws.dock_mut(DockSide::Bottom).open = true;
+        assert!(ws.bottom.open);
+        ws.dock_mut(DockSide::Left).size = 5;
+        assert_eq!(ws.left.size, 5);
+    }
+}

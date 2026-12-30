@@ -1,19 +1,22 @@
-//! clycody-layout: Binary tiling tree, tabs, docks, mouse hit-testing and keymap resolution. No terminal I/O.
+//! clycody-layout: binary tiling tree, tabs, docks, mouse hit-testing,
+//! keymaps and the command palette model. No terminal I/O.
 //!
-//! See `docs/architecture.md` for crate boundaries. Scaffold only — no logic yet.
+//! The layout pass ([`frame::compute`]) turns a [`Workspace`] into rectangles
+//! and a [`HitMap`]; the renderer and the mouse handler both consume that same
+//! result, so clicks always resolve against what was drawn.
 
-use clycody_core as _;
-
-pub mod dock;
+pub mod frame;
+pub mod geom;
 pub mod hit;
 pub mod keymap;
-pub mod pane;
+pub mod palette;
 pub mod tree;
+pub mod workspace;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_links() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "clycody-layout");
-    }
-}
+pub use clycody_core::DocId;
+pub use frame::{FrameLayout, LayoutConfig, PaneLayout, TabInfo, TabSlot};
+pub use geom::Rect;
+pub use hit::{HitEntry, HitMap, HitTarget};
+pub use keymap::{Action, Chord, Key, Keymap, Mods, Scope};
+pub use tree::{Axis, Direction, SplitNodeId, SplitTree};
+pub use workspace::{Dock, DockSide, Pane, PaneId, Tab, TabContent, TabId, Workspace};
