@@ -1,8 +1,46 @@
 # Agent protocol
 
-Agents are transport-agnostic drivers (stdio JSON-RPC, Unix socket, local HTTP/SSE). **Agents never
-mutate buffers directly** — they send *proposals*, applied through the same versioned state machine
-as user edits.
+**Status:** only the interface exists (`clycody-agent/src/driver.rs`). No agent is started yet.
+
+## Any CLI agent
+
+clycody adapts to the agent CLI you already use instead of shipping its own. There is one driver per
+*transport*, not per agent, so a new agent is only a profile: a name, a command, its arguments and a
+transport.
+
+| Transport | For | clycody gets | Edits |
+|---|---|---|---|
+| `Acp` | agents that speak the [Agent Client Protocol](https://agentclientprotocol.com) (JSON-RPC over stdio) | text, tool progress, edits, permission requests | proposals, reviewed **before** they reach a buffer |
+| `Terminal` | any other CLI | its own terminal UI in a pane (PTY) | written to disk by the agent, reviewed **afterwards** against a snapshot |
+
+Built-in profiles: `opencode acp`, `gemini --acp`, `copilot --acp --stdio` over ACP; `claude` and
+`codex` in a terminal. Claude Code and Codex have no ACP mode of their own, but have adapters
+([claude-agent-acp](https://github.com/zed-industries/claude-agent-acp),
+[codex-acp](https://github.com/agentclientprotocol/codex-acp)) that a user profile can point to.
+Planned config:
+
+```toml
+[agent.profiles.my-agent]
+command = "my-agent"
+args = ["acp"]
+transport = "acp"              # "acp" | "terminal"
+```
+
+Limits to design around:
+
+- An ACP agent runs its own tools. It *may* ask permission and *may* write through the client, but
+  nothing forces it to, so ACP also needs the after-the-fact snapshot review as a safety net.
+- `fs/read_text_file` must serve unsaved buffers. It and `fs/write_text_file` must check that the
+  path is inside the workspace, and apply the deny globs.
+- Profiles run programs, so a project config can only define them in a trusted workspace.
+
+Steps, each its own PR: PTY pane (shared with the integrated terminal), ACP driver, profiles in the
+config, hunk review.
+
+## Principle
+
+**Agents never mutate buffers directly** — they send *proposals*, applied through the same versioned
+state machine as user edits. The sections below describe the full design.
 
 ## Lifecycle
 
