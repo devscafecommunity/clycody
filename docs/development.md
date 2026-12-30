@@ -52,6 +52,7 @@ See [architecture.md](architecture.md). In practice:
 | `clycody-syntax` | tree-sitter only; each grammar is a `lang-*` feature. |
 | `clycody-layout` | no terminal I/O: geometry, hit-map, keymap, palette model. |
 | `clycody-lsp` | own types (no `lsp-types`), owns its tokio runtime; tests use the in-process fake server in `client.rs`. |
+| `clycody-config` | no terminal and no threads: `Watcher::poll` is driven by `ui_loop.rs`. A new setting needs a field in `schema.rs`, its effective value in `lib.rs` and a line in `config.md`. |
 | `clycody-tui` | the only crate touching ratatui/crossterm. `App` (in `app.rs`) has **no terminal or runtime access**: it queues `IoRequest`s in `io_out` and receives `LspEvent`s via `handle_lsp`; only `ui_loop.rs` owns the `LspManager`. |
 | `clycody-cli` | composition root (arg parsing, wiring). |
 

@@ -1,0 +1,134 @@
+//! clycody-config: layered TOML settings.
+//!
+//! - `schema`: the file format. Every field is optional and validated while
+//!   parsing, so each error points at its line and column.
+//! - [`ConfigSources`]: where the layers live. Loading merges them over the
+//!   built-in defaults into a [`Config`]; a broken layer is skipped and reported.
+//! - [`Watcher`]: change detection for hot reload. It owns no thread: the UI
+//!   loop polls it from a background one.
+//!
+//! See `docs/config.md`.
+
+mod schema;
+mod sources;
+
+#[cfg(test)]
+mod tests;
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use clycody_layout::{Keymap, LayoutConfig, Workspace};
+use clycody_lsp::{SERVER_KEYS, ServerConfig, default_server, server_key};
+
+pub use sources::{ConfigSources, Loaded, Watcher, user_config_path};
+
+/// `[editor]` settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EditorSettings {
+    /// Display width of a tab and size of one indent step.
+    pub tab_size: usize,
+    /// Tab inserts spaces instead of a tab character.
+    pub insert_spaces: bool,
+    /// Lines kept visible above/below the cursor.
+    pub scroll_off: usize,
+    /// Lines scrolled per wheel notch.
+    pub scroll_lines: usize,
+}
+
+impl Default for EditorSettings {
+    fn default() -> Self {
+        Self {
+            tab_size: 4,
+            insert_spaces: true,
+            scroll_off: 3,
+            scroll_lines: 3,
+        }
+    }
+}
+
+/// `[layout]` settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayoutSettings {
+    /// Explorer width in columns.
+    pub left_dock_width: u16,
+    /// Bottom panel height in rows.
+    pub bottom_dock_height: u16,
+    /// Pane size limits.
+    pub limits: LayoutConfig,
+}
+
+impl Default for LayoutSettings {
+    fn default() -> Self {
+        let ws = Workspace::new();
+        Self {
+            left_dock_width: ws.left.size,
+            bottom_dock_height: ws.bottom.size,
+            limits: LayoutConfig::default(),
+        }
+    }
+}
+
+/// `[lsp.<language>]` settings; `None` keeps the built-in value.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct LspSettings {
+    command: Option<String>,
+    args: Option<Vec<String>>,
+    debounce: Option<Duration>,
+}
+
+/// Effective settings: every layer merged and validated.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Config {
+    /// Editor.
+    pub editor: EditorSettings,
+    /// Docks and panes.
+    pub layout: LayoutSettings,
+    /// Preset plus overrides.
+    pub keymap: Keymap,
+    lsp: BTreeMap<String, LspSettings>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            editor: EditorSettings::default(),
+            layout: LayoutSettings::default(),
+            keymap: Keymap::cua(),
+            lsp: BTreeMap::new(),
+        }
+    }
+}
+
+impl Config {
+    /// Server for an LSP language id: the configured one over the built-in table.
+    pub fn server(&self, language_id: &str) -> Option<ServerConfig> {
+        let builtin = default_server(language_id)?;
+        let Some(custom) = self.lsp.get(server_key(language_id)) else {
+            return Some(builtin);
+        };
+        let command = custom.command.clone().unwrap_or(builtin.command.clone());
+        // The built-in arguments only make sense for the built-in command.
+        let default_args = if command == builtin.command {
+            builtin.args
+        } else {
+            Vec::new()
+        };
+        Some(ServerConfig {
+            command,
+            args: custom.args.clone().unwrap_or(default_args),
+        })
+    }
+
+    /// Configured delay between an edit and `didChange`.
+    pub fn lsp_debounce(&self, language_id: &str) -> Option<Duration> {
+        self.lsp.get(server_key(language_id))?.debounce
+    }
+
+    /// Would `other` start any language server differently?
+    pub fn servers_differ(&self, other: &Config) -> bool {
+        SERVER_KEYS
+            .iter()
+            .any(|k| self.server(k) != other.server(k))
+    }
+}

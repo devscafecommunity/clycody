@@ -9,6 +9,8 @@ backend or the agent driver must not touch buffers, folding or keybindings.
 
 ```
 clycody-cli ──► clycody-tui ──► clycody-layout ──► clycody-core
+     │               │
+     ├───────────────┴──► clycody-config ──► clycody-layout, clycody-lsp
      │               (no LSP wire types, no shell exec)
      ├──► clycody-syntax ──► clycody-core
      ├──► clycody-lsp    ──► clycody-core
@@ -21,9 +23,10 @@ clycody-cli ──► clycody-tui ──► clycody-layout ──► clycody-cor
 | `clycody-syntax` | Incremental tree-sitter parses, highlight spans, fold regions, outlines | tui, agent |
 | `clycody-layout` | Split tree, tab groups, docks, `Rect` hit-testing, keymap resolution | lsp, agent, terminal I/O |
 | `clycody-lsp` | Framing, server lifecycle, `didChange` debounce, versioned diagnostics/refs | tui, layout |
+| `clycody-config` | TOML schema, layer merge, validation, change detection | tui, agent |
 | `clycody-agent` | Driver trait, redaction, `ContextManifest`, approval & sandbox | tui cell/ANSI types |
 | `clycody-tui` | Terminal reader, `AppEvent`/`IoCommand` channels, rendering, diff review UI | LSP wire types, raw shell exec |
-| `clycody-cli` | Flags, config merge, runtime + UI thread wiring, shutdown | business logic |
+| `clycody-cli` | Flags, runtime + UI thread wiring, shutdown | business logic |
 
 Rules:
 
@@ -83,7 +86,7 @@ pub enum AppEvent {
     AgentPatchReady { job: AgentJobId, file_count: usize },
     AgentError { job: AgentJobId, message: String },
     ParseComplete { doc: DocId, version: u64, fold_regions: usize },
-    ConfigReloaded { generation: u64 },
+    ConfigReloaded(Box<Loaded>),
     TrustPrompt,
     Tick,
 }

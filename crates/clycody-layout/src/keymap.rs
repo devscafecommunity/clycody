@@ -184,6 +184,31 @@ pub enum Scope {
     Palette,
 }
 
+impl Scope {
+    /// Every scope.
+    pub const ALL: &'static [Scope] = &[
+        Scope::Global,
+        Scope::Editor,
+        Scope::Explorer,
+        Scope::Palette,
+    ];
+
+    /// Stable ID (used in config files).
+    pub fn id(self) -> &'static str {
+        match self {
+            Scope::Global => "global",
+            Scope::Editor => "editor",
+            Scope::Explorer => "explorer",
+            Scope::Palette => "palette",
+        }
+    }
+
+    /// Looks up a scope by ID.
+    pub fn from_id(id: &str) -> Option<Scope> {
+        Self::ALL.iter().copied().find(|s| s.id() == id)
+    }
+}
+
 macro_rules! actions {
     ($($variant:ident => $id:literal, $title:literal;)*) => {
         /// Canonical action IDs.
@@ -260,7 +285,7 @@ pub struct Binding {
 }
 
 /// A set of bindings.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Keymap {
     bindings: Vec<Binding>,
 }
@@ -449,5 +474,9 @@ mod tests {
             assert!(!a.title().is_empty());
         }
         assert_eq!(Action::from_id("nope"), None);
+        for s in Scope::ALL {
+            assert_eq!(Scope::from_id(s.id()), Some(*s));
+        }
+        assert_eq!(Scope::from_id("nope"), None);
     }
 }

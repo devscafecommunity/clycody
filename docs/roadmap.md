@@ -21,11 +21,7 @@ Cargo workspace, crate boundaries, design docs, CI. (#1)
 
 Suggested order. Earlier items unblock later ones.
 
-1. **Config layering + hot reload**: design in [config.md](config.md).
-   - Add `serde` + `toml` and a config module in `clycody-cli` (or a small `clycody-config` crate): `PartialConfig` → `EffectiveConfig`.
-   - Layers: defaults → `$XDG_CONFIG_HOME/clycody/config.toml` → `.clycody/config.toml` (safe subset until workspace trust exists) → CLI flags.
-   - Wire `editor.*` into `EditorConfig`, `layout.*` into `LayoutConfig`, `[[keymap.overrides]]` via `Keymap::bind`, and `[lsp.<lang>]` to replace `default_server`. Use `LspManager::with_resolver`, which already takes a custom table.
-   - Hot reload: watch with a debounced background thread → `AppEvent::ConfigReloaded`. Keep the last good config on errors.
+1. ✅ **Config layering + hot reload**: see [config.md](config.md). Lives in `clycody-config`.
 2. **Go to definition / references, hover, completion** in `clycody-lsp/src/client.rs`.
    - Add request/response with ids (the session has only notifications today) and an `LspCommand::Request { id, kind }` → `LspEvent::Response`.
    - Actions: `lsp.goto_def` (F12), `lsp.refs` (Shift+F12, results in the bottom dock), hover popup, completion popup (overlay in the `HitMap` like the palette).
@@ -42,7 +38,7 @@ Also planned for Phase 2:
 - [x] Unified diagnostics panel (#6)
 - [ ] Go to definition / references, hover, completion
 - [ ] Folding (AST + indent)
-- [ ] Config layering + hot reload, keymap overrides
+- [x] Config layering + hot reload, keymap overrides
 - [ ] Full command palette (`>`, `@`, `:`)
 - [ ] Session snapshot + WAL recovery
 - [ ] `vim-lite` preset
@@ -56,7 +52,7 @@ Also planned for Phase 2:
 
 Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-lifecycle.md).
 
-- [ ] Workspace trust store (needed before project configs can enable agent drivers)
+- [ ] Workspace trust store (needed before project configs can enable agent drivers, set LSP commands or override keys)
 - [x] Agent-neutral interface: profiles, commands and events (`clycody-agent/src/driver.rs`)
 - [ ] ACP driver (opencode, Gemini, Copilot, and Claude Code / Codex through adapters)
 - [ ] Terminal driver for any other CLI (needs the PTY tab of Phase 2)
@@ -71,13 +67,13 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 |---|---|---|
 | Undo/redo + tree-sitter | full re-parse after undo/redo (79 ms on a 9k-line file) | expose undo/redo edits from `DocumentBuffer` and feed them to `Syntax::edit` |
 | LSP sync | full text on every debounced change (120 ms) | incremental sync (Phase 2 item 2) |
-| LSP servers | hard-coded table in `clycody_lsp::default_server` | config (Phase 2 item 1) |
+| LSP servers | `[lsp.*]` command changes need a restart | restart the affected server and re-open its documents |
 | Multiple views of one doc | other views' cursors shift with each edit, but their scroll does not | map scroll anchors through edits |
 | Explorer | no file operations, no file watching | Phase 2 + a debounced watcher |
 | Column math | goal column is counted in chars, not display cells (drifts on up/down across tabs and wide chars) | track the goal in display columns |
 | `Ctrl+Shift+…` chords | need the kitty keyboard protocol | keep non-shift fallbacks (F1, palette) for every action |
 | Async | the event loop uses threads + crossbeam; tokio only lives inside `LspManager` | fine for now; revisit when agents need streaming |
-| Workspace trust / config / sessions | not implemented; `clycody-cli` only parses args and wires things up | Phase 2/3 |
+| Workspace trust / sessions | not implemented; project configs only get a safe subset | Phase 2/3 |
 | rust-analyzer via rustup | the rustup proxy fails if the component is missing in the *default* toolchain (the repo pins `stable`) | `rustup component add rust-analyzer` for the default toolchain; clycody now shows the server's stderr when it dies |
 
 ## Conventions
