@@ -10,8 +10,8 @@ Cargo workspace, crate boundaries, design docs, CI.
 
 - [x] `clycody-core`: rope buffer, versions, undo groups, save, cursor motions, edit ops, fold projection
 - [x] `clycody-layout`: split tree, tabs, docks, hit-map, cua keymap, palette model + fuzzy ranking
-- [ ] `clycody-tui`: terminal guard, reader thread, frame-paced loop, keyboard + SGR mouse
-- [ ] File explorer dock, fuzzy file palette
+- [x] `clycody-tui`: terminal guard, reader thread, frame-paced loop, keyboard + SGR mouse
+- [x] File explorer dock (gitignore-aware), fuzzy file palette + command palette + go to line
 - [ ] tree-sitter highlighting for one language
 - [ ] One LSP (rust-analyzer): diagnostics
 

@@ -1,21 +1,24 @@
-//! clycody-tui: ratatui + crossterm frontend: terminal reader thread, frame-paced UI loop, AppEvent/IoCommand channels, diff review UI.
+//! clycody-tui: ratatui + crossterm frontend.
 //!
-//! See `docs/architecture.md` for crate boundaries. Scaffold only — no logic yet.
+//! - [`input`] normalizes crossterm events into backend-independent input.
+//! - [`app`] owns editor state and handles input (no terminal access — fully testable).
+//! - [`view`] renders an [`app::App`] into a ratatui buffer.
+//! - [`ui_loop`] wires the terminal reader thread, frame pacing and rendering.
+//!
+//! See `docs/architecture.md`.
 
-use clycody_core as _;
-use clycody_layout as _;
-use crossterm as _;
-use ratatui as _;
-
-pub mod event;
+pub mod app;
+pub mod clipboard;
+pub mod editor;
+pub mod explorer;
+pub mod input;
 pub mod terminal;
+pub mod theme;
 pub mod ui_loop;
 pub mod view;
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_links() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "clycody-tui");
-    }
-}
+mod app_tests;
+
+pub use app::App;
+pub use ui_loop::run;
