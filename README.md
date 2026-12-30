@@ -40,7 +40,8 @@ Graphical debugger, Markdown preview, 3-way merge, git graph, extension marketpl
 - [Configuration](docs/config.md)
 - [CLI lifecycle, trust & shutdown](docs/cli-lifecycle.md)
 - [Sessions & crash recovery](docs/session-recovery.md)
-- [Roadmap](docs/roadmap.md)
+- [Roadmap](docs/roadmap.md) — next steps, known limitations
+- [Development guide](docs/development.md) — workflow, quality gate, testing, pitfalls
 
 ## Build & run
 
