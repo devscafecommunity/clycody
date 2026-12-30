@@ -1,1 +1,439 @@
-//! Widgets: editor pane, tab strip, docks, palette, hunk review.
+//! Rendering: draws a prepared [`App`] into a ratatui frame.
+
+use clycody_core::DocumentBuffer;
+use clycody_layout::palette::Mode;
+use clycody_layout::tree::Axis;
+use clycody_layout::{PaneLayout, Rect};
+use ratatui::Frame;
+use ratatui::buffer::Buffer;
+use ratatui::style::Style;
+use ratatui::widgets::{Block, Widget};
+use unicode_width::UnicodeWidthStr;
+
+use crate::app::{App, Focus, PaletteState};
+use crate::editor::{self, View};
+use crate::theme;
+
+fn r(rect: Rect) -> ratatui::layout::Rect {
+    ratatui::layout::Rect::new(rect.x, rect.y, rect.w, rect.h)
+}
+
+/// Draws the whole UI. Call [`App::prepare`] first with the same area.
+pub fn render(f: &mut Frame<'_>, app: &App) {
+    let cursor = cursor_position(app);
+    draw(f.buffer_mut(), app);
+    if let Some((x, y)) = cursor {
+        f.set_cursor_position((x, y));
+    }
+}
+
+/// Draws into a buffer (used by [`render`] and tests).
+pub fn draw(buf: &mut Buffer, app: &App) {
+    let fr = &app.frame;
+    for pl in &fr.panes {
+        draw_tab_bar(buf, app, pl);
+        draw_editor(buf, app, pl);
+    }
+    for d in &fr.dividers {
+        let sym = if d.axis == Axis::Vertical {
+            "│"
+        } else {
+            "─"
+        };
+        fill(buf, d.rect, sym, theme::border());
+    }
+    if let (Some(dock), Some(handle)) = (fr.left_dock, fr.left_handle) {
+        fill(buf, handle, "│", theme::border());
+        draw_explorer(buf, app, dock);
+    }
+    if let (Some(dock), Some(handle)) = (fr.bottom_dock, fr.bottom_handle) {
+        fill(buf, handle, "─", theme::border());
+        draw_problems(buf, dock);
+    }
+    draw_status(buf, app);
+    if let Some(p) = &app.palette {
+        draw_palette(buf, p);
+    }
+}
+
+fn fill(buf: &mut Buffer, rect: Rect, sym: &str, style: Style) {
+    for y in rect.y..rect.bottom() {
+        for x in rect.x..rect.right() {
+            if let Some(c) = buf.cell_mut((x, y)) {
+                c.set_symbol(sym).set_style(style);
+            }
+        }
+    }
+}
+
+fn put(buf: &mut Buffer, x: u16, y: u16, max_x: u16, text: &str, style: Style) -> u16 {
+    if x >= max_x {
+        return x;
+    }
+    let (nx, _) = buf.set_stringn(x, y, text, (max_x - x) as usize, style);
+    nx
+}
+
+fn draw_tab_bar(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
+    buf.set_style(r(pl.tab_bar), theme::chrome());
+    fill(buf, pl.tab_bar, " ", theme::chrome());
+    for slot in &pl.tabs {
+        let style = match (slot.active, pl.focused && app.focus == Focus::Editor) {
+            (true, true) => theme::tab_active_focused(),
+            (true, false) => theme::tab_active(),
+            _ => theme::tab_inactive(),
+        };
+        put(
+            buf,
+            slot.rect.x,
+            slot.rect.y,
+            slot.rect.right(),
+            &slot.label,
+            style,
+        );
+        let marker = if slot.label.contains('●') {
+            theme::matched()
+        } else {
+            theme::dim()
+        };
+        if let Some(c) = buf.cell_mut((slot.close.x, slot.close.y)) {
+            c.set_style(marker.bg(style.bg.unwrap_or_default()));
+        }
+    }
+}
+
+fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
+    let body = pl.body;
+    fill(buf, body, " ", theme::text());
+    let Some(tab) = app.ws.pane(pl.pane).and_then(|p| p.active_tab()) else {
+        draw_welcome(buf, body);
+        return;
+    };
+    let Some(doc) = app.doc_of(tab.id) else {
+        return;
+    };
+    let (Some(text), Some(view)) = (app.docs.get(&doc), app.views.get(&tab.id)) else {
+        return;
+    };
+    let gutter = editor::gutter_width(text.len_lines());
+    let cursor_line = text.char_to_line(view.sel.head);
+    for row in 0..body.h {
+        let line = view.scroll_line + row as usize;
+        if line >= text.len_lines() {
+            break;
+        }
+        let y = body.y + row;
+        let nr = format!("{:>w$}  ", line + 1, w = gutter.saturating_sub(2) as usize);
+        let nr_style = if line == cursor_line {
+            theme::line_nr_active()
+        } else {
+            theme::dim()
+        };
+        put(buf, body.x, y, body.right(), &nr, nr_style);
+        draw_line(buf, app, text, view, line, body.x + gutter, y, body.right());
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_line(
+    buf: &mut Buffer,
+    app: &App,
+    text: &DocumentBuffer,
+    view: &View,
+    line: usize,
+    x0: u16,
+    y: u16,
+    max_x: u16,
+) {
+    let tab_w = app.cfg.tab_width;
+    let sel = view.sel.range();
+    let start = text.line_to_char(line);
+    let content = text.line_text(line);
+    let mut d = 0usize;
+    let mut last_x = x0;
+    for (i, c) in content.chars().enumerate() {
+        let w = editor::char_width(c, d, tab_w);
+        let style = if !sel.is_empty() && (sel.start..sel.end).contains(&(start + i)) {
+            theme::selection()
+        } else {
+            theme::text()
+        };
+        if d >= view.scroll_col {
+            let x = x0 as usize + d - view.scroll_col;
+            if x + w > max_x as usize {
+                break;
+            }
+            let sym: String = if c == '\t' {
+                " ".repeat(w)
+            } else if c.is_control() {
+                "·".into()
+            } else {
+                c.to_string()
+            };
+            last_x = put(buf, x as u16, y, max_x, &sym, style);
+        } else if d + w > view.scroll_col {
+            // Wide char cut by the left edge.
+            let visible = d + w - view.scroll_col;
+            last_x = put(buf, x0, y, max_x, &" ".repeat(visible), style);
+        }
+        d += w;
+    }
+    // Selected newline: one highlighted cell after the text.
+    let eol = start + content.chars().count();
+    if !sel.is_empty()
+        && sel.start <= eol
+        && eol < sel.end
+        && line + 1 < text.len_lines()
+        && d >= view.scroll_col
+    {
+        let x = (x0 as usize + d - view.scroll_col).max(last_x as usize);
+        if x < max_x as usize {
+            put(buf, x as u16, y, max_x, " ", theme::selection());
+        }
+    }
+}
+
+fn draw_welcome(buf: &mut Buffer, body: Rect) {
+    let lines = [
+        ("clycody", theme::header()),
+        ("", theme::dim()),
+        ("Ctrl+P            Go to file", theme::dim()),
+        ("Ctrl+Shift+P, F1  Commands", theme::dim()),
+        ("Ctrl+B            Toggle explorer", theme::dim()),
+        ("Ctrl+\\            Split editor", theme::dim()),
+        ("Ctrl+Q            Quit", theme::dim()),
+    ];
+    let top = body.y + body.h.saturating_sub(lines.len() as u16) / 2;
+    for (i, (t, style)) in lines.iter().enumerate() {
+        let y = top + i as u16;
+        if y >= body.bottom() {
+            break;
+        }
+        let x = body.x + body.w.saturating_sub(34) / 2;
+        put(buf, x, y, body.right(), t, *style);
+    }
+}
+
+fn draw_explorer(buf: &mut Buffer, app: &App, dock: Rect) {
+    fill(buf, dock, " ", theme::text());
+    let root = app.root.file_name().map_or_else(
+        || app.root.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    );
+    let x = put(
+        buf,
+        dock.x + 1,
+        dock.y,
+        dock.right(),
+        "EXPLORER  ",
+        theme::header(),
+    );
+    put(
+        buf,
+        x,
+        dock.y,
+        dock.right(),
+        &root.to_uppercase(),
+        theme::dim(),
+    );
+    let focused = app.focus == Focus::Explorer && app.palette.is_none();
+    let e = &app.explorer;
+    for row in 0..dock.h.saturating_sub(1) {
+        let idx = e.scroll + row as usize;
+        let Some(n) = e.rows.get(idx) else { break };
+        let y = dock.y + 1 + row;
+        let selected = idx == e.selected;
+        let base = if selected {
+            theme::list_selected(focused)
+        } else {
+            theme::text()
+        };
+        if selected {
+            fill(buf, Rect::new(dock.x, y, dock.w, 1), " ", base);
+        }
+        let icon = match (n.is_dir, n.expanded) {
+            (true, true) => "▾ ",
+            (true, false) => "▸ ",
+            _ => "  ",
+        };
+        let x = put(
+            buf,
+            dock.x + 1 + (n.depth as u16 * 2).min(dock.w),
+            y,
+            dock.right(),
+            icon,
+            base,
+        );
+        let style = if n.is_dir && !selected {
+            theme::directory()
+        } else {
+            base
+        };
+        put(buf, x, y, dock.right(), &n.name, style);
+    }
+}
+
+fn draw_problems(buf: &mut Buffer, dock: Rect) {
+    fill(buf, dock, " ", theme::text());
+    put(
+        buf,
+        dock.x + 1,
+        dock.y,
+        dock.right(),
+        "PROBLEMS",
+        theme::header(),
+    );
+    if dock.h > 1 {
+        put(
+            buf,
+            dock.x + 1,
+            dock.y + 1,
+            dock.right(),
+            "No problems detected. Language servers arrive in the next release.",
+            theme::dim(),
+        );
+    }
+}
+
+fn draw_status(buf: &mut Buffer, app: &App) {
+    let area = app.frame.status;
+    if area.is_empty() {
+        return;
+    }
+    fill(buf, area, " ", theme::status());
+    let editor = app.active_editor();
+    let mut right = String::new();
+    if let Some((_, tab, doc)) = editor {
+        if let (Some(b), Some(v)) = (app.docs.get(&doc), app.views.get(&tab)) {
+            let (l, c) = b.char_to_line_col(v.sel.head);
+            if !v.sel.is_empty() {
+                right.push_str(&format!("({} selected)  ", v.sel.range().len()));
+            }
+            let eol = match b.line_ending() {
+                clycody_core::LineEnding::Lf => "LF",
+                clycody_core::LineEnding::Crlf => "CRLF",
+            };
+            right.push_str(&format!("Ln {}, Col {}  {eol}  UTF-8  ", l + 1, c + 1));
+        }
+    }
+    right.push_str("cua ");
+    let rw = right.width() as u16;
+    let right_x = area.right().saturating_sub(rw);
+    put(buf, right_x, area.y, area.right(), &right, theme::status());
+    let left_max = right_x.saturating_sub(1);
+    match &app.status {
+        Some(s) => {
+            let style = if s.warn {
+                theme::status_warn()
+            } else {
+                theme::status()
+            };
+            put(
+                buf,
+                area.x,
+                area.y,
+                left_max,
+                &format!(" {} ", s.text),
+                style,
+            );
+        }
+        None => {
+            let mut left = String::from(" clycody");
+            if let Some((_, _, doc)) = editor {
+                left.push_str("  ");
+                left.push_str(&app.display_path(doc));
+                if app.docs.get(&doc).is_some_and(DocumentBuffer::is_dirty) {
+                    left.push_str(" ●");
+                }
+            }
+            put(buf, area.x, area.y, left_max, &left, theme::status());
+        }
+    }
+}
+
+fn draw_palette(buf: &mut Buffer, p: &PaletteState) {
+    let rect = p.rect;
+    if rect.w < 4 || rect.h < 3 {
+        return;
+    }
+    let title = match p.palette.mode() {
+        Mode::Files => " Go to File ",
+        Mode::Commands => " Commands ",
+        Mode::GotoLine => " Go to Line ",
+    };
+    fill(buf, rect, " ", theme::overlay());
+    Block::bordered()
+        .title(title)
+        .style(theme::overlay())
+        .border_style(theme::border_active())
+        .render(r(rect), buf);
+    let inner_x = rect.x + 1;
+    let max_x = rect.right() - 1;
+    put(
+        buf,
+        inner_x + 1,
+        rect.y + 1,
+        max_x,
+        &p.palette.query,
+        theme::overlay(),
+    );
+    for row in 0..p.visible {
+        let idx = p.palette.scroll + row;
+        let Some(item) = p.items.get(idx) else { break };
+        let y = rect.y + 2 + row as u16;
+        if y >= rect.bottom() - 1 {
+            break;
+        }
+        let selected = idx == p.palette.selected;
+        let base = if selected {
+            theme::list_selected(true)
+        } else {
+            theme::overlay()
+        };
+        fill(buf, Rect::new(inner_x, y, max_x - inner_x, 1), " ", base);
+        let detail_w = item.detail.width() as u16;
+        let label_max = max_x.saturating_sub(detail_w + 2);
+        let mut x = inner_x + 1;
+        for (i, ch) in item.label.chars().enumerate() {
+            let style = if item.positions.contains(&i) {
+                theme::matched().bg(base.bg.unwrap_or_default())
+            } else {
+                base
+            };
+            x = put(buf, x, y, label_max, &ch.to_string(), style);
+        }
+        if detail_w > 0 {
+            put(
+                buf,
+                max_x.saturating_sub(detail_w + 1),
+                y,
+                max_x,
+                &item.detail,
+                theme::dim().bg(base.bg.unwrap_or_default()),
+            );
+        }
+    }
+}
+
+/// Terminal cursor cell: palette input, or the focused editor's caret.
+pub fn cursor_position(app: &App) -> Option<(u16, u16)> {
+    if let Some(p) = &app.palette {
+        let x = p.rect.x + 2 + p.palette.query.width() as u16;
+        return (x < p.rect.right().saturating_sub(1)).then_some((x, p.rect.y + 1));
+    }
+    if app.focus != Focus::Editor {
+        return None;
+    }
+    let (pane, tab, doc) = app.active_editor()?;
+    let pl = app.frame.pane(pane)?;
+    let (buf, view) = (app.docs.get(&doc)?, app.views.get(&tab)?);
+    let (line, col) = buf.char_to_line_col(view.sel.head);
+    let dcol = editor::display_col(&buf.line_text(line), col, app.cfg.tab_width);
+    if line < view.scroll_line || dcol < view.scroll_col {
+        return None;
+    }
+    let x = pl.body.x as usize + editor::gutter_width(buf.len_lines()) as usize + dcol
+        - view.scroll_col;
+    let y = pl.body.y as usize + line - view.scroll_line;
+    (x < pl.body.right() as usize && y < pl.body.bottom() as usize).then_some((x as u16, y as u16))
+}

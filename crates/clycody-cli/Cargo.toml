@@ -13,12 +13,10 @@ name = "clycody"
 path = "src/main.rs"
 
 [dependencies]
-clycody-core.workspace = true
+clycody-tui.workspace = true
 clycody-syntax.workspace = true
-clycody-layout.workspace = true
 clycody-lsp.workspace = true
 clycody-agent.workspace = true
-clycody-tui.workspace = true
 
 [lints]
 workspace = true

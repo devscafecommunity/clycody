@@ -1,6 +1,6 @@
 [package]
 name = "clycody-tui"
-description = "ratatui + crossterm frontend"
+description = "ratatui + crossterm frontend for clycody"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,6 +13,9 @@ clycody-core.workspace = true
 clycody-layout.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
+crossbeam-channel.workspace = true
+ignore.workspace = true
+unicode-width.workspace = true
 
 [lints]
 workspace = true

@@ -1,0 +1,1115 @@
+//! Application state and input handling. No terminal access: tests drive
+//! [`App::handle`] and render into a ratatui `TestBackend`.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use clycody_core::ops::Change;
+use clycody_core::{DocId, DocumentBuffer, Edit, EditSource, Selection};
+use clycody_layout::frame::{self, LayoutConfig, TabInfo};
+use clycody_layout::palette::{self, Mode, Palette};
+use clycody_layout::tree::{Divider, ratio_at};
+use clycody_layout::{
+    Action, Axis, Direction, DockSide, FrameLayout, HitTarget, Key, Keymap, PaneId, Rect, Scope,
+    TabContent, TabId, Workspace,
+};
+
+use crate::clipboard;
+use crate::editor::{self, EditorConfig, EditorKey, View};
+use crate::explorer::Explorer;
+use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
+
+/// Which area receives keys (overlays aside).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    /// The focused pane's editor.
+    Editor,
+    /// The file explorer dock.
+    Explorer,
+}
+
+/// What a palette row does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PaletteAction {
+    /// Open a workspace-relative file.
+    OpenFile(String),
+    /// Run an action.
+    Run(Action),
+    /// Jump to 0-based `(line, col)`.
+    GotoLine(usize, usize),
+    /// Informational row.
+    None,
+}
+
+/// A palette row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PaletteItem {
+    /// Main text.
+    pub label: String,
+    /// Right-aligned hint (keybinding).
+    pub detail: String,
+    /// Fuzzy-matched char positions in `label`.
+    pub positions: Vec<usize>,
+    /// Effect.
+    pub action: PaletteAction,
+}
+
+/// Open palette.
+#[derive(Debug, Clone)]
+pub struct PaletteState {
+    /// Input model.
+    pub palette: Palette,
+    /// Rows for the current query.
+    pub items: Vec<PaletteItem>,
+    /// Focus to restore on close.
+    pub return_focus: Focus,
+    /// Box drawn this frame.
+    pub rect: Rect,
+    /// Rows of items visible this frame.
+    pub visible: usize,
+}
+
+/// Transient status-bar message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Status {
+    /// Text.
+    pub text: String,
+    /// Warning style.
+    pub warn: bool,
+    /// When it was posted.
+    pub at: Instant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Armed {
+    Quit,
+    Close(TabId),
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Drag {
+    Divider(Divider),
+    Dock(DockSide),
+    Select { pane: PaneId, tab: TabId },
+}
+
+const STATUS_TTL: Duration = Duration::from_secs(5);
+const MULTI_CLICK: Duration = Duration::from_millis(400);
+const PALETTE_ROWS: usize = 12;
+
+/// The editor application.
+pub struct App {
+    /// Workspace root.
+    pub root: PathBuf,
+    /// Panes, tabs and docks.
+    pub ws: Workspace,
+    /// Open documents.
+    pub docs: BTreeMap<DocId, DocumentBuffer>,
+    /// View state per tab.
+    pub views: HashMap<TabId, View>,
+    /// Key bindings.
+    pub keymap: Keymap,
+    /// Editor settings.
+    pub cfg: EditorConfig,
+    /// Layout limits.
+    pub layout_cfg: LayoutConfig,
+    /// Keyboard focus.
+    pub focus: Focus,
+    /// Open command palette.
+    pub palette: Option<PaletteState>,
+    /// File explorer.
+    pub explorer: Explorer,
+    /// Workspace file index (relative paths).
+    pub files: Vec<String>,
+    /// The index has been delivered.
+    pub files_ready: bool,
+    /// Internal clipboard.
+    pub clipboard: String,
+    /// Status-bar message.
+    pub status: Option<Status>,
+    /// Layout of the last prepared frame (what is on screen).
+    pub frame: FrameLayout,
+    /// Exit requested.
+    pub should_quit: bool,
+    /// Raw sequences for the terminal (OSC 52), drained by the UI loop.
+    pub outbox: Vec<String>,
+    armed: Option<Armed>,
+    drag: Option<Drag>,
+    last_click: Option<(Instant, u16, u16, u8)>,
+    next_doc: u64,
+}
+
+impl App {
+    /// App rooted at `root` with the explorer loaded.
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
+        Self {
+            explorer: Explorer::new(&root),
+            root,
+            ws: Workspace::new(),
+            docs: BTreeMap::new(),
+            views: HashMap::new(),
+            keymap: Keymap::cua(),
+            cfg: EditorConfig::default(),
+            layout_cfg: LayoutConfig::default(),
+            focus: Focus::Explorer,
+            palette: None,
+            files: Vec::new(),
+            files_ready: false,
+            clipboard: String::new(),
+            status: None,
+            frame: FrameLayout::default(),
+            should_quit: false,
+            outbox: Vec::new(),
+            armed: None,
+            drag: None,
+            last_click: None,
+            next_doc: 1,
+        }
+    }
+
+    // ----- queries -------------------------------------------------------
+
+    /// `(pane, tab, doc)` of the focused pane's active tab.
+    pub fn active_editor(&self) -> Option<(PaneId, TabId, DocId)> {
+        let pane = self.ws.focused();
+        let tab = self.ws.active_tab()?;
+        let TabContent::Document(doc) = tab.content;
+        Some((pane, tab.id, doc))
+    }
+
+    /// Document shown by `tab`.
+    pub fn doc_of(&self, tab: TabId) -> Option<DocId> {
+        self.ws.tabs().find(|(_, t)| t.id == tab).map(|(_, t)| {
+            let TabContent::Document(d) = t.content;
+            d
+        })
+    }
+
+    /// Tab title: file name (or "untitled").
+    pub fn title(&self, doc: DocId) -> String {
+        self.docs
+            .get(&doc)
+            .and_then(|b| b.path())
+            .and_then(|p| p.file_name())
+            .map_or_else(|| "untitled".into(), |n| n.to_string_lossy().into_owned())
+    }
+
+    /// Path relative to the root, for display.
+    pub fn display_path(&self, doc: DocId) -> String {
+        match self.docs.get(&doc).and_then(|b| b.path()) {
+            Some(p) => p
+                .strip_prefix(&self.root)
+                .unwrap_or(p)
+                .display()
+                .to_string(),
+            None => "untitled".into(),
+        }
+    }
+
+    fn dirty_docs(&self) -> Vec<DocId> {
+        self.docs
+            .iter()
+            .filter(|(_, b)| b.is_dirty())
+            .map(|(id, _)| *id)
+            .collect()
+    }
+
+    // ----- status --------------------------------------------------------
+
+    fn info(&mut self, text: impl Into<String>) {
+        self.status = Some(Status {
+            text: text.into(),
+            warn: false,
+            at: Instant::now(),
+        });
+    }
+
+    fn warn(&mut self, text: impl Into<String>) {
+        self.status = Some(Status {
+            text: text.into(),
+            warn: true,
+            at: Instant::now(),
+        });
+    }
+
+    /// Expires old status messages. Returns true if something changed.
+    pub fn tick(&mut self, now: Instant) -> bool {
+        if self
+            .status
+            .as_ref()
+            .is_some_and(|s| now.duration_since(s.at) >= STATUS_TTL)
+        {
+            self.status = None;
+            return true;
+        }
+        false
+    }
+
+    /// Installs the background file index.
+    pub fn set_files(&mut self, files: Vec<String>) {
+        self.files = files;
+        self.files_ready = true;
+        self.refresh_palette();
+    }
+
+    // ----- documents -----------------------------------------------------
+
+    /// Opens `path` in the focused pane (reusing an open document).
+    pub fn open_path(&mut self, path: &Path) -> Result<TabId, String> {
+        let abs = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.root.join(path)
+        };
+        if abs.is_dir() {
+            return Err(format!("{} is a directory", abs.display()));
+        }
+        let canon = abs.canonicalize().unwrap_or_else(|_| abs.clone());
+        let existing = self
+            .docs
+            .iter()
+            .find(|(_, b)| {
+                b.path()
+                    .is_some_and(|p| p.canonicalize().unwrap_or_else(|_| p.to_path_buf()) == canon)
+            })
+            .map(|(id, _)| *id);
+        let doc = match existing {
+            Some(d) => d,
+            None => {
+                let id = DocId(self.next_doc);
+                let buf = DocumentBuffer::open(id, &canon)
+                    .map_err(|e| format!("{}: {e}", abs.display()))?;
+                self.next_doc += 1;
+                self.docs.insert(id, buf);
+                id
+            }
+        };
+        let pane = self.ws.focused();
+        let tab = self
+            .ws
+            .open(pane, TabContent::Document(doc))
+            .ok_or("no focused pane")?;
+        self.views.entry(tab).or_insert(View {
+            reveal: true,
+            ..Default::default()
+        });
+        self.focus = Focus::Editor;
+        self.explorer.reveal(&canon);
+        Ok(tab)
+    }
+
+    fn save(&mut self, doc: DocId) -> bool {
+        let shown = self.display_path(doc);
+        let Some(buf) = self.docs.get_mut(&doc) else {
+            return false;
+        };
+        match buf.save() {
+            Ok(()) => {
+                self.info(format!("Saved {shown}"));
+                true
+            }
+            Err(e) => {
+                self.warn(format!("Save failed: {e}"));
+                false
+            }
+        }
+    }
+
+    fn close_tab(&mut self, pane: PaneId, tab: TabId) {
+        let Some(doc) = self.doc_of(tab) else { return };
+        let shared = self
+            .ws
+            .tabs()
+            .filter(|(_, t)| t.content == TabContent::Document(doc))
+            .count()
+            > 1;
+        let dirty = self.docs.get(&doc).is_some_and(DocumentBuffer::is_dirty);
+        if dirty && !shared && self.armed != Some(Armed::Close(tab)) {
+            self.armed = Some(Armed::Close(tab));
+            self.warn(format!(
+                "{} has unsaved changes — close again to discard (Ctrl+S saves)",
+                self.title(doc)
+            ));
+            return;
+        }
+        self.armed = None;
+        self.ws.close(pane, tab);
+        self.views.remove(&tab);
+        if !shared {
+            self.docs.remove(&doc);
+        }
+    }
+
+    // ----- editing -------------------------------------------------------
+
+    fn apply_change(&mut self, tab: TabId, doc: DocId, change: Change, typing: bool) {
+        let Some(buf) = self.docs.get_mut(&doc) else {
+            return;
+        };
+        let edits = change.edits.clone();
+        let res = if typing {
+            buf.apply_typing(EditSource::User, change.edits)
+        } else {
+            buf.apply(EditSource::User, change.edits)
+        };
+        if let Err(e) = res {
+            self.warn(format!("Edit rejected: {e}"));
+            return;
+        }
+        let others: Vec<TabId> = self
+            .ws
+            .tabs()
+            .filter(|(_, t)| t.id != tab && t.content == TabContent::Document(doc))
+            .map(|(_, t)| t.id)
+            .collect();
+        for other in others {
+            if let Some(v) = self.views.get_mut(&other) {
+                for e in &edits {
+                    v.sel.anchor = shift(v.sel.anchor, e);
+                    v.sel.head = shift(v.sel.head, e);
+                }
+            }
+        }
+        if let Some(v) = self.views.get_mut(&tab) {
+            v.sel = change.selection;
+            v.reveal = true;
+        }
+    }
+
+    fn set_selection(&mut self, tab: TabId, sel: Selection) {
+        if let Some(v) = self.views.get_mut(&tab) {
+            v.sel = sel;
+            v.reveal = true;
+        }
+    }
+
+    fn selected_text(&self) -> Option<(TabId, DocId, Selection, String)> {
+        let (_, tab, doc) = self.active_editor()?;
+        let sel = self.views.get(&tab)?.sel;
+        let buf = self.docs.get(&doc)?;
+        Some((tab, doc, sel, buf.slice(sel.range())))
+    }
+
+    fn copy(&mut self, cut: bool) {
+        let Some((tab, doc, sel, text)) = self.selected_text() else {
+            return;
+        };
+        let (text, range_sel) = if sel.is_empty() {
+            // No selection: whole line, like VS Code.
+            let Some(buf) = self.docs.get(&doc) else {
+                return;
+            };
+            let line = Selection::line_at(buf, sel.head);
+            let mut t = buf.slice(line.range());
+            if !t.ends_with('\n') {
+                t.push('\n');
+            }
+            (t, line)
+        } else {
+            (text, sel)
+        };
+        self.outbox.push(clipboard::osc52(&text));
+        self.clipboard = text;
+        if cut && !range_sel.is_empty() {
+            let change = Change {
+                edits: vec![Edit::delete(range_sel.range())],
+                selection: Selection::point(range_sel.range().start),
+            };
+            self.apply_change(tab, doc, change, false);
+        }
+    }
+
+    fn paste_text(&mut self, text: &str) {
+        let Some((_, tab, doc)) = self.active_editor() else {
+            return;
+        };
+        let Some(sel) = self.views.get(&tab).map(|v| v.sel) else {
+            return;
+        };
+        let change = clycody_core::ops::insert_text(sel, text);
+        self.apply_change(tab, doc, change, false);
+    }
+
+    // ----- actions -------------------------------------------------------
+
+    /// Runs a canonical action.
+    pub fn run(&mut self, action: Action) {
+        if !matches!(action, Action::AppQuit | Action::TabClose) {
+            self.armed = None;
+        }
+        let editor = self.active_editor();
+        match action {
+            Action::PaletteFiles => self.open_palette(""),
+            Action::PaletteCommands => self.open_palette(">"),
+            Action::PaletteGotoLine => self.open_palette(":"),
+            Action::FileSave => match editor {
+                Some((_, _, doc)) => {
+                    self.save(doc);
+                }
+                None => self.warn("Nothing to save"),
+            },
+            Action::FileSaveAll => {
+                let dirty = self.dirty_docs();
+                let n = dirty.iter().filter(|d| self.save(**d)).count();
+                self.info(format!("Saved {n} file(s)"));
+            }
+            Action::AppQuit => {
+                let dirty = self.dirty_docs().len();
+                if dirty == 0 || self.armed == Some(Armed::Quit) {
+                    self.should_quit = true;
+                } else {
+                    self.armed = Some(Armed::Quit);
+                    self.warn(format!(
+                        "{dirty} unsaved file(s) — Ctrl+Q again to quit without saving"
+                    ));
+                }
+            }
+            Action::DockToggleLeft => {
+                self.ws.left.open = !self.ws.left.open;
+                if !self.ws.left.open && self.focus == Focus::Explorer {
+                    self.focus = Focus::Editor;
+                }
+            }
+            Action::DockToggleBottom => self.ws.bottom.open = !self.ws.bottom.open,
+            Action::FocusExplorer => {
+                self.ws.left.open = true;
+                self.focus = Focus::Explorer;
+            }
+            Action::FocusEditor => self.focus = Focus::Editor,
+            Action::SplitVertical | Action::SplitHorizontal => {
+                let axis = if action == Action::SplitVertical {
+                    Axis::Vertical
+                } else {
+                    Axis::Horizontal
+                };
+                let src = editor.and_then(|(_, t, _)| self.views.get(&t).copied());
+                self.ws.split_focused(axis);
+                if let (Some(tab), Some(v)) = (self.ws.active_tab().map(|t| t.id), src) {
+                    self.views.insert(tab, View { reveal: true, ..v });
+                }
+                self.focus = Focus::Editor;
+            }
+            Action::FocusLeft | Action::FocusRight | Action::FocusUp | Action::FocusDown => {
+                let dir = match action {
+                    Action::FocusLeft => Direction::Left,
+                    Action::FocusRight => Direction::Right,
+                    Action::FocusUp => Direction::Up,
+                    _ => Direction::Down,
+                };
+                let rects = self.frame.pane_rects();
+                if !self.ws.focus_direction(dir, &rects)
+                    && dir == Direction::Left
+                    && self.ws.left.open
+                {
+                    self.focus = Focus::Explorer;
+                } else {
+                    self.focus = Focus::Editor;
+                }
+            }
+            Action::TabClose => match editor {
+                Some((pane, tab, _)) => self.close_tab(pane, tab),
+                None => {
+                    let pane = self.ws.focused();
+                    self.ws.remove_pane(pane);
+                }
+            },
+            Action::TabNext => self.ws.cycle_tab(1),
+            Action::TabPrev => self.ws.cycle_tab(-1),
+            Action::EditUndo | Action::EditRedo => {
+                let Some((_, tab, doc)) = editor else { return };
+                let Some(buf) = self.docs.get_mut(&doc) else {
+                    return;
+                };
+                let r = if action == Action::EditUndo {
+                    buf.undo()
+                } else {
+                    buf.redo()
+                };
+                match r {
+                    Some(r) => self.set_selection(tab, Selection::point(r.cursor)),
+                    None => self.info(if action == Action::EditUndo {
+                        "Nothing to undo"
+                    } else {
+                        "Nothing to redo"
+                    }),
+                }
+            }
+            Action::EditCopy => self.copy(false),
+            Action::EditCut => self.copy(true),
+            Action::EditPaste => {
+                let text = self.clipboard.clone();
+                if !text.is_empty() {
+                    self.paste_text(&text);
+                }
+            }
+            Action::EditSelectAll => {
+                if let Some((_, tab, doc)) = editor {
+                    let all = Selection::all(&self.docs[&doc]);
+                    self.set_selection(tab, all);
+                }
+            }
+            Action::EditDeleteLine => {
+                if let Some((_, tab, doc)) = editor {
+                    let sel = self.views[&tab].sel;
+                    let change = clycody_core::ops::delete_lines(&self.docs[&doc], sel);
+                    self.apply_change(tab, doc, change, false);
+                }
+            }
+        }
+    }
+
+    // ----- palette -------------------------------------------------------
+
+    fn open_palette(&mut self, prefix: &str) {
+        let return_focus = self.palette.as_ref().map_or(self.focus, |p| p.return_focus);
+        self.palette = Some(PaletteState {
+            palette: Palette::with_prefix(prefix),
+            items: Vec::new(),
+            return_focus,
+            rect: Rect::default(),
+            visible: PALETTE_ROWS,
+        });
+        self.refresh_palette();
+    }
+
+    fn close_palette(&mut self) {
+        if let Some(p) = self.palette.take() {
+            self.focus = p.return_focus;
+        }
+    }
+
+    fn refresh_palette(&mut self) {
+        let Some(state) = self.palette.as_ref() else {
+            return;
+        };
+        let needle = state.palette.needle().to_string();
+        let items = match state.palette.mode() {
+            Mode::Files if !self.files_ready => vec![info_item("Indexing workspace files…")],
+            Mode::Files => palette::rank(&needle, &self.files, 200)
+                .into_iter()
+                .map(|r| PaletteItem {
+                    label: self.files[r.index].clone(),
+                    detail: String::new(),
+                    positions: r.positions,
+                    action: PaletteAction::OpenFile(self.files[r.index].clone()),
+                })
+                .collect(),
+            Mode::Commands => {
+                let titles: Vec<&str> = Action::ALL.iter().map(|a| a.title()).collect();
+                palette::rank(&needle, &titles, 200)
+                    .into_iter()
+                    .map(|r| {
+                        let a = Action::ALL[r.index];
+                        let detail = self
+                            .keymap
+                            .chords_for(a)
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join("  ");
+                        PaletteItem {
+                            label: a.title().into(),
+                            detail,
+                            positions: r.positions,
+                            action: PaletteAction::Run(a),
+                        }
+                    })
+                    .collect()
+            }
+            Mode::GotoLine => match state.palette.goto_target() {
+                Some((l, c)) => vec![PaletteItem {
+                    label: format!("Go to line {}, column {}", l + 1, c + 1),
+                    detail: String::new(),
+                    positions: Vec::new(),
+                    action: PaletteAction::GotoLine(l, c),
+                }],
+                None => vec![info_item("Type a line number, optionally :column")],
+            },
+        };
+        if let Some(state) = self.palette.as_mut() {
+            state.items = items;
+            state.palette.selected = state
+                .palette
+                .selected
+                .min(state.items.len().saturating_sub(1));
+        }
+    }
+
+    fn execute_palette(&mut self, index: usize) {
+        let Some(item) = self
+            .palette
+            .as_ref()
+            .and_then(|p| p.items.get(index))
+            .cloned()
+        else {
+            return;
+        };
+        match item.action {
+            PaletteAction::None => {}
+            PaletteAction::OpenFile(rel) => {
+                self.close_palette();
+                let path = self.root.join(&rel);
+                if let Err(e) = self.open_path(&path) {
+                    self.warn(e);
+                }
+            }
+            PaletteAction::Run(a) => {
+                self.close_palette();
+                self.run(a);
+            }
+            PaletteAction::GotoLine(line, col) => {
+                self.close_palette();
+                if let Some((_, tab, doc)) = self.active_editor() {
+                    let pos = self.docs[&doc].line_col_to_char(line, col);
+                    self.set_selection(tab, Selection::point(pos));
+                    self.focus = Focus::Editor;
+                }
+            }
+        }
+    }
+
+    fn palette_key(&mut self, key: KeyInput) -> bool {
+        let Some(state) = self.palette.as_mut() else {
+            return false;
+        };
+        let visible = state.visible;
+        let len = state.items.len();
+        let m = key.chord.mods;
+        match key.chord.key {
+            Key::Esc => self.close_palette(),
+            Key::Enter => {
+                let i = state.palette.selected;
+                self.execute_palette(i);
+            }
+            Key::Up => state.palette.move_selection(-1, len, visible),
+            Key::Down => state.palette.move_selection(1, len, visible),
+            Key::PageUp => state
+                .palette
+                .move_selection(-(visible as isize), len, visible),
+            Key::PageDown => state.palette.move_selection(visible as isize, len, visible),
+            Key::Backspace if !m.ctrl && !m.alt => {
+                if !state.palette.backspace() {
+                    self.close_palette();
+                } else {
+                    self.refresh_palette();
+                }
+            }
+            Key::Backspace => {
+                state.palette.query.clear();
+                self.refresh_palette();
+            }
+            _ => match key.text {
+                Some(c) => {
+                    state.palette.push(&c.to_string());
+                    self.refresh_palette();
+                }
+                None => return false,
+            },
+        }
+        true
+    }
+
+    // ----- input ---------------------------------------------------------
+
+    /// Handles one input event.
+    pub fn handle(&mut self, ev: InputEvent) {
+        match ev {
+            InputEvent::Key(k) => self.handle_key(k),
+            InputEvent::Mouse(m) => self.handle_mouse(m),
+            InputEvent::Paste(text) => {
+                if let Some(p) = self.palette.as_mut() {
+                    p.palette.push(&text.replace(['\n', '\r'], " "));
+                    self.refresh_palette();
+                } else if self.focus == Focus::Editor {
+                    self.paste_text(&text);
+                }
+            }
+            InputEvent::Resize(..) => {}
+        }
+    }
+
+    fn handle_key(&mut self, key: KeyInput) {
+        if self.palette.is_some() {
+            if self.palette_key(key) {
+                return;
+            }
+            if let Some(a) = self
+                .keymap
+                .resolve(&[Scope::Palette, Scope::Global], key.chord)
+            {
+                self.run(a);
+            }
+            return;
+        }
+        let scope = match self.focus {
+            Focus::Editor => Scope::Editor,
+            Focus::Explorer => Scope::Explorer,
+        };
+        if let Some(a) = self.keymap.resolve(&[scope, Scope::Global], key.chord) {
+            self.run(a);
+            return;
+        }
+        self.armed = None;
+        match self.focus {
+            Focus::Editor => self.editor_key(key),
+            Focus::Explorer => self.explorer_key(key),
+        }
+    }
+
+    fn editor_key(&mut self, key: KeyInput) {
+        if key.chord.key == Key::Esc {
+            if let Some((_, tab, _)) = self.active_editor() {
+                let head = self.views[&tab].sel.head;
+                self.set_selection(tab, Selection::point(head));
+            }
+            return;
+        }
+        let Some((pane, tab, doc)) = self.active_editor() else {
+            return;
+        };
+        let page = self
+            .frame
+            .pane(pane)
+            .map_or(20, |p| p.body.h as usize)
+            .saturating_sub(1);
+        let sel = self.views.get(&tab).map(|v| v.sel).unwrap_or_default();
+        match editor::handle_key(&self.docs[&doc], sel, key, page, &self.cfg) {
+            EditorKey::Moved(s) => self.set_selection(tab, s),
+            EditorKey::Change { change, typing } => self.apply_change(tab, doc, change, typing),
+            EditorKey::Ignored => {}
+        }
+    }
+
+    fn explorer_key(&mut self, key: KeyInput) {
+        let height = self
+            .frame
+            .left_dock
+            .map_or(10, |r| r.h.saturating_sub(1) as usize);
+        let e = &mut self.explorer;
+        match key.chord.key {
+            Key::Up => e.move_selection(-1),
+            Key::Down => e.move_selection(1),
+            Key::PageUp => e.move_selection(-(height as isize)),
+            Key::PageDown => e.move_selection(height as isize),
+            Key::Home => e.selected = 0,
+            Key::End => e.move_selection(isize::MAX / 2),
+            Key::Right => {
+                let i = e.selected;
+                if e.rows.get(i).is_some_and(|n| n.is_dir) {
+                    if e.rows[i].expanded {
+                        e.move_selection(1);
+                    } else {
+                        e.expand(i);
+                    }
+                }
+            }
+            Key::Left => {
+                let i = e.selected;
+                if e.rows.get(i).is_some_and(|n| n.expanded) {
+                    e.collapse(i);
+                } else if let Some(p) = e.parent_of(i) {
+                    e.selected = p;
+                }
+            }
+            Key::Enter | Key::Char(' ') => self.activate_explorer_row(self.explorer.selected),
+            Key::Esc => self.focus = Focus::Editor,
+            _ => {}
+        }
+        self.explorer.ensure_visible(height);
+    }
+
+    fn activate_explorer_row(&mut self, row: usize) {
+        let Some(node) = self.explorer.rows.get(row).cloned() else {
+            return;
+        };
+        self.explorer.selected = row;
+        if node.is_dir {
+            self.explorer.toggle(row);
+        } else if let Err(e) = self.open_path(&node.path) {
+            self.warn(e);
+        }
+    }
+
+    fn click_count(&mut self, col: u16, row: u16) -> u8 {
+        let now = Instant::now();
+        let n = match self.last_click {
+            Some((t, c, r, n)) if c == col && r == row && now.duration_since(t) < MULTI_CLICK => {
+                n % 3 + 1
+            }
+            _ => 1,
+        };
+        self.last_click = Some((now, col, row, n));
+        n
+    }
+
+    fn handle_mouse(&mut self, m: MouseInput) {
+        match m.kind {
+            MouseKind::Down(button) => self.mouse_down(m, button),
+            MouseKind::Drag(Button::Left) => self.mouse_drag(m),
+            MouseKind::Up(_) => self.drag = None,
+            MouseKind::ScrollUp | MouseKind::ScrollDown => {
+                let delta: isize = if m.kind == MouseKind::ScrollUp { -1 } else { 1 };
+                self.scroll_at(m.col, m.row, delta);
+            }
+            MouseKind::Drag(_) => {}
+        }
+    }
+
+    fn mouse_down(&mut self, m: MouseInput, button: Button) {
+        let Some(hit) = self.frame.hits.hit(m.col, m.row) else {
+            return;
+        };
+        if !matches!(hit.target, HitTarget::TabClose { .. }) {
+            self.armed = None;
+        }
+        match (hit.target, button) {
+            (HitTarget::Backdrop, _) => self.close_palette(),
+            (HitTarget::OverlayRow(i), Button::Left) => self.execute_palette(i),
+            (HitTarget::Overlay, _) => {}
+            (HitTarget::Tab { pane, tab }, Button::Middle)
+            | (HitTarget::TabClose { pane, tab }, Button::Left) => self.close_tab(pane, tab),
+            (HitTarget::Tab { pane, tab }, Button::Left) => {
+                self.ws.activate(pane, tab);
+                self.focus = Focus::Editor;
+            }
+            (HitTarget::TabBar { pane }, _) => {
+                self.ws.focus(pane);
+                self.focus = Focus::Editor;
+            }
+            (HitTarget::Divider { node }, Button::Left) => {
+                if let Some(d) = self.frame.dividers.iter().find(|d| d.node == node) {
+                    self.drag = Some(Drag::Divider(*d));
+                }
+            }
+            (HitTarget::DockHandle(side), Button::Left) => self.drag = Some(Drag::Dock(side)),
+            (HitTarget::DockBody(DockSide::Left), Button::Left) => {
+                self.focus = Focus::Explorer;
+                // Row 0 is the header; opening a file moves focus to the editor.
+                if let Some(dock) = self.frame.left_dock.filter(|d| m.row > d.y) {
+                    let row = self.explorer.scroll + (m.row - dock.y - 1) as usize;
+                    self.activate_explorer_row(row);
+                }
+            }
+            (HitTarget::EditorBody { pane }, Button::Left) => {
+                self.ws.focus(pane);
+                self.focus = Focus::Editor;
+                let Some((_, tab, doc)) = self.active_editor() else {
+                    return;
+                };
+                let Some(pos) = self.pos_at(pane, tab, doc, m.col, m.row) else {
+                    return;
+                };
+                let clicks = self.click_count(m.col, m.row);
+                let buf = &self.docs[&doc];
+                let old = self.views[&tab].sel;
+                let sel = match clicks {
+                    2 => Selection::word_at(buf, pos),
+                    3 => Selection::line_at(buf, pos),
+                    _ if m.mods.shift => Selection::new(old.anchor, pos),
+                    _ => Selection::point(pos),
+                };
+                if let Some(v) = self.views.get_mut(&tab) {
+                    v.sel = sel;
+                }
+                self.drag = Some(Drag::Select { pane, tab });
+            }
+            _ => {}
+        }
+    }
+
+    fn mouse_drag(&mut self, m: MouseInput) {
+        match self.drag {
+            Some(Drag::Divider(d)) => {
+                self.ws.tree.set_ratio(d.node, ratio_at(&d, m.col, m.row));
+            }
+            Some(Drag::Dock(DockSide::Left)) => {
+                self.ws.left.size =
+                    frame::clamp_dock(m.col + 1, self.frame.area.w, self.layout_cfg.min_pane_width);
+            }
+            Some(Drag::Dock(DockSide::Bottom)) => {
+                let main_h = self.frame.area.h.saturating_sub(1);
+                self.ws.bottom.size = frame::clamp_dock(
+                    main_h.saturating_sub(m.row),
+                    main_h,
+                    self.layout_cfg.min_pane_height,
+                );
+            }
+            Some(Drag::Select { pane, tab }) => {
+                let Some(doc) = self.doc_of(tab) else { return };
+                let Some(body) = self.frame.pane(pane).map(|p| p.body) else {
+                    return;
+                };
+                // Dragging past the edges scrolls.
+                if let Some(v) = self.views.get_mut(&tab) {
+                    if m.row < body.y {
+                        v.scroll_line = v.scroll_line.saturating_sub(1);
+                    } else if m.row >= body.bottom() {
+                        v.scroll_line =
+                            (v.scroll_line + 1).min(self.docs[&doc].len_lines().saturating_sub(1));
+                    }
+                }
+                let row = m.row.clamp(body.y, body.bottom().saturating_sub(1));
+                if let Some(pos) = self.pos_at(pane, tab, doc, m.col, row) {
+                    if let Some(v) = self.views.get_mut(&tab) {
+                        v.sel.head = pos;
+                        v.sel.goal_col = None;
+                    }
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn scroll_at(&mut self, col: u16, row: u16, delta: isize) {
+        let Some(hit) = self.frame.hits.hit(col, row) else {
+            return;
+        };
+        let n = self.cfg.scroll_lines as isize * delta;
+        match hit.target {
+            HitTarget::OverlayRow(_) | HitTarget::Overlay => {
+                if let Some(p) = self.palette.as_mut() {
+                    let len = p.items.len();
+                    p.palette.move_selection(delta, len, p.visible);
+                }
+            }
+            HitTarget::EditorBody { pane } | HitTarget::TabBar { pane } => {
+                let Some(tab) = self
+                    .ws
+                    .pane(pane)
+                    .and_then(|p| p.active_tab())
+                    .map(|t| t.id)
+                else {
+                    return;
+                };
+                let Some(doc) = self.doc_of(tab) else { return };
+                let max = self.docs[&doc].len_lines().saturating_sub(1);
+                if let Some(v) = self.views.get_mut(&tab) {
+                    v.scroll_line = v.scroll_line.saturating_add_signed(n).min(max);
+                    v.reveal = false;
+                }
+            }
+            HitTarget::DockBody(DockSide::Left) => {
+                let rows = self.explorer.rows.len();
+                self.explorer.scroll = self
+                    .explorer
+                    .scroll
+                    .saturating_add_signed(n)
+                    .min(rows.saturating_sub(1));
+            }
+            _ => {}
+        }
+    }
+
+    /// Document position under the cell `(col, row)` of `pane`'s body.
+    fn pos_at(&self, pane: PaneId, tab: TabId, doc: DocId, col: u16, row: u16) -> Option<usize> {
+        let body = self.frame.pane(pane)?.body;
+        let buf = self.docs.get(&doc)?;
+        let view = self.views.get(&tab)?;
+        let gutter = editor::gutter_width(buf.len_lines());
+        let line =
+            (view.scroll_line + row.saturating_sub(body.y) as usize).min(buf.len_lines() - 1);
+        let text = buf.line_text(line);
+        let x0 = body.x + gutter;
+        let dcol = view.scroll_col + col.saturating_sub(x0) as usize;
+        let c = editor::col_at_display(&text, dcol, self.cfg.tab_width);
+        Some(buf.line_col_to_char(line, c))
+    }
+
+    // ----- frame preparation ----------------------------------------------
+
+    /// Lays out the frame for `area`: recomputes rectangles and hit targets,
+    /// scrolls views to their cursors and positions the palette.
+    pub fn prepare(&mut self, area: Rect) {
+        let docs = &self.docs;
+        let frame = frame::compute(&self.ws, area, self.layout_cfg, |t| {
+            let TabContent::Document(doc) = t.content;
+            let buf = docs.get(&doc);
+            TabInfo {
+                title: buf
+                    .and_then(|b| b.path())
+                    .and_then(|p| p.file_name())
+                    .map_or_else(|| "untitled".into(), |n| n.to_string_lossy().into_owned()),
+                dirty: buf.is_some_and(DocumentBuffer::is_dirty),
+            }
+        });
+        self.frame = frame;
+        for pl in self.frame.panes.clone() {
+            let Some(tab) = self
+                .ws
+                .pane(pl.pane)
+                .and_then(|p| p.active_tab())
+                .map(|t| t.id)
+            else {
+                continue;
+            };
+            let Some(doc) = self.doc_of(tab) else {
+                continue;
+            };
+            let buf = &self.docs[&doc];
+            let view = self.views.entry(tab).or_default();
+            view.sel = view.sel.clamp(buf);
+            view.scroll_line = view.scroll_line.min(buf.len_lines().saturating_sub(1));
+            if view.reveal {
+                let gutter = editor::gutter_width(buf.len_lines());
+                let w = pl.body.w.saturating_sub(gutter) as usize;
+                editor::reveal(view, buf, w, pl.body.h as usize, &self.cfg);
+                view.reveal = false;
+            }
+        }
+        if let Some(dock) = self.frame.left_dock {
+            self.explorer
+                .ensure_visible(dock.h.saturating_sub(1) as usize);
+        }
+        if let Some(p) = self.palette.as_mut() {
+            let w = area.w.saturating_sub(4).clamp(20.min(area.w), 90);
+            let max_rows = (area.h.saturating_sub(5) as usize).min(PALETTE_ROWS);
+            let visible = p.items.len().clamp(1, max_rows.max(1));
+            let rect = Rect::new(
+                area.x + (area.w - w) / 2,
+                area.y + 1.min(area.h),
+                w,
+                (visible as u16 + 3).min(area.h),
+            );
+            p.rect = rect;
+            p.visible = visible;
+            p.palette.ensure_visible(visible);
+            self.frame.hits.push(area, 9, HitTarget::Backdrop);
+            self.frame.hits.push(rect, 10, HitTarget::Overlay);
+            for r in 0..visible {
+                let idx = p.palette.scroll + r;
+                if idx < p.items.len() {
+                    let row = Rect::new(
+                        rect.x + 1,
+                        rect.y + 2 + r as u16,
+                        rect.w.saturating_sub(2),
+                        1,
+                    );
+                    self.frame.hits.push(row, 11, HitTarget::OverlayRow(idx));
+                }
+            }
+        }
+    }
+}
+
+fn info_item(text: &str) -> PaletteItem {
+    PaletteItem {
+        label: text.into(),
+        detail: String::new(),
+        positions: Vec::new(),
+        action: PaletteAction::None,
+    }
+}
+
+/// Maps a position in another view through `e`.
+fn shift(pos: usize, e: &Edit) -> usize {
+    let inserted = e.text.chars().count();
+    if pos <= e.range.start {
+        pos
+    } else if pos >= e.range.end {
+        pos - e.range.len() + inserted
+    } else {
+        e.range.start + inserted
+    }
+}
