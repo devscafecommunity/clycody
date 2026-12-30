@@ -4,8 +4,9 @@
 keyboard *and* mouse, LSP + tree-sitter, and native local coding agents — without plugin sprawl
 and without Vim's modal learning curve on day one.
 
-> Status: **Phase 1 in progress** — a working editor: explorer, tabs, splits, palette, mouse,
-> undo/redo, save, tree-sitter highlighting. LSP diagnostics are next (see the [roadmap](docs/roadmap.md)).
+> Status: **Phase 1 complete** — a working editor: explorer, tabs, splits, palette, mouse,
+> undo/redo, save, tree-sitter highlighting and LSP diagnostics. Phase 2 (daily driver) is next —
+> see the [roadmap](docs/roadmap.md).
 
 ## Goals
 
@@ -57,6 +58,25 @@ TOML, Bash. Each is a Cargo feature of `clycody-syntax` (`lang-rust`, `lang-pyth
 minimal build can drop them. Parsing is incremental on edits and only the visible lines are
 highlighted each frame.
 
+## Language servers
+
+clycody starts a server the first time you open a file of its language (one per language, JS and
+TS share one) and shows its diagnostics as gutter dots, underlines, status-bar counts and in the
+problems panel (`Ctrl+J`; click a row to jump, `F8`/`Shift+F8` to walk them).
+
+| Language | Server (must be on `PATH`) |
+|---|---|
+| Rust | `rust-analyzer` (`rustup component add rust-analyzer`) |
+| Python | `pyright-langserver --stdio` |
+| JS / TS / JSX / TSX | `typescript-language-server --stdio` |
+| JSON | `vscode-json-language-server --stdio` |
+| TOML | `taplo lsp stdio` |
+| Bash | `bash-language-server start` |
+
+A missing server is reported once in the status bar; a server that dies during startup shows the
+last lines of its stderr. `CLYCODY_NO_LSP=1` disables servers, `CLYCODY_LSP_LOG=<file>` logs every
+server event.
+
 ## Keys (default `cua` preset)
 
 | Keys | Action |
@@ -73,6 +93,7 @@ highlighted each frame.
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo (typing is grouped per word) |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut (whole line without a selection) / paste — also sets the system clipboard via OSC 52 |
 | `Ctrl+A`, `Ctrl+Shift+K` | Select all, delete line |
+| `F8` / `Shift+F8` | Next / previous problem |
 | `Ctrl+Q` | Quit (asks again if there are unsaved files) |
 
 Mouse: click tabs (middle-click or `×` closes), drag split dividers and dock borders, click to place

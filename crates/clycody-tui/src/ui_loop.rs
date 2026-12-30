@@ -26,6 +26,8 @@ pub enum AppEvent {
     Input(InputEvent),
     /// Workspace file index finished.
     FileIndex(Vec<String>),
+    /// Language-server event.
+    Lsp(clycody_lsp::LspEvent),
 }
 
 /// Minimum time between frames (~120 Hz).
@@ -80,6 +82,12 @@ fn apply(app: &mut App, ev: AppEvent, pending_drag: &mut Option<InputEvent>) {
             app.handle(input);
         }
         AppEvent::FileIndex(files) => app.set_files(files),
+        AppEvent::Lsp(ev) => {
+            if let Some(d) = pending_drag.take() {
+                app.handle(d);
+            }
+            app.handle_lsp(ev);
+        }
     }
 }
 
@@ -91,11 +99,39 @@ pub fn run(mut app: App) -> io::Result<()> {
     let (tx, rx) = bounded::<AppEvent>(1024);
     let stop = Arc::new(AtomicBool::new(false));
     let reader = spawn_reader(tx.clone(), stop.clone());
-    spawn_indexer(tx, app.root.clone());
+    spawn_indexer(tx.clone(), app.root.clone());
+    // Language servers run on their own runtime; events come back through the channel.
+    let mut lsp = if std::env::var_os("CLYCODY_NO_LSP").is_some() {
+        None
+    } else {
+        let tx = tx.clone();
+        // CLYCODY_LSP_LOG=<file> appends every server event, for troubleshooting.
+        let log = std::env::var_os("CLYCODY_LSP_LOG").map(std::path::PathBuf::from);
+        clycody_lsp::LspManager::new(app.root.clone(), move |ev| {
+            if let Some(path) = &log {
+                if let Ok(mut f) = std::fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(path)
+                {
+                    let _ = writeln!(f, "{ev:?}");
+                }
+            }
+            let _ = tx.send(AppEvent::Lsp(ev));
+        })
+        .ok()
+    };
+    drop(tx);
 
     let mut dirty = true;
     let mut last_render = Instant::now() - FRAME_BUDGET;
     let result = loop {
+        app.flush_lsp(Instant::now());
+        for req in app.io_out.drain(..) {
+            if let Some(m) = lsp.as_mut() {
+                m.send(&req.language_id, req.cmd);
+            }
+        }
         if dirty && last_render.elapsed() >= FRAME_BUDGET {
             let drawn = terminal.draw(|f| {
                 let a = f.area();
@@ -115,11 +151,14 @@ pub fn run(mut app: App) -> io::Result<()> {
             dirty = false;
             last_render = Instant::now();
         }
-        let timeout = if dirty {
+        let mut timeout = if dirty {
             FRAME_BUDGET.saturating_sub(last_render.elapsed())
         } else {
             IDLE_TICK
         };
+        if let Some(deadline) = app.next_deadline() {
+            timeout = timeout.min(deadline.saturating_duration_since(Instant::now()));
+        }
         match rx.recv_timeout(timeout) {
             Ok(ev) => {
                 let mut pending_drag = None;
@@ -147,6 +186,10 @@ pub fn run(mut app: App) -> io::Result<()> {
     let _ = reader.join();
     drop(terminal);
     drop(guard);
+    // After the terminal is restored, so a slow server never holds the screen.
+    if let Some(m) = lsp {
+        m.shutdown(Duration::from_secs(1));
+    }
     result
 }
 

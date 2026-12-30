@@ -13,11 +13,12 @@ Cargo workspace, crate boundaries, design docs, CI.
 - [x] `clycody-tui`: terminal guard, reader thread, frame-paced loop, keyboard + SGR mouse
 - [x] File explorer dock (gitignore-aware), fuzzy file palette + command palette + go to line
 - [x] tree-sitter highlighting (Rust, Python, JS/JSX, TS/TSX, JSON, TOML, Bash; incremental, visible range only)
-- [ ] One LSP (rust-analyzer): diagnostics
+- [x] LSP diagnostics (rust-analyzer and other stdio servers): gutter marks, underlines, problems panel, F8 navigation
 
 ## Phase 2 — Daily driver
 
-- [ ] Unified diagnostics panel, go to definition / references
+- [x] Unified diagnostics panel
+- [ ] Go to definition / references, hover, completion
 - [ ] Folding (AST + indent)
 - [ ] Config layering + hot reload, keymap overrides
 - [ ] Full command palette (`>`, `@`, `:`)

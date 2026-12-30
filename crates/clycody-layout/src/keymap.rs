@@ -244,6 +244,8 @@ actions! {
     EditPaste => "edit.paste", "Paste";
     EditSelectAll => "edit.select_all", "Select All";
     EditDeleteLine => "edit.delete_line", "Delete Line";
+    ProblemNext => "problem.next", "Go to Next Problem";
+    ProblemPrev => "problem.prev", "Go to Previous Problem";
 }
 
 /// One binding.
@@ -299,6 +301,8 @@ impl Keymap {
             (e, "ctrl+x", EditCut),
             (e, "ctrl+v", EditPaste),
             (e, "ctrl+a", EditSelectAll),
+            (g, "f8", ProblemNext),
+            (g, "shift+f8", ProblemPrev),
             (e, "ctrl+shift+k", EditDeleteLine),
             (Scope::Explorer, "ctrl+e", FocusEditor),
         ];

@@ -12,6 +12,7 @@ authors.workspace = true
 clycody-core.workspace = true
 clycody-layout.workspace = true
 clycody-syntax.workspace = true
+clycody-lsp.workspace = true
 ratatui.workspace = true
 crossterm.workspace = true
 crossbeam-channel.workspace = true

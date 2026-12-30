@@ -117,3 +117,27 @@ pub fn syntax(h: Highlight) -> Style {
         Highlight::Attribute => fg(180),
     }
 }
+
+/// Colour of a diagnostic severity (icons, gutter marks).
+pub fn severity(s: clycody_lsp::Severity) -> Style {
+    let c = match s {
+        clycody_lsp::Severity::Error => 203,
+        clycody_lsp::Severity::Warning => 214,
+        clycody_lsp::Severity::Info => 75,
+        clycody_lsp::Severity::Hint => 245,
+    };
+    Style::default().fg(Color::Indexed(c))
+}
+
+/// Underline for text covered by a diagnostic.
+pub fn diagnostic(s: clycody_lsp::Severity) -> Style {
+    let color = severity(s).fg.unwrap_or(Color::Red);
+    let modifier = if s == clycody_lsp::Severity::Hint {
+        Modifier::DIM
+    } else {
+        Modifier::UNDERLINED
+    };
+    Style::default()
+        .add_modifier(modifier)
+        .underline_color(color)
+}
