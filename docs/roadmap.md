@@ -8,8 +8,8 @@ Cargo workspace, crate boundaries, design docs, CI.
 
 ## Phase 1 — Usable MVP
 
-- [ ] `clycody-core`: rope buffer, versions, undo groups, save
-- [ ] `clycody-layout`: split tree, tabs, docks, hit-map
+- [x] `clycody-core`: rope buffer, versions, undo groups, save, cursor motions, edit ops, fold projection
+- [x] `clycody-layout`: split tree, tabs, docks, hit-map, cua keymap, palette model + fuzzy ranking
 - [ ] `clycody-tui`: terminal guard, reader thread, frame-paced loop, keyboard + SGR mouse
 - [ ] File explorer dock, fuzzy file palette
 - [ ] tree-sitter highlighting for one language

@@ -1,16 +1,16 @@
-//! clycody-core: Text buffers, document versions, undo groups and the patch/hunk engine. Pure Rust: no tokio, no terminal, no LSP.
+//! clycody-core: text buffers, document versions, undo groups, cursors and folding.
 //!
-//! See `docs/architecture.md` for crate boundaries. Scaffold only — no logic yet.
+//! Pure Rust — no tokio, no terminal, no LSP. Everything here is unit-testable
+//! in milliseconds. Positions are **char indices** into the document (ropey's
+//! native unit); line/column pairs are 0-based and also counted in chars.
 
 pub mod buffer;
+pub mod cursor;
 pub mod edit;
 pub mod fold;
+pub mod ops;
 pub mod patch;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_links() {
-        assert_eq!(env!("CARGO_PKG_NAME"), "clycody-core");
-    }
-}
+pub use buffer::{BufferError, DocId, DocVersion, DocumentBuffer, LineEnding};
+pub use cursor::Selection;
+pub use edit::{CharRange, Edit, EditSource};
