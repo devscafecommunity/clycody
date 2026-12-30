@@ -1,0 +1,15 @@
+[package]
+name = "clycody-agent"
+description = "Local agent drivers, context manifest builder, secret redaction and command sandbox"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+clycody-core.workspace = true
+
+[lints]
+workspace = true

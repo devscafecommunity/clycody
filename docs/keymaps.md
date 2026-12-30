@@ -1,0 +1,71 @@
+# Keymaps, layout & command palette
+
+Three rules:
+
+1. **One Action ID system** behind every chord, mouse target and palette entry (`split.vertical`, `diff.accept_hunk`, …).
+2. **Presets:** `cua` (default, VS Code-familiar) and `vim-lite` — layout/dock/agent chords are identical across presets.
+3. **Scoped dispatch:** overlays (palette, hunk review, completion) intercept before panes, panes before global.
+
+Chords are `(Modifiers, KeyCode)` with optional two-step leaders (`Ctrl+K …`). Avoid chords
+terminals eat (`Ctrl+S`/`Ctrl+Q` flow control); Kitty/Ghostty/WezTerm enhanced keyboard protocols
+are optional, never required.
+
+## `cua` preset
+
+| Scope | Chord | Action |
+|---|---|---|
+| Global | `Ctrl+P` | `palette.open_files` |
+| Global | `Ctrl+Shift+P` / `F1` | `palette.open_commands` |
+| Global | `Ctrl+B` | `dock.toggle_left` |
+| Global | `Ctrl+J` | `dock.toggle_bottom` |
+| Global | `Ctrl+Alt+A` | `agent.focus_dock` |
+| Split/Tab | `Ctrl+W` | `tab.close_or_pane` (prompts if dirty) |
+| Split/Tab | `Ctrl+\` / `Alt+Shift+D` | `split.vertical` |
+| Split/Tab | `Alt+Shift+H` | `split.horizontal` |
+| Split/Tab | `Alt+Arrow` | `focus.direction` |
+| Editor | `Ctrl+Z` / `Ctrl+Shift+Z` | `edit.undo` / `edit.redo` |
+| Editor | `F12` / `Shift+F12` | `lsp.goto_def` / `lsp.refs` |
+| Diff review | `Alt+]` / `Alt+[` | `diff.next_hunk` / `diff.prev_hunk` |
+| Diff review | `Alt+A` / `Alt+R` | `diff.accept_hunk` / `diff.reject_hunk` |
+
+## Mouse (SGR 1006)
+
+- Left click tab → focus pane + switch tab; middle click closes; `x` closes with dirty guard.
+- Drag split divider / dock handle → resize (clamped).
+- Click fold gutter → toggle fold without moving the cursor.
+- Wheel → scroll hovered pane; `Shift+Wheel` → horizontal / tab strip.
+- Right click → context menu scoped to the target.
+
+## `vim-lite` preset
+
+Adds Normal / Insert / Visual buffer modes and fold motions (`za`, `zc`, `zo`). No Lua/Vimscript.
+
+## Layout
+
+```
++-------------------------------------------------------------------+
+| Top bar: workspace | branch | LSP status | agent job pill         |
++------------+---------------------------------------+--------------+
+| Left dock  | Tiling tree (binary splits)           | Right dock   |
+| Files      |  tab1.rs | tab2*  ||  diff_review     | (optional)   |
+| Symbols    |                    ||                  |              |
++------------+---------------------------------------+--------------+
+| Bottom dock: Problems | Agent stream | Terminal                    |
++-------------------------------------------------------------------+
+```
+
+- Dragging a tab onto a pane edge splits it; onto the centre merges into its tab strip.
+- Agent output: docked stream (bottom/right) or a tiled `DiffReview` tab next to the target buffer.
+
+## Command palette
+
+| Prefix | Mode |
+|---|---|
+| *(none)* / `Ctrl+P` | Files (fuzzy, open-tab boost, dirty marker) |
+| `>` | Commands (with live keybinding column and scope tag) |
+| `@` | Document symbols |
+| `:` | Go to line[:col] |
+| `!` | Agent quick prompt with selection + context manifest |
+
+Previews open in a transient tab until confirmed or edited. Fuzzy matching runs off the UI thread
+against cached indices.

@@ -1,0 +1,47 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/clycody-core",
+    "crates/clycody-syntax",
+    "crates/clycody-layout",
+    "crates/clycody-lsp",
+    "crates/clycody-agent",
+    "crates/clycody-tui",
+    "crates/clycody-cli",
+]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/devscafecommunity/clycody"
+authors = ["Dev's Café Community"]
+
+[workspace.dependencies]
+# Internal crates
+clycody-core = { path = "crates/clycody-core" }
+clycody-syntax = { path = "crates/clycody-syntax" }
+clycody-layout = { path = "crates/clycody-layout" }
+clycody-lsp = { path = "crates/clycody-lsp" }
+clycody-agent = { path = "crates/clycody-agent" }
+clycody-tui = { path = "crates/clycody-tui" }
+
+# External — only what crates already use. Planned stack (add when the
+# first feature lands): tokio 1.55, tokio-util 0.7, crossbeam-channel 0.5,
+# serde 1, serde_json 1, toml 1, thiserror 2, tracing 0.1, ropey,
+# tree-sitter 0.27, lsp-types 0.97.
+ratatui = "0.30"
+crossterm = "0.29"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

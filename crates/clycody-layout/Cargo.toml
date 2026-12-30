@@ -1,0 +1,15 @@
+[package]
+name = "clycody-layout"
+description = "Binary tiling tree, tabs, docks, mouse hit-testing and keymap resolution. No terminal I/O"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+
+[dependencies]
+clycody-core.workspace = true
+
+[lints]
+workspace = true
