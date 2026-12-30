@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use clycody_config::{Config, Loaded};
 use clycody_core::ops::Change;
 use clycody_core::{CharRange, DocId, DocVersion, DocumentBuffer, Edit, EditSource, Selection};
 use clycody_layout::frame::{self, LayoutConfig, TabInfo};
@@ -132,7 +133,7 @@ pub struct IoRequest {
     pub cmd: LspCommand,
 }
 
-/// Delay between the last edit and `didChange`.
+/// Default delay between the last edit and `didChange`.
 pub const LSP_DEBOUNCE: Duration = Duration::from_millis(120);
 
 const STATUS_TTL: Duration = Duration::from_secs(5);
@@ -157,6 +158,10 @@ pub struct App {
     pub cfg: EditorConfig,
     /// Layout limits.
     pub layout_cfg: LayoutConfig,
+    /// Settings in effect; `keymap`, `cfg` and `layout_cfg` derive from them.
+    settings: Config,
+    /// Settings the language servers were started from.
+    server_settings: Config,
     /// Keyboard focus.
     pub focus: Focus,
     /// Open command palette.
@@ -207,6 +212,8 @@ impl App {
             keymap: Keymap::cua(),
             cfg: EditorConfig::default(),
             layout_cfg: LayoutConfig::default(),
+            settings: Config::default(),
+            server_settings: Config::default(),
             focus: Focus::Explorer,
             palette: None,
             files: Vec::new(),
@@ -316,6 +323,59 @@ impl App {
     pub fn set_files(&mut self, files: Vec<String>) {
         self.files = files;
         self.files_ready = true;
+        self.refresh_palette();
+    }
+
+    // ----- settings ------------------------------------------------------
+
+    /// Settings in effect.
+    pub fn settings(&self) -> &Config {
+        &self.settings
+    }
+
+    /// Installs the startup settings. Problems go to the status bar.
+    pub fn configure(&mut self, loaded: Loaded) {
+        self.server_settings = loaded.config.clone();
+        self.apply_settings(loaded.config);
+        let problems = [loaded.errors, loaded.notices].concat();
+        if !problems.is_empty() {
+            self.warn(problems.join(" · "));
+        }
+    }
+
+    /// Installs reloaded settings, or keeps the current ones if a file is broken.
+    pub fn reload_config(&mut self, loaded: Loaded) {
+        if !loaded.errors.is_empty() {
+            self.warn(format!(
+                "{} — keeping the previous settings",
+                loaded.errors.join(" · ")
+            ));
+            return;
+        }
+        let restart = self.server_settings.servers_differ(&loaded.config);
+        self.apply_settings(loaded.config);
+        if !loaded.notices.is_empty() {
+            self.warn(loaded.notices.join(" · "));
+        } else if restart {
+            self.warn("Settings reloaded — restart clycody to apply the [lsp] changes");
+        } else {
+            self.info("Settings reloaded");
+        }
+    }
+
+    fn apply_settings(&mut self, new: Config) {
+        // Only a changed setting moves a dock: the user may have resized it.
+        if new.layout.left_dock_width != self.settings.layout.left_dock_width {
+            self.ws.left.size = new.layout.left_dock_width;
+        }
+        if new.layout.bottom_dock_height != self.settings.layout.bottom_dock_height {
+            self.ws.bottom.size = new.layout.bottom_dock_height;
+        }
+        self.keymap = new.keymap.clone();
+        self.cfg = EditorConfig::from(&new.editor);
+        self.layout_cfg = new.layout.limits;
+        self.settings = new;
+        // The command palette shows key bindings.
         self.refresh_palette();
     }
 
@@ -732,9 +792,10 @@ impl App {
     }
 
     fn doc_changed(&mut self, doc: DocId) {
-        if self.language_id(doc).is_some() {
+        if let Some(id) = self.language_id(doc) {
+            let delay = self.settings.lsp_debounce(id).unwrap_or(LSP_DEBOUNCE);
             // Trailing debounce: the timer restarts on every edit.
-            self.lsp_pending.insert(doc, Instant::now() + LSP_DEBOUNCE);
+            self.lsp_pending.insert(doc, Instant::now() + delay);
         }
     }
 

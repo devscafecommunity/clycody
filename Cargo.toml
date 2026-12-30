@@ -5,6 +5,7 @@ members = [
     "crates/clycody-syntax",
     "crates/clycody-layout",
     "crates/clycody-lsp",
+    "crates/clycody-config",
     "crates/clycody-agent",
     "crates/clycody-tui",
     "crates/clycody-cli",
@@ -24,11 +25,14 @@ clycody-core = { path = "crates/clycody-core" }
 clycody-syntax = { path = "crates/clycody-syntax" }
 clycody-layout = { path = "crates/clycody-layout" }
 clycody-lsp = { path = "crates/clycody-lsp" }
+clycody-config = { path = "crates/clycody-config" }
 clycody-agent = { path = "crates/clycody-agent" }
 clycody-tui = { path = "crates/clycody-tui" }
 
 # External — only what crates already use. Still planned: tokio-util 0.7,
-# toml 1, tracing 0.1.
+# tracing 0.1.
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 ratatui = "0.30"
 crossterm = "0.29"
 ropey = "1.6"

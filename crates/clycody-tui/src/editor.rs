@@ -1,5 +1,6 @@
 //! Per-tab editor view state, display-column math and editor key handling.
 
+use clycody_config::EditorSettings;
 use clycody_core::ops::{self, Change};
 use clycody_core::{DocumentBuffer, Selection};
 use clycody_layout::Key;
@@ -22,11 +23,22 @@ pub struct EditorConfig {
 
 impl Default for EditorConfig {
     fn default() -> Self {
+        Self::from(&EditorSettings::default())
+    }
+}
+
+impl From<&EditorSettings> for EditorConfig {
+    fn from(s: &EditorSettings) -> Self {
+        let indent = if s.insert_spaces {
+            " ".repeat(s.tab_size)
+        } else {
+            "\t".into()
+        };
         Self {
-            tab_width: 4,
-            indent: "    ".into(),
-            scroll_off: 3,
-            scroll_lines: 3,
+            tab_width: s.tab_size,
+            indent,
+            scroll_off: s.scroll_off,
+            scroll_lines: s.scroll_lines,
         }
     }
 }

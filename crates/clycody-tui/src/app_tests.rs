@@ -764,3 +764,95 @@ fn lsp_sync_and_diagnostics() {
             .any(|r| matches!(r.cmd, LspCommand::DidClose { .. }))
     );
 }
+
+fn load(d: &std::path::Path, user: &str) -> clycody_config::Loaded {
+    let file = d.join("user.toml");
+    fs::write(&file, user).unwrap();
+    clycody_config::ConfigSources::with_file(&file, d, &[])
+        .unwrap()
+        .load()
+}
+
+fn status(a: &App) -> (String, bool) {
+    let s = a.status.as_ref().expect("a status message");
+    (s.text.clone(), s.warn)
+}
+
+#[test]
+fn config_reload_applies_live() {
+    let (mut a, d) = app("config");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    a.reload_config(load(
+        &d,
+        r#"
+[editor]
+tab_size = 2
+scroll_lines = 1
+[layout]
+left_dock_width = 40
+bottom_dock_height = 6
+[[keymap.overrides]]
+scope = "global"
+chord = "f5"
+action = "dock.toggle_bottom"
+"#,
+    ));
+    assert_eq!(status(&a), ("Settings reloaded".into(), false));
+    key(&mut a, "tab");
+    assert!(active_text(&a).starts_with("  alpha"));
+    key(&mut a, "f5");
+    assert_eq!(a.frame.left_dock.unwrap().w, 39);
+    assert_eq!(a.frame.bottom_dock.unwrap().h, 5);
+
+    // A dock resized by hand keeps its size when other settings change.
+    a.ws.left.size = 33;
+    a.reload_config(load(
+        &d,
+        "[editor]\ninsert_spaces = false\n[layout]\nleft_dock_width = 40",
+    ));
+    assert_eq!(a.ws.left.size, 33);
+    assert_eq!(a.ws.bottom.size, 10, "removed settings return to default");
+    key(&mut a, "tab");
+    assert!(active_text(&a).starts_with("  \talpha"));
+    let was_open = a.ws.bottom.open;
+    key(&mut a, "f5");
+    assert_eq!(a.ws.bottom.open, was_open, "removed override is gone");
+}
+
+#[test]
+fn broken_reload_keeps_the_last_good_config() {
+    let (mut a, d) = app("config-bad");
+    a.configure(load(&d, "[editor]\ntab_size = 2"));
+    assert!(a.status.is_none(), "a clean start is silent");
+    a.reload_config(load(&d, "[editor]\ntab_size = 99"));
+    assert_eq!(a.cfg.tab_width, 2);
+    let (text, warn) = status(&a);
+    assert!(warn && text.contains("User config:2:12"), "{text}");
+}
+
+#[test]
+fn startup_reports_config_problems() {
+    let (mut a, d) = app("config-start");
+    a.configure(load(&d, "nope"));
+    let (text, warn) = status(&a);
+    assert!(warn && text.contains("User config:1:"), "{text}");
+}
+
+#[test]
+fn server_changes_ask_for_a_restart() {
+    let (mut a, d) = app("config-lsp");
+    a.configure(load(&d, "[lsp.rust]\ncommand = \"ra-one\""));
+    a.reload_config(load(&d, "[lsp.rust]\ncommand = \"ra-two\""));
+    assert!(status(&a).0.contains("restart"), "{:?}", a.status);
+    // Going back to what is running needs no restart.
+    a.reload_config(load(
+        &d,
+        "[lsp.rust]\ncommand = \"ra-one\"\ndebounce_ms = 5000",
+    ));
+    assert_eq!(status(&a).0, "Settings reloaded");
+    // The debounce is live.
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    typ(&mut a, "x");
+    let wait = a.next_deadline().unwrap() - std::time::Instant::now();
+    assert!(wait > std::time::Duration::from_secs(4), "{wait:?}");
+}

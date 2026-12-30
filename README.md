@@ -27,9 +27,10 @@ Graphical debugger, Markdown preview, 3-way merge, git graph, extension marketpl
 | `clycody-syntax` | tree-sitter parses, highlights, fold regions, outlines |
 | `clycody-layout` | Binary tiling tree, tabs, docks, hit-testing, keymaps |
 | `clycody-lsp` | Async LSP client, debounced `didChange`, versioned diagnostics |
+| `clycody-config` | Layered TOML settings, validation, change detection |
 | `clycody-agent` | Agent drivers, context manifest, redaction, command sandbox |
 | `clycody-tui` | ratatui + crossterm frontend, frame-paced UI loop |
-| `clycody-cli` | `clycody` binary: flags, config, trust, runtime wiring, shutdown |
+| `clycody-cli` | `clycody` binary: flags, trust, runtime wiring, shutdown |
 
 ## Docs
 
@@ -77,6 +78,24 @@ problems panel (`Ctrl+J`; click a row to jump, `F8`/`Shift+F8` to walk them).
 A missing server is reported once in the status bar; a server that dies during startup shows the
 last lines of its stderr. `CLYCODY_NO_LSP=1` disables servers, `CLYCODY_LSP_LOG=<file>` logs every
 server event.
+
+## Configuration
+
+Settings live in `~/.config/clycody/config.toml` and are reloaded when you save the file:
+
+```toml
+[editor]
+tab_size = 2
+
+[[keymap.overrides]]
+scope = "global"
+chord = "f5"
+action = "dock.toggle_bottom"
+```
+
+A repository can set editor and layout options in `.clycody/config.toml`, but not commands or keys.
+`--set editor.tab_size=2` overrides a setting for one run and `--config FILE` replaces the user file.
+All settings: [docs/config.md](docs/config.md).
 
 ## Keys (default `cua` preset)
 

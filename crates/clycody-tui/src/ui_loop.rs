@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use clycody_config::{Loaded, Watcher};
 use crossbeam_channel::{RecvTimeoutError, Sender, bounded};
 use crossterm::event;
 use ratatui::Terminal;
@@ -28,12 +29,18 @@ pub enum AppEvent {
     FileIndex(Vec<String>),
     /// Language-server event.
     Lsp(clycody_lsp::LspEvent),
+    /// The config files changed.
+    ConfigReloaded(Box<Loaded>),
+    /// The terminal stopped delivering input.
+    InputClosed,
 }
 
 /// Minimum time between frames (~120 Hz).
 pub const FRAME_BUDGET: Duration = Duration::from_millis(8);
 const MAX_EVENTS_PER_SLICE: usize = 256;
 const IDLE_TICK: Duration = Duration::from_millis(500);
+/// Poll interval for config files; a change must survive one interval.
+const CONFIG_POLL: Duration = Duration::from_millis(200);
 const MAX_INDEXED_FILES: usize = 100_000;
 
 fn spawn_reader(tx: Sender<AppEvent>, stop: Arc<AtomicBool>) -> thread::JoinHandle<()> {
@@ -56,6 +63,10 @@ fn spawn_reader(tx: Sender<AppEvent>, stop: Arc<AtomicBool>) -> thread::JoinHand
                     Err(_) => break,
                 }
             }
+            // Other threads keep the channel open, so say it explicitly.
+            if !stop.load(Ordering::Relaxed) {
+                let _ = tx.send(AppEvent::InputClosed);
+            }
         })
         .expect("spawn input thread")
 }
@@ -66,6 +77,22 @@ fn spawn_indexer(tx: Sender<AppEvent>, root: std::path::PathBuf) {
         .spawn(move || {
             let files = index_files(&root, MAX_INDEXED_FILES);
             let _ = tx.send(AppEvent::FileIndex(files));
+        });
+}
+
+fn spawn_config_watcher(tx: Sender<AppEvent>, mut watcher: Watcher, stop: Arc<AtomicBool>) {
+    let _ = thread::Builder::new()
+        .name("clycody-config".into())
+        .spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                thread::sleep(CONFIG_POLL);
+                let Some(loaded) = watcher.poll() else {
+                    continue;
+                };
+                if tx.send(AppEvent::ConfigReloaded(Box::new(loaded))).is_err() {
+                    break;
+                }
+            }
         });
 }
 
@@ -88,11 +115,13 @@ fn apply(app: &mut App, ev: AppEvent, pending_drag: &mut Option<InputEvent>) {
             }
             app.handle_lsp(ev);
         }
+        AppEvent::ConfigReloaded(loaded) => app.reload_config(*loaded),
+        AppEvent::InputClosed => app.should_quit = true,
     }
 }
 
-/// Runs the editor until the user quits.
-pub fn run(mut app: App) -> io::Result<()> {
+/// Runs the editor until the user quits. `watcher` drives config hot reload.
+pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
     let guard = TerminalGuard::enter()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
 
@@ -100,6 +129,7 @@ pub fn run(mut app: App) -> io::Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let reader = spawn_reader(tx.clone(), stop.clone());
     spawn_indexer(tx.clone(), app.root.clone());
+    spawn_config_watcher(tx.clone(), watcher, stop.clone());
     // Language servers run on their own runtime; events come back through the channel.
     let mut lsp = if std::env::var_os("CLYCODY_NO_LSP").is_some() {
         None
@@ -107,7 +137,8 @@ pub fn run(mut app: App) -> io::Result<()> {
         let tx = tx.clone();
         // CLYCODY_LSP_LOG=<file> appends every server event, for troubleshooting.
         let log = std::env::var_os("CLYCODY_LSP_LOG").map(std::path::PathBuf::from);
-        clycody_lsp::LspManager::new(app.root.clone(), move |ev| {
+        let settings = app.settings().clone();
+        let emit = move |ev| {
             if let Some(path) = &log {
                 if let Ok(mut f) = std::fs::OpenOptions::new()
                     .create(true)
@@ -118,6 +149,9 @@ pub fn run(mut app: App) -> io::Result<()> {
                 }
             }
             let _ = tx.send(AppEvent::Lsp(ev));
+        };
+        clycody_lsp::LspManager::with_resolver(app.root.clone(), emit, move |id| {
+            settings.server(id)
         })
         .ok()
     };
@@ -228,5 +262,15 @@ mod tests {
             &mut pending,
         );
         assert!(app.files_ready);
+        let mut loaded = Loaded::default();
+        loaded.config.editor.tab_size = 7;
+        apply(
+            &mut app,
+            AppEvent::ConfigReloaded(Box::new(loaded)),
+            &mut pending,
+        );
+        assert_eq!(app.cfg.tab_width, 7);
+        apply(&mut app, AppEvent::InputClosed, &mut pending);
+        assert!(app.should_quit);
     }
 }
