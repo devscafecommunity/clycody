@@ -1,0 +1,514 @@
+//! End-to-end tests: drive `App` with input events and render into a
+//! `TestBackend`, asserting on files, state and screen contents.
+
+use std::fs;
+use std::path::PathBuf;
+
+use clycody_layout::{Chord, Key, Mods, Rect};
+use ratatui::Terminal;
+use ratatui::backend::TestBackend;
+
+use crate::app::{App, Focus};
+use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
+use crate::view;
+
+const W: u16 = 100;
+const H: u16 = 30;
+
+fn fixture(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("clycody-app-{tag}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&d);
+    fs::create_dir_all(d.join("src")).unwrap();
+    fs::write(
+        d.join("src/main.rs"),
+        "fn main() {\n    println!(\"hi\");\n}\n",
+    )
+    .unwrap();
+    fs::write(d.join("notes.txt"), "alpha beta\ngamma\n").unwrap();
+    d
+}
+
+fn app(tag: &str) -> (App, PathBuf) {
+    let d = fixture(tag);
+    let mut a = App::new(&d);
+    a.prepare(Rect::new(0, 0, W, H));
+    (a, d)
+}
+
+fn key(a: &mut App, s: &str) {
+    let c = Chord::parse(s).unwrap();
+    a.handle(InputEvent::Key(KeyInput::with(c.mods, c.key)));
+    a.prepare(Rect::new(0, 0, W, H));
+}
+
+fn typ(a: &mut App, text: &str) {
+    for c in text.chars() {
+        a.handle(InputEvent::Key(KeyInput::with(Mods::NONE, Key::Char(c))));
+    }
+    a.prepare(Rect::new(0, 0, W, H));
+}
+
+fn mouse(a: &mut App, kind: MouseKind, col: u16, row: u16, mods: Mods) {
+    a.handle(InputEvent::Mouse(MouseInput {
+        kind,
+        col,
+        row,
+        mods,
+    }));
+    a.prepare(Rect::new(0, 0, W, H));
+}
+
+fn click(a: &mut App, col: u16, row: u16) {
+    mouse(a, MouseKind::Down(Button::Left), col, row, Mods::NONE);
+    mouse(a, MouseKind::Up(Button::Left), col, row, Mods::NONE);
+}
+
+fn screen(a: &mut App) -> Vec<String> {
+    let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
+    t.draw(|f| {
+        a.prepare(Rect::new(0, 0, W, H));
+        view::render(f, a);
+    })
+    .unwrap();
+    let buf = t.backend().buffer().clone();
+    (0..H)
+        .map(|y| {
+            (0..W)
+                .map(|x| buf[(x, y)].symbol().to_string())
+                .collect::<String>()
+        })
+        .collect()
+}
+
+fn active_text(a: &App) -> String {
+    let (_, _, doc) = a.active_editor().unwrap();
+    a.docs[&doc].text()
+}
+
+fn cursor(a: &App) -> usize {
+    let (_, tab, _) = a.active_editor().unwrap();
+    a.views[&tab].sel.head
+}
+
+#[test]
+fn open_type_undo_save() {
+    let (mut a, d) = app("edit");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    assert_eq!(a.focus, Focus::Editor);
+    key(&mut a, "end");
+    typ(&mut a, " delta");
+    assert_eq!(active_text(&a), "alpha beta delta\ngamma\n");
+    let s = screen(&mut a);
+    assert!(
+        s[0].contains("notes.txt ●"),
+        "dirty marker in tab: {}",
+        s[0]
+    );
+    assert!(s[H as usize - 1].contains("Ln 1, Col 17"));
+    key(&mut a, "ctrl+z");
+    assert_eq!(
+        active_text(&a),
+        "alpha beta \ngamma\n",
+        "undo removes the last word"
+    );
+    key(&mut a, "ctrl+y");
+    key(&mut a, "ctrl+s");
+    assert_eq!(
+        fs::read_to_string(d.join("notes.txt")).unwrap(),
+        "alpha beta delta\ngamma\n"
+    );
+    assert!(screen(&mut a)[0].contains("notes.txt ×"));
+    key(&mut a, "enter");
+    typ(&mut a, "x");
+    key(&mut a, "backspace");
+    key(&mut a, "backspace");
+    assert_eq!(active_text(&a), "alpha beta delta\ngamma\n");
+}
+
+#[test]
+fn render_shows_chrome() {
+    let (mut a, d) = app("render");
+    let s = screen(&mut a);
+    assert!(s[0].contains("EXPLORER"));
+    assert!(s.iter().any(|l| l.contains("▸ src")));
+    assert!(s.iter().any(|l| l.contains("Go to file")), "welcome screen");
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    let s = screen(&mut a);
+    assert!(
+        s.iter().any(|l| l.contains("▾ src")),
+        "explorer reveals the open file"
+    );
+    assert!(s[1].contains("1  fn main() {"));
+    assert!(s[2].contains("println!"));
+    assert!(s[H as usize - 1].contains("src/main.rs"));
+}
+
+#[test]
+fn palette_files_commands_and_goto() {
+    let (mut a, _d) = app("palette");
+    key(&mut a, "ctrl+p");
+    assert!(screen(&mut a).iter().any(|l| l.contains("Indexing")));
+    a.set_files(vec!["notes.txt".into(), "src/main.rs".into()]);
+    typ(&mut a, "mai");
+    let s = screen(&mut a);
+    assert!(s.iter().any(|l| l.contains("Go to File")));
+    assert!(s.iter().any(|l| l.contains("src/main.rs")));
+    key(&mut a, "enter");
+    assert!(a.palette.is_none());
+    assert!(active_text(&a).starts_with("fn main"));
+
+    key(&mut a, "f1");
+    typ(&mut a, "split right");
+    assert!(
+        screen(&mut a).iter().any(|l| l.contains("Ctrl+\\")),
+        "keybinding hint shown"
+    );
+    key(&mut a, "enter");
+    assert_eq!(a.ws.panes().count(), 2);
+
+    key(&mut a, "ctrl+g");
+    typ(&mut a, "2:5");
+    key(&mut a, "enter");
+    assert_eq!(cursor(&a), 12 + 4);
+
+    key(&mut a, "ctrl+p");
+    key(&mut a, "esc");
+    assert!(a.palette.is_none());
+    key(&mut a, "ctrl+shift+p");
+    key(&mut a, "backspace");
+    key(&mut a, "backspace");
+    assert!(a.palette.is_none(), "backspace on empty query closes");
+}
+
+#[test]
+fn split_focus_and_shared_document() {
+    let (mut a, d) = app("split");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    key(&mut a, "ctrl+\\");
+    assert_eq!(a.ws.panes().count(), 2);
+    key(&mut a, "alt+left");
+    let left = a.ws.focused();
+    key(&mut a, "ctrl+home");
+    typ(&mut a, ">");
+    key(&mut a, "alt+right");
+    assert_ne!(a.ws.focused(), left);
+    assert_eq!(
+        active_text(&a),
+        ">alpha beta\ngamma\n",
+        "both panes show one buffer"
+    );
+    assert_eq!(cursor(&a), 0, "a cursor at the insertion point stays put");
+    key(&mut a, "end");
+    assert_eq!(cursor(&a), 11);
+    key(&mut a, "alt+left");
+    key(&mut a, "alt+left");
+    assert_eq!(
+        a.focus,
+        Focus::Explorer,
+        "left of the leftmost pane is the explorer"
+    );
+    key(&mut a, "ctrl+e");
+    assert_eq!(a.focus, Focus::Editor);
+    key(&mut a, "alt+shift+h");
+    assert_eq!(a.ws.panes().count(), 3);
+    key(&mut a, "alt+up");
+    key(&mut a, "alt+down");
+    key(&mut a, "ctrl+pagedown");
+    key(&mut a, "ctrl+pageup");
+}
+
+#[test]
+fn close_and_quit_guards() {
+    let (mut a, d) = app("guards");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    typ(&mut a, "x");
+    key(&mut a, "ctrl+w");
+    assert!(a.active_editor().is_some(), "first close is refused");
+    assert!(a.status.as_ref().unwrap().warn);
+    key(&mut a, "ctrl+w");
+    assert!(a.active_editor().is_none());
+    assert!(a.docs.is_empty());
+
+    a.open_path(&d.join("notes.txt")).unwrap();
+    typ(&mut a, "y");
+    key(&mut a, "ctrl+q");
+    assert!(!a.should_quit);
+    key(&mut a, "ctrl+q");
+    assert!(a.should_quit);
+}
+
+#[test]
+fn clipboard_copy_cut_paste() {
+    let (mut a, d) = app("clip");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    key(&mut a, "ctrl+c");
+    assert_eq!(a.clipboard, "alpha beta\n", "no selection copies the line");
+    assert!(a.outbox[0].starts_with("\x1b]52;c;"));
+    key(&mut a, "ctrl+x");
+    assert_eq!(active_text(&a), "gamma\n");
+    key(&mut a, "ctrl+end");
+    key(&mut a, "ctrl+v");
+    assert_eq!(active_text(&a), "gamma\nalpha beta\n");
+    key(&mut a, "ctrl+a");
+    key(&mut a, "ctrl+c");
+    assert_eq!(a.clipboard, "gamma\nalpha beta\n");
+    a.handle(InputEvent::Paste("Z".into()));
+    assert_eq!(active_text(&a), "Z");
+    key(&mut a, "ctrl+shift+k");
+    assert_eq!(active_text(&a), "");
+    key(&mut a, "shift+left");
+    key(&mut a, "esc");
+}
+
+#[test]
+fn explorer_keyboard() {
+    let (mut a, d) = app("explorer");
+    assert_eq!(a.focus, Focus::Explorer);
+    key(&mut a, "right");
+    assert!(a.explorer.rows[0].expanded);
+    key(&mut a, "right");
+    key(&mut a, "enter");
+    assert!(a.active_editor().is_some());
+    assert_eq!(a.display_path(a.active_editor().unwrap().2), "src/main.rs");
+    key(&mut a, "ctrl+shift+e");
+    assert_eq!(a.focus, Focus::Explorer);
+    key(&mut a, "left");
+    assert_eq!(a.explorer.selected, 0);
+    key(&mut a, "left");
+    assert!(!a.explorer.rows[0].expanded);
+    key(&mut a, "end");
+    key(&mut a, "pageup");
+    key(&mut a, "pagedown");
+    key(&mut a, "home");
+    key(&mut a, "up");
+    key(&mut a, "down");
+    key(&mut a, "esc");
+    assert_eq!(a.focus, Focus::Editor);
+    key(&mut a, "ctrl+b");
+    assert!(!a.ws.left.open);
+    key(&mut a, "ctrl+j");
+    assert!(screen(&mut a).iter().any(|l| l.contains("PROBLEMS")));
+    assert!(a.open_path(&d.join("src")).is_err());
+}
+
+#[test]
+fn mouse_tabs_editor_and_explorer() {
+    let (mut a, d) = app("mouse");
+    // Explorer: row 1 is "src" (row 0 is the header).
+    click(&mut a, 3, 1);
+    assert!(a.explorer.rows[0].expanded);
+    click(&mut a, 3, 2); // src/main.rs
+    assert_eq!(a.focus, Focus::Editor);
+    a.open_path(&d.join("notes.txt")).unwrap();
+    a.prepare(Rect::new(0, 0, W, H));
+    let pl = a.frame.panes[0].clone();
+    assert_eq!(pl.tabs.len(), 2);
+    let first = pl.tabs[0].clone();
+    click(&mut a, first.rect.x + 1, 0);
+    assert_eq!(a.ws.active_tab().unwrap().id, first.tab);
+
+    // Click into the text: line 2, after the gutter.
+    let gutter = 5;
+    let x = pl.body.x + gutter + 4;
+    click(&mut a, x, pl.body.y + 1);
+    assert_eq!(
+        a.docs[&a.active_editor().unwrap().2].char_to_line_col(cursor(&a)),
+        (1, 4)
+    );
+    // Double click selects the word.
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        x + 1,
+        pl.body.y + 1,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        x + 1,
+        pl.body.y + 1,
+        Mods::NONE,
+    );
+    let (_, tab, _) = a.active_editor().unwrap();
+    assert_eq!(a.views[&tab].sel.range().len(), "println".len());
+    mouse(
+        &mut a,
+        MouseKind::Up(Button::Left),
+        x,
+        pl.body.y + 1,
+        Mods::NONE,
+    );
+    // Drag selection.
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        pl.body.x + gutter,
+        pl.body.y,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Drag(Button::Left),
+        pl.body.x + gutter + 2,
+        pl.body.y,
+        Mods::NONE,
+    );
+    assert_eq!(a.views[&tab].sel.range().len(), 2);
+    mouse(&mut a, MouseKind::Up(Button::Left), 0, 0, Mods::NONE);
+    // Shift-click extends.
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        pl.body.x + gutter + 5,
+        pl.body.y,
+        Mods {
+            shift: true,
+            ..Mods::NONE
+        },
+    );
+    assert_eq!(a.views[&tab].sel.range().len(), 5);
+
+    // Close via the × of the second tab (clean: closes at once).
+    let second = a.frame.panes[0].tabs[1].clone();
+    click(&mut a, second.close.x, second.close.y);
+    assert_eq!(a.frame.panes[0].tabs.len(), 1);
+    // Middle click closes too.
+    let only = a.frame.panes[0].tabs[0].clone();
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Middle),
+        only.rect.x + 1,
+        0,
+        Mods::NONE,
+    );
+    assert!(a.active_editor().is_none());
+}
+
+#[test]
+fn mouse_resize_and_scroll() {
+    let (mut a, d) = app("resize");
+    let long: String = (1..=200).map(|i| format!("line {i}\n")).collect();
+    fs::write(d.join("long.txt"), long).unwrap();
+    a.open_path(&d.join("long.txt")).unwrap();
+    key(&mut a, "ctrl+\\");
+    let div = a.frame.dividers[0];
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        div.rect.x,
+        5,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Drag(Button::Left),
+        div.span.x + 20,
+        5,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Up(Button::Left),
+        div.span.x + 20,
+        5,
+        Mods::NONE,
+    );
+    assert_eq!(a.frame.panes[0].rect.w, 20);
+
+    let handle = a.frame.left_handle.unwrap();
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        handle.x,
+        3,
+        Mods::NONE,
+    );
+    mouse(&mut a, MouseKind::Drag(Button::Left), 15, 3, Mods::NONE);
+    mouse(&mut a, MouseKind::Up(Button::Left), 15, 3, Mods::NONE);
+    assert_eq!(a.ws.left.size, 16);
+
+    key(&mut a, "ctrl+j");
+    let bh = a.frame.bottom_handle.unwrap();
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        bh.x + 2,
+        bh.y,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Drag(Button::Left),
+        bh.x + 2,
+        20,
+        Mods::NONE,
+    );
+    assert_eq!(a.ws.bottom.size, 9);
+
+    let body = a.frame.panes[1].body;
+    mouse(
+        &mut a,
+        MouseKind::ScrollDown,
+        body.x + 2,
+        body.y + 2,
+        Mods::NONE,
+    );
+    let tab =
+        a.ws.pane(a.frame.panes[1].pane)
+            .unwrap()
+            .active_tab()
+            .unwrap()
+            .id;
+    assert_eq!(a.views[&tab].scroll_line, 3);
+    mouse(
+        &mut a,
+        MouseKind::ScrollUp,
+        body.x + 2,
+        body.y + 2,
+        Mods::NONE,
+    );
+    assert_eq!(a.views[&tab].scroll_line, 0);
+    mouse(&mut a, MouseKind::ScrollDown, 2, 5, Mods::NONE); // explorer
+    key(&mut a, "pagedown");
+    key(&mut a, "pagedown");
+    assert!(
+        a.views[&a.active_editor().unwrap().1].scroll_line > 0,
+        "cursor follows page down"
+    );
+}
+
+#[test]
+fn palette_mouse_and_status_expiry() {
+    let (mut a, _d) = app("palmouse");
+    a.set_files(vec!["notes.txt".into()]);
+    key(&mut a, "ctrl+p");
+    let rect = a.palette.as_ref().unwrap().rect;
+    mouse(
+        &mut a,
+        MouseKind::ScrollDown,
+        rect.x + 2,
+        rect.y + 2,
+        Mods::NONE,
+    );
+    click(&mut a, rect.x + 3, rect.y + 2);
+    assert!(a.palette.is_none());
+    assert!(a.active_editor().is_some());
+    key(&mut a, "ctrl+p");
+    click(&mut a, 1, H - 2);
+    assert!(a.palette.is_none(), "backdrop click closes");
+    a.handle(InputEvent::Paste("not\nhere".into()));
+    key(&mut a, "ctrl+p");
+    a.handle(InputEvent::Paste("no\ntes".into()));
+    assert_eq!(a.palette.as_ref().unwrap().palette.query, "no tes");
+    key(&mut a, "ctrl+backspace");
+    assert_eq!(a.palette.as_ref().unwrap().palette.query, "");
+    key(&mut a, "ctrl+q");
+    assert!(!a.should_quit, "the earlier paste left notes.txt dirty");
+    key(&mut a, "ctrl+q");
+    assert!(a.should_quit, "global keys still work in the palette");
+    key(&mut a, "ctrl+s");
+    assert!(a.status.is_some());
+    assert!(!a.tick(std::time::Instant::now()));
+    assert!(a.tick(std::time::Instant::now() + std::time::Duration::from_secs(6)));
+}
