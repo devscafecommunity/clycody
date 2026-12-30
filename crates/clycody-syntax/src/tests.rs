@@ -1,0 +1,223 @@
+use std::path::Path;
+
+use clycody_core::{CharRange, Edit};
+use ropey::Rope;
+
+use super::*;
+
+fn spans(syntax: &Syntax, rope: &Rope) -> Vec<(String, Highlight)> {
+    let hl = syntax.highlights(rope, 0..rope.len_chars());
+    let text: Vec<char> = rope.chars().collect();
+    let mut out: Vec<(String, Highlight)> = Vec::new();
+    let mut i = 0;
+    while i < hl.len() {
+        if let Some(k) = hl[i] {
+            let mut j = i;
+            while j < hl.len() && hl[j] == Some(k) {
+                j += 1;
+            }
+            out.push((text[i..j].iter().collect(), k));
+            i = j;
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn has(spans: &[(String, Highlight)], text: &str, kind: Highlight) -> bool {
+    spans.iter().any(|(t, k)| t == text && *k == kind)
+}
+
+#[test]
+fn detects_languages() {
+    let cases = [
+        ("src/main.rs", Some(Lang::Rust)),
+        ("a.py", Some(Lang::Python)),
+        ("x.JSX", Some(Lang::JavaScript)),
+        ("x.ts", Some(Lang::TypeScript)),
+        ("x.tsx", Some(Lang::Tsx)),
+        ("package.json", Some(Lang::Json)),
+        ("Cargo.toml", Some(Lang::Toml)),
+        ("Cargo.lock", Some(Lang::Toml)),
+        ("run.sh", Some(Lang::Bash)),
+        (".bashrc", Some(Lang::Bash)),
+        ("README.md", None),
+        ("Makefile", None),
+    ];
+    for (p, want) in cases {
+        assert_eq!(Lang::from_path(Path::new(p)), want, "{p}");
+    }
+    assert_eq!(Lang::Tsx.name(), "TSX");
+}
+
+#[test]
+fn every_default_language_loads() {
+    for lang in Lang::ALL {
+        assert!(
+            lang.is_available(),
+            "{lang:?} grammar or highlight query failed to load"
+        );
+        let s = Syntax::new(*lang).unwrap();
+        assert_eq!(s.lang(), *lang);
+    }
+}
+
+#[test]
+fn highlights_rust() {
+    let rope =
+        Rope::from_str("// hi\nfn main() {\n    let s = \"x\\n\";\n    println!(\"{}\", 42);\n}\n");
+    let mut s = Syntax::new(Lang::Rust).unwrap();
+    assert!(!s.is_parsed());
+    assert!(
+        s.highlights(&rope, 0..10).iter().all(Option::is_none),
+        "no tree yet"
+    );
+    s.parse(&rope);
+    assert!(s.is_parsed());
+    let sp = spans(&s, &rope);
+    assert!(has(&sp, "// hi", Highlight::Comment), "{sp:?}");
+    assert!(has(&sp, "fn", Highlight::Keyword), "{sp:?}");
+    assert!(has(&sp, "main", Highlight::Function), "{sp:?}");
+    assert!(has(&sp, "\\n", Highlight::Escape), "{sp:?}");
+    // The upstream Rust query captures literals as `@constant.builtin`.
+    assert!(has(&sp, "42", Highlight::Constant), "{sp:?}");
+    assert!(
+        sp.iter()
+            .any(|(t, k)| t.starts_with("println") && *k == Highlight::Macro),
+        "{sp:?}"
+    );
+}
+
+#[test]
+fn highlights_are_limited_to_the_range() {
+    let rope = Rope::from_str("fn a() {}\nfn b() {}\n");
+    let mut s = Syntax::new(Lang::Rust).unwrap();
+    s.parse(&rope);
+    let hl = s.highlights(&rope, 10..20);
+    assert_eq!(hl.len(), 10);
+    assert_eq!(hl[0], Some(Highlight::Keyword));
+    assert_eq!(
+        s.highlights(&rope, 15..999).len(),
+        5,
+        "clamped to the document"
+    );
+    assert!(s.highlights(&rope, 50..60).is_empty());
+}
+
+#[test]
+fn incremental_parse_matches_full_parse() {
+    let text = "fn main() {\n    let x = 1;\n}\n";
+    let mut rope = Rope::from_str(text);
+    let mut inc = Syntax::new(Lang::Rust).unwrap();
+    inc.parse(&rope);
+    let edits = vec![
+        Edit::replace(CharRange::new(16, 17), "value"),
+        Edit::insert(0, "// head\n"),
+        Edit::insert(0, "é"),
+    ];
+    let ie = input_edits(&rope, &edits);
+    assert_eq!(ie.len(), 3);
+    assert_eq!(ie[0].start_position, Point { row: 1, column: 4 });
+    assert_eq!(ie[2].new_end_byte, 2, "byte offsets, not chars");
+    for e in &edits {
+        rope.remove(e.range.start..e.range.end);
+        rope.insert(e.range.start, &e.text);
+    }
+    inc.edit(&ie);
+    inc.parse(&rope);
+    let mut full = Syntax::new(Lang::Rust).unwrap();
+    full.parse(&rope);
+    assert_eq!(spans(&inc, &rope), spans(&full, &rope));
+    assert!(has(&spans(&inc, &rope), "// head", Highlight::Comment));
+    inc.invalidate();
+    assert!(!inc.is_parsed());
+    inc.edit(&ie); // no tree: no-op
+}
+
+#[test]
+fn other_languages_highlight() {
+    let cases: &[(Lang, &str, &str, Highlight)] = &[
+        (
+            Lang::Python,
+            "def f():\n    return 1\n",
+            "def",
+            Highlight::Keyword,
+        ),
+        (
+            Lang::JavaScript,
+            "const a = 'x';\n",
+            "'x'",
+            Highlight::String,
+        ),
+        (
+            Lang::TypeScript,
+            "let n: number = 1;\n",
+            "number",
+            Highlight::Type,
+        ),
+        (
+            Lang::Tsx,
+            "const e = <div/>;\n",
+            "const",
+            Highlight::Keyword,
+        ),
+        (Lang::Json, "{\"k\": true}\n", "true", Highlight::Constant),
+        (
+            Lang::Toml,
+            "[package]\nname = \"x\"\n",
+            "\"x\"",
+            Highlight::String,
+        ),
+        (Lang::Bash, "echo hi # c\n", "# c", Highlight::Comment),
+    ];
+    for (lang, src, text, kind) in cases {
+        let rope = Rope::from_str(src);
+        let mut s = Syntax::new(*lang).unwrap();
+        s.parse(&rope);
+        let sp = spans(&s, &rope);
+        assert!(has(&sp, text, *kind), "{lang:?}: {sp:?}");
+    }
+}
+
+#[test]
+fn capture_names_map() {
+    assert_eq!(
+        Highlight::from_capture("function.macro"),
+        Some(Highlight::Macro)
+    );
+    assert_eq!(
+        Highlight::from_capture("function.method.call"),
+        Some(Highlight::Function)
+    );
+    assert_eq!(
+        Highlight::from_capture("string.special.key"),
+        Some(Highlight::Escape)
+    );
+    assert_eq!(
+        Highlight::from_capture("variable.builtin"),
+        Some(Highlight::Builtin)
+    );
+    assert_eq!(Highlight::from_capture("variable"), None);
+    assert_eq!(Highlight::from_capture("embedded"), None);
+    for n in [
+        "keyword",
+        "type.builtin",
+        "number",
+        "constant.builtin",
+        "comment",
+        "property",
+        "operator",
+        "punctuation.bracket",
+        "attribute",
+        "label",
+        "tag",
+        "escape",
+        "character",
+        "boolean",
+        "module",
+    ] {
+        assert!(Highlight::from_capture(n).is_some(), "{n}");
+    }
+    assert!(format!("{:?}", Syntax::new(Lang::Json).unwrap()).contains("Json"));
+}

@@ -48,7 +48,7 @@ pub fn draw(buf: &mut Buffer, app: &App) {
     }
     if let (Some(dock), Some(handle)) = (fr.bottom_dock, fr.bottom_handle) {
         fill(buf, handle, "─", theme::border());
-        draw_problems(buf, dock);
+        draw_problems(buf, app, dock);
     }
     draw_status(buf, app);
     if let Some(p) = &app.palette {
@@ -117,6 +117,24 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     };
     let gutter = editor::gutter_width(text.len_lines());
     let cursor_line = text.char_to_line(view.sel.head);
+    // Highlights for the visible lines only.
+    let first = text.line_to_char(view.scroll_line);
+    let last_line = view.scroll_line + body.h as usize;
+    let last = if last_line < text.len_lines() {
+        text.line_to_char(last_line)
+    } else {
+        text.len_chars()
+    };
+    let hl = match app.syntax.get(&doc) {
+        Some(s) => s.syntax.highlights(text.rope(), first..last),
+        None => Vec::new(),
+    };
+    let diags = app.diagnostics.get(&doc).map_or(&[][..], Vec::as_slice);
+    let hl = Highlights {
+        first,
+        kinds: &hl,
+        diags,
+    };
     for row in 0..body.h {
         let line = view.scroll_line + row as usize;
         if line >= text.len_lines() {
@@ -130,7 +148,56 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             theme::dim()
         };
         put(buf, body.x, y, body.right(), &nr, nr_style);
-        draw_line(buf, app, text, view, line, body.x + gutter, y, body.right());
+        if let Some(sev) = diags
+            .iter()
+            .filter(|d| d.line == line)
+            .map(|d| d.severity)
+            .min()
+        {
+            let x = body.x + gutter.saturating_sub(2);
+            put(buf, x, y, body.right(), "●", theme::severity(sev));
+        }
+        draw_line(
+            buf,
+            app,
+            text,
+            view,
+            &hl,
+            line,
+            body.x + gutter,
+            y,
+            body.right(),
+        );
+    }
+}
+
+/// Highlight kinds for chars starting at `first`, plus diagnostics.
+struct Highlights<'a> {
+    first: usize,
+    kinds: &'a [Option<clycody_syntax::Highlight>],
+    diags: &'a [crate::app::Diag],
+}
+
+impl Highlights<'_> {
+    fn style(&self, pos: usize) -> Style {
+        let base = pos
+            .checked_sub(self.first)
+            .and_then(|i| self.kinds.get(i).copied().flatten())
+            .map_or_else(theme::text, theme::syntax);
+        // Empty ranges still underline the char they start at.
+        let sev = self
+            .diags
+            .iter()
+            .filter(|d| {
+                (d.range.start <= pos && pos < d.range.end)
+                    || (d.range.is_empty() && d.range.start == pos)
+            })
+            .map(|d| d.severity)
+            .min();
+        match sev {
+            Some(s) => base.patch(theme::diagnostic(s)),
+            None => base,
+        }
     }
 }
 
@@ -140,6 +207,7 @@ fn draw_line(
     app: &App,
     text: &DocumentBuffer,
     view: &View,
+    hl: &Highlights<'_>,
     line: usize,
     x0: u16,
     y: u16,
@@ -153,10 +221,11 @@ fn draw_line(
     let mut last_x = x0;
     for (i, c) in content.chars().enumerate() {
         let w = editor::char_width(c, d, tab_w);
+        let style = hl.style(start + i);
         let style = if !sel.is_empty() && (sel.start..sel.end).contains(&(start + i)) {
-            theme::selection()
+            style.patch(theme::selection())
         } else {
-            theme::text()
+            style
         };
         if d >= view.scroll_col {
             let x = x0 as usize + d - view.scroll_col;
@@ -273,9 +342,19 @@ fn draw_explorer(buf: &mut Buffer, app: &App, dock: Rect) {
     }
 }
 
-fn draw_problems(buf: &mut Buffer, dock: Rect) {
+fn severity_icon(s: clycody_lsp::Severity) -> &'static str {
+    match s {
+        clycody_lsp::Severity::Error => "✖",
+        clycody_lsp::Severity::Warning => "⚠",
+        clycody_lsp::Severity::Info => "ℹ",
+        clycody_lsp::Severity::Hint => "·",
+    }
+}
+
+fn draw_problems(buf: &mut Buffer, app: &App, dock: Rect) {
     fill(buf, dock, " ", theme::text());
-    put(
+    let problems = app.problems();
+    let x = put(
         buf,
         dock.x + 1,
         dock.y,
@@ -283,15 +362,90 @@ fn draw_problems(buf: &mut Buffer, dock: Rect) {
         "PROBLEMS",
         theme::header(),
     );
-    if dock.h > 1 {
-        put(
+    let errors = problems
+        .iter()
+        .filter(|(_, d)| d.severity == clycody_lsp::Severity::Error)
+        .count();
+    let warnings = problems
+        .iter()
+        .filter(|(_, d)| d.severity == clycody_lsp::Severity::Warning)
+        .count();
+    put(
+        buf,
+        x + 2,
+        dock.y,
+        dock.right(),
+        &format!("✖ {errors}  ⚠ {warnings}"),
+        theme::dim(),
+    );
+    if problems.is_empty() {
+        if dock.h > 1 {
+            let msg = match &app.lsp_status {
+                Some(s) => format!("No problems detected ({s})."),
+                None => "No problems detected.".to_string(),
+            };
+            put(
+                buf,
+                dock.x + 1,
+                dock.y + 1,
+                dock.right(),
+                &msg,
+                theme::dim(),
+            );
+        }
+        return;
+    }
+    for (row, (doc, d)) in problems
+        .iter()
+        .enumerate()
+        .take(dock.h.saturating_sub(1) as usize)
+    {
+        let y = dock.y + 1 + row as u16;
+        let selected = row == app.problem_selected;
+        let base = if selected {
+            theme::list_selected(false)
+        } else {
+            theme::text()
+        };
+        if selected {
+            fill(buf, Rect::new(dock.x, y, dock.w, 1), " ", base);
+        }
+        let x = put(
             buf,
             dock.x + 1,
-            dock.y + 1,
+            y,
             dock.right(),
-            "No problems detected. Language servers arrive in the next release.",
-            theme::dim(),
+            severity_icon(d.severity),
+            theme::severity(d.severity).patch(bg_of(base)),
         );
+        let loc = format!(" {}:{}:{}  ", app.display_path(*doc), d.line + 1, d.col + 1);
+        let x = put(
+            buf,
+            x,
+            y,
+            dock.right(),
+            &loc,
+            theme::dim().patch(bg_of(base)),
+        );
+        let msg = d.message.lines().next().unwrap_or_default();
+        let x = put(buf, x, y, dock.right(), msg, base);
+        if let Some(src) = &d.source {
+            put(
+                buf,
+                x + 1,
+                y,
+                dock.right(),
+                &format!("[{src}]"),
+                theme::dim().patch(bg_of(base)),
+            );
+        }
+    }
+}
+
+fn bg_of(style: Style) -> Style {
+    match style.bg {
+        Some(bg) => Style::default().bg(bg),
+        None => Style::default(),
     }
 }
 
@@ -313,8 +467,22 @@ fn draw_status(buf: &mut Buffer, app: &App) {
                 clycody_core::LineEnding::Lf => "LF",
                 clycody_core::LineEnding::Crlf => "CRLF",
             };
-            right.push_str(&format!("Ln {}, Col {}  {eol}  UTF-8  ", l + 1, c + 1));
+            let lang = app.lang(doc).map_or("Plain Text", |l| l.name());
+            right.push_str(&format!(
+                "Ln {}, Col {}  {eol}  UTF-8  {lang}  ",
+                l + 1,
+                c + 1
+            ));
         }
+    }
+    if let Some((_, _, doc)) = editor {
+        let (e, w) = app.diag_counts(doc);
+        if e + w > 0 {
+            right.insert_str(0, &format!("✖ {e} ⚠ {w}  "));
+        }
+    }
+    if let Some(s) = &app.lsp_status {
+        right.push_str(&format!("{}  ", truncate(s, 30)));
     }
     right.push_str("cua ");
     let rw = right.width() as u16;
@@ -336,6 +504,15 @@ fn draw_status(buf: &mut Buffer, app: &App) {
                 &format!(" {} ", s.text),
                 style,
             );
+        }
+        None if app.diag_at_cursor().is_some() => {
+            let d = app.diag_at_cursor().expect("checked");
+            let msg = format!(
+                " {} {}",
+                severity_icon(d.severity),
+                d.message.lines().next().unwrap_or_default()
+            );
+            put(buf, area.x, area.y, left_max, &msg, theme::status());
         }
         None => {
             let mut left = String::from(" clycody");
@@ -436,4 +613,14 @@ pub fn cursor_position(app: &App) -> Option<(u16, u16)> {
         - view.scroll_col;
     let y = pl.body.y as usize + line - view.scroll_line;
     (x < pl.body.right() as usize && y < pl.body.bottom() as usize).then_some((x as u16, y as u16))
+}
+
+fn truncate(s: &str, max: usize) -> String {
+    if s.chars().count() <= max {
+        s.to_string()
+    } else {
+        let mut t: String = s.chars().take(max.saturating_sub(1)).collect();
+        t.push('…');
+        t
+    }
 }

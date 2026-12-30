@@ -512,3 +512,255 @@ fn palette_mouse_and_status_expiry() {
     assert!(!a.tick(std::time::Instant::now()));
     assert!(a.tick(std::time::Instant::now() + std::time::Duration::from_secs(6)));
 }
+
+#[test]
+fn syntax_highlighting_renders_and_follows_edits() {
+    use crate::theme;
+    use clycody_syntax::Highlight;
+    let (mut a, d) = app("syntax");
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    let fg_at = |a: &mut App, x: u16, y: u16| {
+        let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
+        t.draw(|f| {
+            a.prepare(Rect::new(0, 0, W, H));
+            view::render(f, a);
+        })
+        .unwrap();
+        t.backend().buffer()[(x, y)].fg
+    };
+    let body = a.frame.panes[0].body;
+    let x0 = body.x + 5; // gutter for a short file
+    let row: String = screen(&mut a)[1]
+        .chars()
+        .skip(x0 as usize)
+        .take(2)
+        .collect();
+    assert_eq!(row, "fn");
+    let kw = theme::syntax(Highlight::Keyword).fg.unwrap();
+    assert_eq!(fg_at(&mut a, x0, body.y), kw, "`fn` is a keyword");
+    assert!(screen(&mut a)[H as usize - 1].contains("Rust"));
+    // Turn line 1 into a comment: the incremental tree must follow.
+    key(&mut a, "ctrl+home");
+    typ(&mut a, "// ");
+    let comment = theme::syntax(Highlight::Comment).fg.unwrap();
+    assert_eq!(fg_at(&mut a, x0 + 3, body.y), comment);
+    key(&mut a, "ctrl+z");
+    key(&mut a, "ctrl+z");
+    assert_eq!(fg_at(&mut a, x0, body.y), kw, "undo re-parses from scratch");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    assert!(screen(&mut a)[H as usize - 1].contains("Plain Text"));
+}
+
+#[test]
+fn lsp_sync_and_diagnostics() {
+    use crate::app::LSP_DEBOUNCE;
+    use crate::theme;
+    use clycody_lsp::{
+        Diagnostic, LspCommand, LspEvent, Position, PositionEncoding, Range, Severity,
+    };
+    use std::time::Instant;
+
+    let (mut a, d) = app("lsp");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    assert!(a.io_out.is_empty(), "plain text has no server");
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    let open = a.io_out.remove(0);
+    assert_eq!(open.language_id, "rust");
+    assert!(
+        matches!(&open.cmd, LspCommand::DidOpen { language_id, version: 0, text, .. }
+        if language_id == "rust" && text.starts_with("fn main"))
+    );
+
+    // Typing is debounced into one full-text didChange.
+    typ(&mut a, "xy");
+    assert!(a.io_out.is_empty());
+    let deadline = a.next_deadline().unwrap();
+    assert!(deadline <= Instant::now() + LSP_DEBOUNCE);
+    a.flush_lsp(Instant::now());
+    assert!(a.io_out.is_empty(), "not due yet");
+    a.flush_lsp(deadline);
+    assert!(
+        matches!(&a.io_out[..], [r] if matches!(&r.cmd, LspCommand::DidChange { version: 2, text, .. } if text.starts_with("xyfn")))
+    );
+    a.io_out.clear();
+    // Saving flushes a pending change first, then didSave.
+    typ(&mut a, "z");
+    key(&mut a, "ctrl+s");
+    let cmds: Vec<_> = a.io_out.drain(..).map(|r| r.cmd).collect();
+    assert!(
+        matches!(
+            &cmds[..],
+            [LspCommand::DidChange { .. }, LspCommand::DidSave { .. }]
+        ),
+        "{cmds:?}"
+    );
+    assert!(a.next_deadline().is_none());
+
+    // Diagnostics: "xyzfn main() {" — flag `main` (utf-16 cols 6..10) and line 2.
+    let path = d.join("src/main.rs");
+    let diag = |sl, sc, el, ec, severity: Severity, message: &str| Diagnostic {
+        range: Range {
+            start: Position {
+                line: sl,
+                character: sc,
+            },
+            end: Position {
+                line: el,
+                character: ec,
+            },
+        },
+        severity,
+        message: message.into(),
+        source: Some("rustc".into()),
+        code: None,
+    };
+    a.handle_lsp(LspEvent::Ready {
+        language_id: "rust".into(),
+        server: "fake-analyzer".into(),
+        encoding: PositionEncoding::Utf16,
+    });
+    a.handle_lsp(LspEvent::Diagnostics {
+        path: path.clone(),
+        version: Some(3),
+        diagnostics: vec![
+            diag(1, 4, 1, 12, Severity::Warning, "unused macro\nmore detail"),
+            diag(0, 6, 0, 10, Severity::Error, "mismatched types"),
+        ],
+        encoding: PositionEncoding::Utf16,
+    });
+    let (_, _, doc) = a.active_editor().unwrap();
+    assert_eq!(a.diag_counts(doc), (1, 1));
+    let list = &a.diagnostics[&doc];
+    assert_eq!(
+        (list[0].line, list[0].col, list[0].range.len()),
+        (0, 6, 4),
+        "sorted by position"
+    );
+
+    // Rendering: underline + gutter dot + status counts.
+    let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
+    t.draw(|f| {
+        a.prepare(Rect::new(0, 0, W, H));
+        view::render(f, &a);
+    })
+    .unwrap();
+    let buf = t.backend().buffer().clone();
+    let body = a.frame.panes[0].body;
+    let cell = &buf[(body.x + 5 + 6, body.y)];
+    assert!(cell.modifier.contains(ratatui::style::Modifier::UNDERLINED));
+    assert_eq!(
+        cell.underline_color,
+        theme::severity(Severity::Error).fg.unwrap()
+    );
+    assert_eq!(buf[(body.x + 3, body.y)].symbol(), "●");
+    let s = screen(&mut a);
+    assert!(
+        s[H as usize - 1].contains("✖ 1 ⚠ 1"),
+        "{}",
+        s[H as usize - 1]
+    );
+    assert!(s[H as usize - 1].contains("fake-analyzer"));
+
+    // F8 walks problems and shows the message; the cursor message stays in the status bar.
+    key(&mut a, "ctrl+home");
+    key(&mut a, "f8");
+    assert_eq!(cursor(&a), 6);
+    a.status = None;
+    assert!(screen(&mut a)[H as usize - 1].contains("✖ mismatched types"));
+    key(&mut a, "f8");
+    assert_eq!(a.docs[&doc].char_to_line_col(cursor(&a)), (1, 4));
+    key(&mut a, "f8");
+    assert_eq!(cursor(&a), 6, "wraps around");
+    key(&mut a, "shift+f8");
+    assert_eq!(a.docs[&doc].char_to_line_col(cursor(&a)), (1, 4));
+
+    // Problems panel lists both and clicking a row jumps there.
+    key(&mut a, "ctrl+j");
+    let s = screen(&mut a);
+    assert!(
+        s.iter()
+            .any(|l| l.contains("PROBLEMS") && l.contains("✖ 1  ⚠ 1"))
+    );
+    assert!(
+        s.iter()
+            .any(|l| l.contains("src/main.rs:1:7  mismatched types [rustc]")),
+        "{s:?}"
+    );
+    let dock = a.frame.bottom_dock.unwrap();
+    click(&mut a, dock.x + 4, dock.y + 1);
+    assert_eq!(cursor(&a), 6);
+    assert_eq!(a.problem_selected, 0);
+
+    // Other events and clearing.
+    a.handle_lsp(LspEvent::Status {
+        language_id: "rust".into(),
+        message: "Indexing".into(),
+    });
+    assert_eq!(a.lsp_status.as_deref(), Some("Indexing"));
+    a.handle_lsp(LspEvent::Status {
+        language_id: "rust".into(),
+        message: String::new(),
+    });
+    assert_eq!(
+        a.lsp_status.as_deref(),
+        Some("fake-analyzer"),
+        "idle shows the server"
+    );
+    a.handle_lsp(LspEvent::Status {
+        language_id: "rust".into(),
+        message: "Indexing".into(),
+    });
+    a.handle_lsp(LspEvent::Unavailable {
+        language_id: "toml".into(),
+        command: "taplo".into(),
+        error: "nf".into(),
+    });
+    assert!(a.status.as_ref().unwrap().text.contains("taplo not found"));
+    a.handle_lsp(LspEvent::Diagnostics {
+        path: d.join("elsewhere.rs"),
+        version: None,
+        diagnostics: vec![],
+        encoding: PositionEncoding::Utf16,
+    });
+    a.handle_lsp(LspEvent::Diagnostics {
+        path,
+        version: Some(4),
+        diagnostics: vec![],
+        encoding: PositionEncoding::Utf32,
+    });
+    assert!(a.diagnostics.is_empty());
+    assert!(
+        screen(&mut a)
+            .iter()
+            .any(|l| l.contains("No problems detected (Indexing)."))
+    );
+    a.handle_lsp(LspEvent::Exited {
+        language_id: "rust".into(),
+        error: None,
+    });
+    assert!(a.lsp_status.is_none());
+    a.handle_lsp(LspEvent::Exited {
+        language_id: "rust".into(),
+        error: Some("boom".into()),
+    });
+    assert!(
+        a.status
+            .as_ref()
+            .is_some_and(|s| s.warn && s.text.contains("stopped: boom"))
+    );
+    a.status = None;
+    key(&mut a, "f8");
+    assert!(a.status.as_ref().unwrap().text.contains("No problems"));
+
+    // Undo marks the doc changed; closing sends didClose.
+    key(&mut a, "ctrl+z");
+    assert!(a.next_deadline().is_some());
+    a.io_out.clear();
+    key(&mut a, "ctrl+w");
+    key(&mut a, "ctrl+w");
+    assert!(
+        a.io_out
+            .iter()
+            .any(|r| matches!(r.cmd, LspCommand::DidClose { .. }))
+    );
+}

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use clycody_core::ops::Change;
-use clycody_core::{DocId, DocumentBuffer, Edit, EditSource, Selection};
+use clycody_core::{CharRange, DocId, DocVersion, DocumentBuffer, Edit, EditSource, Selection};
 use clycody_layout::frame::{self, LayoutConfig, TabInfo};
 use clycody_layout::palette::{self, Mode, Palette};
 use clycody_layout::tree::{Divider, ratio_at};
@@ -14,6 +14,9 @@ use clycody_layout::{
     Action, Axis, Direction, DockSide, FrameLayout, HitTarget, Key, Keymap, PaneId, Rect, Scope,
     TabContent, TabId, Workspace,
 };
+
+use clycody_lsp::{LspCommand, LspEvent, Severity};
+use clycody_syntax::{Lang, Syntax};
 
 use crate::clipboard;
 use crate::editor::{self, EditorConfig, EditorKey, View};
@@ -94,6 +97,44 @@ enum Drag {
     Select { pane: PaneId, tab: TabId },
 }
 
+/// Syntax state of one document.
+#[derive(Debug)]
+pub struct DocSyntax {
+    /// Parser and tree.
+    pub syntax: Syntax,
+    /// Document version the tree matches.
+    pub parsed: Option<DocVersion>,
+}
+
+/// A diagnostic resolved to document positions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diag {
+    /// Chars covered (may be empty).
+    pub range: CharRange,
+    /// Severity.
+    pub severity: Severity,
+    /// Message.
+    pub message: String,
+    /// Producer (`rustc`, `clippy`…).
+    pub source: Option<String>,
+    /// 0-based line of the start.
+    pub line: usize,
+    /// 0-based char column of the start.
+    pub col: usize,
+}
+
+/// A request for the I/O side (drained by the UI loop).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IoRequest {
+    /// LSP language id.
+    pub language_id: String,
+    /// Command.
+    pub cmd: LspCommand,
+}
+
+/// Delay between the last edit and `didChange`.
+pub const LSP_DEBOUNCE: Duration = Duration::from_millis(120);
+
 const STATUS_TTL: Duration = Duration::from_secs(5);
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 const PALETTE_ROWS: usize = 12;
@@ -108,6 +149,8 @@ pub struct App {
     pub docs: BTreeMap<DocId, DocumentBuffer>,
     /// View state per tab.
     pub views: HashMap<TabId, View>,
+    /// Syntax trees per document (languages with a grammar only).
+    pub syntax: HashMap<DocId, DocSyntax>,
     /// Key bindings.
     pub keymap: Keymap,
     /// Editor settings.
@@ -134,6 +177,16 @@ pub struct App {
     pub should_quit: bool,
     /// Raw sequences for the terminal (OSC 52), drained by the UI loop.
     pub outbox: Vec<String>,
+    /// LSP requests, drained by the UI loop.
+    pub io_out: Vec<IoRequest>,
+    /// Diagnostics per document, sorted by position.
+    pub diagnostics: HashMap<DocId, Vec<Diag>>,
+    /// Language-server state for the status bar (progress, else server name).
+    pub lsp_status: Option<String>,
+    lsp_server: Option<String>,
+    /// Selected row in the problems panel.
+    pub problem_selected: usize,
+    lsp_pending: HashMap<DocId, Instant>,
     armed: Option<Armed>,
     drag: Option<Drag>,
     last_click: Option<(Instant, u16, u16, u8)>,
@@ -150,6 +203,7 @@ impl App {
             ws: Workspace::new(),
             docs: BTreeMap::new(),
             views: HashMap::new(),
+            syntax: HashMap::new(),
             keymap: Keymap::cua(),
             cfg: EditorConfig::default(),
             layout_cfg: LayoutConfig::default(),
@@ -162,6 +216,12 @@ impl App {
             frame: FrameLayout::default(),
             should_quit: false,
             outbox: Vec::new(),
+            io_out: Vec::new(),
+            diagnostics: HashMap::new(),
+            lsp_status: None,
+            lsp_server: None,
+            problem_selected: 0,
+            lsp_pending: HashMap::new(),
             armed: None,
             drag: None,
             last_click: None,
@@ -206,6 +266,11 @@ impl App {
                 .to_string(),
             None => "untitled".into(),
         }
+    }
+
+    /// Language of a document, if highlighted.
+    pub fn lang(&self, doc: DocId) -> Option<Lang> {
+        self.syntax.get(&doc).map(|s| s.syntax.lang())
     }
 
     fn dirty_docs(&self) -> Vec<DocId> {
@@ -283,6 +348,21 @@ impl App {
                     .map_err(|e| format!("{}: {e}", abs.display()))?;
                 self.next_doc += 1;
                 self.docs.insert(id, buf);
+                if let Some(syntax) = Lang::from_path(&canon).and_then(Syntax::new) {
+                    self.syntax.insert(
+                        id,
+                        DocSyntax {
+                            syntax,
+                            parsed: None,
+                        },
+                    );
+                }
+                self.lsp_request(id, |path, buf| LspCommand::DidOpen {
+                    path,
+                    language_id: String::new(),
+                    version: lsp_version(buf),
+                    text: buf.text(),
+                });
                 id
             }
         };
@@ -308,6 +388,11 @@ impl App {
         match buf.save() {
             Ok(()) => {
                 self.info(format!("Saved {shown}"));
+                // The server must see the saved text before `didSave`.
+                if self.lsp_pending.remove(&doc).is_some() {
+                    self.send_change(doc);
+                }
+                self.lsp_request(doc, |path, _| LspCommand::DidSave { path });
                 true
             }
             Err(e) => {
@@ -338,7 +423,11 @@ impl App {
         self.ws.close(pane, tab);
         self.views.remove(&tab);
         if !shared {
+            self.lsp_request(doc, |path, _| LspCommand::DidClose { path });
+            self.lsp_pending.remove(&doc);
+            self.diagnostics.remove(&doc);
             self.docs.remove(&doc);
+            self.syntax.remove(&doc);
         }
     }
 
@@ -348,16 +437,29 @@ impl App {
         let Some(buf) = self.docs.get_mut(&doc) else {
             return;
         };
-        let edits = change.edits.clone();
+        // The buffer normalizes CRLF; do it up front so tree-sitter sees the same bytes.
+        let edits: Vec<Edit> = change
+            .edits
+            .into_iter()
+            .map(|e| Edit {
+                text: e.text.replace("\r\n", "\n"),
+                ..e
+            })
+            .collect();
+        let before = buf.rope().clone();
         let res = if typing {
-            buf.apply_typing(EditSource::User, change.edits)
+            buf.apply_typing(EditSource::User, edits.clone())
         } else {
-            buf.apply(EditSource::User, change.edits)
+            buf.apply(EditSource::User, edits.clone())
         };
         if let Err(e) = res {
             self.warn(format!("Edit rejected: {e}"));
             return;
         }
+        if let Some(s) = self.syntax.get_mut(&doc) {
+            s.syntax.edit(&clycody_syntax::input_edits(&before, &edits));
+        }
+        self.doc_changed(doc);
         let others: Vec<TabId> = self
             .ws
             .tabs()
@@ -527,6 +629,13 @@ impl App {
                 } else {
                     buf.redo()
                 };
+                if let Some(s) = self.syntax.get_mut(&doc) {
+                    s.syntax.invalidate();
+                    s.parsed = None;
+                }
+                if r.is_some() {
+                    self.doc_changed(doc);
+                }
                 match r {
                     Some(r) => self.set_selection(tab, Selection::point(r.cursor)),
                     None => self.info(if action == Action::EditUndo {
@@ -550,6 +659,8 @@ impl App {
                     self.set_selection(tab, all);
                 }
             }
+            Action::ProblemNext => self.goto_problem(true),
+            Action::ProblemPrev => self.goto_problem(false),
             Action::EditDeleteLine => {
                 if let Some((_, tab, doc)) = editor {
                     let sel = self.views[&tab].sel;
@@ -557,6 +668,263 @@ impl App {
                     self.apply_change(tab, doc, change, false);
                 }
             }
+        }
+    }
+
+    // ----- language servers ----------------------------------------------
+
+    /// LSP language id of a document (`None` for plain text).
+    pub fn language_id(&self, doc: DocId) -> Option<&'static str> {
+        let lang = self.lang(doc)?;
+        let jsx = self
+            .docs
+            .get(&doc)
+            .and_then(|b| b.path())
+            .and_then(|p| p.extension())
+            .is_some_and(|e| e == "jsx");
+        Some(match lang {
+            Lang::Rust => "rust",
+            Lang::Python => "python",
+            Lang::JavaScript if jsx => "javascriptreact",
+            Lang::JavaScript => "javascript",
+            Lang::TypeScript => "typescript",
+            Lang::Tsx => "typescriptreact",
+            Lang::Json => "json",
+            Lang::Toml => "toml",
+            Lang::Bash => "shellscript",
+        })
+    }
+
+    /// Queues an LSP command for `doc` (no-op for plain text / pathless docs).
+    /// `DidOpen` gets its `language_id` filled in here.
+    fn lsp_request(
+        &mut self,
+        doc: DocId,
+        make: impl FnOnce(PathBuf, &DocumentBuffer) -> LspCommand,
+    ) {
+        let Some(id) = self.language_id(doc) else {
+            return;
+        };
+        let Some(buf) = self.docs.get(&doc) else {
+            return;
+        };
+        let Some(path) = buf.path().map(Path::to_path_buf) else {
+            return;
+        };
+        let cmd = match make(path, buf) {
+            LspCommand::DidOpen {
+                path,
+                version,
+                text,
+                ..
+            } => LspCommand::DidOpen {
+                path,
+                language_id: id.to_string(),
+                version,
+                text,
+            },
+            other => other,
+        };
+        self.io_out.push(IoRequest {
+            language_id: id.to_string(),
+            cmd,
+        });
+    }
+
+    fn doc_changed(&mut self, doc: DocId) {
+        if self.language_id(doc).is_some() {
+            // Trailing debounce: the timer restarts on every edit.
+            self.lsp_pending.insert(doc, Instant::now() + LSP_DEBOUNCE);
+        }
+    }
+
+    fn send_change(&mut self, doc: DocId) {
+        self.lsp_request(doc, |path, buf| LspCommand::DidChange {
+            path,
+            version: lsp_version(buf),
+            text: buf.text(),
+        });
+    }
+
+    /// Emits the debounced `didChange`s that are due at `now`.
+    pub fn flush_lsp(&mut self, now: Instant) {
+        let due: Vec<DocId> = self
+            .lsp_pending
+            .iter()
+            .filter(|(_, t)| **t <= now)
+            .map(|(d, _)| *d)
+            .collect();
+        for doc in due {
+            self.lsp_pending.remove(&doc);
+            self.send_change(doc);
+        }
+    }
+
+    /// Earliest pending debounce deadline.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        self.lsp_pending.values().min().copied()
+    }
+
+    fn doc_by_path(&self, path: &Path) -> Option<DocId> {
+        let want = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        self.docs
+            .iter()
+            .find(|(_, b)| {
+                b.path()
+                    .is_some_and(|p| p == want || p.canonicalize().is_ok_and(|c| c == want))
+            })
+            .map(|(id, _)| *id)
+    }
+
+    /// Applies an event from a language server.
+    pub fn handle_lsp(&mut self, ev: LspEvent) {
+        match ev {
+            LspEvent::Ready { server, .. } => {
+                self.info(format!("{server} ready"));
+                self.lsp_status = Some(server.clone());
+                self.lsp_server = Some(server);
+            }
+            LspEvent::Status { message, .. } if message.is_empty() => {
+                self.lsp_status = self.lsp_server.clone();
+            }
+            LspEvent::Status { message, .. } => self.lsp_status = Some(message),
+            LspEvent::Unavailable {
+                language_id,
+                command,
+                ..
+            } => {
+                self.info(format!(
+                    "{command} not found — no diagnostics for {language_id}"
+                ));
+            }
+            LspEvent::Exited { language_id, error } => {
+                self.lsp_status = None;
+                self.lsp_server = None;
+                if let Some(e) = error {
+                    self.warn(format!("{language_id} language server stopped: {e}"));
+                }
+            }
+            LspEvent::Diagnostics {
+                path,
+                diagnostics,
+                encoding,
+                ..
+            } => {
+                let Some(doc) = self.doc_by_path(&path) else {
+                    return;
+                };
+                let buf = &self.docs[&doc];
+                let pos = |p: clycody_lsp::Position| {
+                    let line = (p.line as usize).min(buf.len_lines() - 1);
+                    let col = clycody_lsp::col_to_char(&buf.line_text(line), p.character, encoding);
+                    (line, col, buf.line_to_char(line) + col)
+                };
+                let mut list: Vec<Diag> = diagnostics
+                    .into_iter()
+                    .map(|d| {
+                        let (line, col, start) = pos(d.range.start);
+                        let (_, _, end) = pos(d.range.end);
+                        Diag {
+                            range: CharRange::new(start, end.max(start)),
+                            severity: d.severity,
+                            message: d.message,
+                            source: d.source,
+                            line,
+                            col,
+                        }
+                    })
+                    .collect();
+                list.sort_by_key(|d| (d.range.start, d.severity));
+                if list.is_empty() {
+                    self.diagnostics.remove(&doc);
+                } else {
+                    self.diagnostics.insert(doc, list);
+                }
+                self.problem_selected = self
+                    .problem_selected
+                    .min(self.problems().len().saturating_sub(1));
+            }
+        }
+    }
+
+    /// Diagnostic under the active editor's cursor (most severe first).
+    pub fn diag_at_cursor(&self) -> Option<&Diag> {
+        let (_, tab, doc) = self.active_editor()?;
+        let head = self.views.get(&tab)?.sel.head;
+        self.diagnostics
+            .get(&doc)?
+            .iter()
+            .filter(|d| d.range.start <= head && head <= d.range.end)
+            .min_by_key(|d| d.severity)
+    }
+
+    /// Every diagnostic, grouped by file path then position (problems panel order).
+    pub fn problems(&self) -> Vec<(DocId, &Diag)> {
+        let mut docs: Vec<DocId> = self.diagnostics.keys().copied().collect();
+        docs.sort_by_key(|d| self.display_path(*d));
+        docs.into_iter()
+            .flat_map(|d| self.diagnostics[&d].iter().map(move |x| (d, x)))
+            .collect()
+    }
+
+    /// `(errors, warnings)` in `doc`.
+    pub fn diag_counts(&self, doc: DocId) -> (usize, usize) {
+        self.diagnostics.get(&doc).map_or((0, 0), |l| {
+            let e = l.iter().filter(|d| d.severity == Severity::Error).count();
+            let w = l.iter().filter(|d| d.severity == Severity::Warning).count();
+            (e, w)
+        })
+    }
+
+    fn goto_problem(&mut self, forward: bool) {
+        let Some((_, tab, doc)) = self.active_editor() else {
+            return;
+        };
+        let Some(list) = self.diagnostics.get(&doc).filter(|l| !l.is_empty()) else {
+            self.info("No problems in this file");
+            return;
+        };
+        let head = self.views[&tab].sel.head;
+        let target = if forward {
+            list.iter()
+                .find(|d| d.range.start > head)
+                .unwrap_or(&list[0])
+        } else {
+            list.iter()
+                .rev()
+                .find(|d| d.range.start < head)
+                .unwrap_or(&list[list.len() - 1])
+        };
+        let (start, msg) = (
+            target.range.start,
+            target
+                .message
+                .lines()
+                .next()
+                .unwrap_or_default()
+                .to_string(),
+        );
+        self.set_selection(tab, Selection::point(start));
+        self.info(msg);
+    }
+
+    /// Opens problem `index` of [`problems`](Self::problems) and jumps to it.
+    pub fn open_problem(&mut self, index: usize) {
+        let Some((doc, start)) = self.problems().get(index).map(|(d, x)| (*d, x.range.start))
+        else {
+            return;
+        };
+        self.problem_selected = index;
+        let Some(path) = self
+            .docs
+            .get(&doc)
+            .and_then(|b| b.path())
+            .map(Path::to_path_buf)
+        else {
+            return;
+        };
+        if let Ok(tab) = self.open_path(&path) {
+            self.set_selection(tab, Selection::point(start));
         }
     }
 
@@ -892,6 +1260,12 @@ impl App {
                     self.activate_explorer_row(row);
                 }
             }
+            (HitTarget::DockBody(DockSide::Bottom), Button::Left) => {
+                // Row 0 is the header.
+                if let Some(dock) = self.frame.bottom_dock.filter(|d| m.row > d.y) {
+                    self.open_problem((m.row - dock.y - 1) as usize);
+                }
+            }
             (HitTarget::EditorBody { pane }, Button::Left) => {
                 self.ws.focus(pane);
                 self.focus = Focus::Editor;
@@ -1048,6 +1422,14 @@ impl App {
                 continue;
             };
             let buf = &self.docs[&doc];
+            if let Some(s) = self
+                .syntax
+                .get_mut(&doc)
+                .filter(|s| s.parsed != Some(buf.version()))
+            {
+                s.syntax.parse(buf.rope());
+                s.parsed = Some(buf.version());
+            }
             let view = self.views.entry(tab).or_default();
             view.sel = view.sel.clamp(buf);
             view.scroll_line = view.scroll_line.min(buf.len_lines().saturating_sub(1));
@@ -1091,6 +1473,10 @@ impl App {
             }
         }
     }
+}
+
+fn lsp_version(buf: &DocumentBuffer) -> i32 {
+    i32::try_from(buf.version().0).unwrap_or(i32::MAX)
 }
 
 fn info_item(text: &str) -> PaletteItem {
