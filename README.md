@@ -1,62 +1,70 @@
-# clycody
+<div align="center">
 
-**CLI code IDE** — a modern, batteries-included TUI editor in Rust: tabs, tiling splits and docks,
-keyboard *and* mouse, LSP + tree-sitter, and native local coding agents — without plugin sprawl
-and without Vim's modal learning curve on day one.
+<h1>clycody</h1>
 
-> Status: **Phase 1 complete** — a working editor: explorer, tabs, splits, palette, mouse,
-> undo/redo, save, tree-sitter highlighting and LSP diagnostics. Phase 2 (daily driver) is next —
-> see the [roadmap](docs/roadmap.md).
+<p><b>A modern code editor that lives in your terminal.</b><br>
+Tabs, tiling splits, mouse and keyboard, language servers, an integrated terminal and your coding
+agents, in one fast binary, with no plugins to assemble and no modal editing to learn on day one.</p>
 
-## Goals
+<p>
+<a href="https://github.com/devscafecommunity/clycody/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/devscafecommunity/clycody/actions/workflows/ci.yml/badge.svg"></a>
+<img alt="Rust 2024" src="https://img.shields.io/badge/rust-2024_edition-orange?logo=rust">
+<img alt="Linux and macOS" src="https://img.shields.io/badge/platform-linux%20%7C%20macOS-informational">
+<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
 
-- **Zero plugin sprawl** — file explorer, tabs, splits, LSP, fuzzy finder and agent pane ship in the box.
-- **Keyboard + mouse hybrid** — click tabs, drag dividers, fold from the gutter; VS Code-like (`cua`) default keymap, optional `vim-lite`.
-- **Bring your own agent** — one interface for any CLI agent (Claude Code, opencode, Codex, …; planned); agents *propose* (patches, commands); clycody reviews hunks and sandboxes commands, and it isnt bloated to the core on the editor.
-- **Light enough for SSH, containers and low-RAM laptops** — single static binary.
+<p>
+<a href="#install">Install</a> ·
+<a href="#features">Features</a> ·
+<a href="#keys">Keys</a> ·
+<a href="docs/themes.md">Themes</a> ·
+<a href="docs/config.md">Configuration</a> ·
+<a href="docs/roadmap.md">Roadmap</a>
+</p>
 
-## Non-goals (for now)
+<img src="docs/assets/hero.png" alt="clycody with the explorer, a Rust file, the rendered README beside it and a terminal in the bottom panel, in the Dracula theme" width="100%">
 
-Graphical debugger, 3-way merge, git graph, extension marketplace, embedded scripting.
+</div>
 
-## Workspace
+## Why
 
-| Crate | Responsibility |
-|---|---|
-| `clycody-core` | Buffers, `DocVersion`, undo groups, patch/hunk engine, folding projection (pure Rust) |
-| `clycody-syntax` | tree-sitter parses, highlights, fold regions, outlines |
-| `clycody-layout` | Binary tiling tree, tabs, docks, hit-testing, keymaps |
-| `clycody-lsp` | Async LSP client, debounced `didChange`, versioned diagnostics |
-| `clycody-config` | Layered TOML settings, validation, change detection |
-| `clycody-agent` | Agent drivers, context manifest, redaction, command sandbox |
-| `clycody-term` | Integrated terminal: programs on PTYs and a terminal emulator |
-| `clycody-theme` | Theme files: parsing, inheritance, token lookup; the built-in themes |
-| `clycody-tui` | ratatui + crossterm frontend, frame-paced UI loop |
-| `clycody-cli` | `clycody` binary: flags, trust, runtime wiring, shutdown |
+Terminal editors are fast and work everywhere, but most ask you to learn a modal language first
+and then build your own IDE out of plugins. Desktop IDEs are easy to start with, but heavy, and
+their extension lists are harder to clean up than to replace. clycody sits in between:
 
-## Docs
+- **Batteries included.** Explorer, tabs, splits, fuzzy finder, language servers, terminal,
+  Markdown preview, themes and an agents panel ship in the box.
+- **Keyboard *and* mouse.** VS Code-style shortcuts (`cua`), clickable tabs, draggable dividers,
+  folding from the gutter. Nothing to memorize before you can type.
+- **Bring your own agent.** Claude Code, Codex, Gemini CLI, opencode and others run beside your
+  code in their own panel, so the editor core stays small instead of bloating around one agent.
+- **Light.** One binary, no runtime, comfortable over SSH, in containers and on small laptops.
 
-- [Architecture & event loop](docs/architecture.md)
-- [Data model](docs/data-model.md)
-- [Keymaps, layout & command palette](docs/keymaps.md)
-- [Agent protocol](docs/protocol-agent.md)
-- [Configuration](docs/config.md)
-- [CLI lifecycle, trust & shutdown](docs/cli-lifecycle.md)
-- [Sessions & crash recovery](docs/session-recovery.md)
-- [Roadmap](docs/roadmap.md) — next steps, known limitations
-- [Development guide](docs/development.md) — workflow, quality gate, testing, pitfalls
+> [!NOTE]
+> **Status:** Phase 1 (a working editor) is done and Phase 2 (daily driver) is well under way.
+> See the [roadmap](docs/roadmap.md) for what comes next and the known limitations.
 
-## Install & update
+## Install
 
 Linux and macOS. Needs `git`, a Rust toolchain ([rustup](https://rustup.rs)) and a C compiler (the
-tree-sitter grammars are C). The script builds from source and installs `clycody` to
-`~/.local/bin`, plus the short alias **`cly`** (`cly .`, `cly src/main.rs`):
+tree-sitter grammars are C):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/devscafecommunity/clycody/main/scripts/install.sh | sh
 ```
 
-Running it again updates to the latest `main` (it does nothing if you are up to date):
+This builds from source and installs `clycody` to `~/.local/bin`, plus the short alias **`cly`**:
+
+```sh
+cly .                 # open the current folder
+cly src/main.rs       # open a file
+cly --read README.md  # read a Markdown file, rendered
+```
+
+Run the same command again to update (it does nothing when you are up to date).
+
+<details>
+<summary>Installer options, updating, Windows, building from a checkout</summary>
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/devscafecommunity/clycody/main/scripts/install.sh | sh -s -- --update
@@ -72,12 +80,13 @@ sh ~/.local/share/clycody/src/scripts/install.sh --update
 | `--force` | Rebuild even if up to date |
 | `--uninstall` | Remove the binary and the cached sources (keeps `~/.config/clycody`) |
 
-The sources are kept in `~/.local/share/clycody/src`, so updates rebuild incrementally. On Windows,
-use `cargo install --git https://github.com/devscafecommunity/clycody clycody-cli --locked` (add
-`--force` to update); with `cargo install` the alias is up to you (for example
-`ln -s clycody ~/.cargo/bin/cly`).
+The sources are kept in `~/.local/share/clycody/src`, so updates rebuild incrementally.
 
-## Build & run from a checkout
+**Windows** (untested): `cargo install --git https://github.com/devscafecommunity/clycody clycody-cli --locked`
+(add `--force` to update). With `cargo install` the `cly` alias is up to you, for example
+`ln -s clycody ~/.cargo/bin/cly`.
+
+**From a checkout:**
 
 ```sh
 cargo build --release
@@ -86,110 +95,115 @@ cargo build --release
 cargo test --workspace
 ```
 
-## Syntax highlighting
+</details>
 
-tree-sitter grammars compiled in by default: Rust, Python, JavaScript/JSX, TypeScript/TSX, JSON,
-TOML, Bash. Each is a Cargo feature of `clycody-syntax` (`lang-rust`, `lang-python`, …), so a
-minimal build can drop them. Parsing is incremental on edits and only the visible lines are
-highlighted each frame.
+## Features
 
-## Markdown preview
+<table>
+<tr>
+<td width="55%"><img src="docs/assets/lsp.png" alt="rust-analyzer diagnostics: a red gutter dot, an underlined call and the problems panel"></td>
+<td>
 
-`.md` files render in the terminal: headings, emphasis, lists and task lists, tables, code blocks
-with syntax highlighting, quotes and GitHub alerts (`> [!NOTE]`), links and footnotes.
+### Language servers
 
-- `Alt+V` opens the preview beside the editor (again to close it). It updates as you type and follows
-  the editor's scroll.
-- `Alt+Shift+V` swaps the editor for the preview in the same pane, and back.
-- `cly --read README.md` (or `-r`) opens just the rendered document, full width.
-- Select text by dragging (double-click: word, triple-click: line, `Ctrl+A`: all) and copy it with
-  `Ctrl+C`; `Esc` clears the selection.
-- In the preview, `↑`/`↓`, `PgUp`/`PgDn`, `Space`, `Home`/`End` and the wheel scroll. Click a link:
-  `#anchors` jump to the heading, relative files open, URLs open in the browser (or are copied).
+Diagnostics as gutter dots, underlines, status-bar counts and a **problems panel**, plus
+**completion**, **go to definition**, **find references**, **hover docs** and jumping back.
 
-## Terminal and agents
+Servers start on demand, one per language: Rust, Python, JS/TS, JSON, TOML, Bash.
 
-The bottom panel has a **TERMINAL** and an **AGENTS** tab, and the status bar has quick buttons for
-them, as in VS Code: `✖ 0 ⚠ 0` (problems), `⌨ Terminal` and `✦ Agents`. Click one to open its panel,
-click it again to close it.
+tree-sitter **highlighting** and **folding** for the same languages, incremental as you type.
 
-- **Terminal:** your shell (`$SHELL`) in the workspace folder, with colours, full-screen programs
-  (`less`, `vim`, `htop`), mouse support for programs that ask for it, and 5000 lines of history
-  (wheel to scroll). Several terminals show as chips in the panel header (`name ×`, `+`).
-- **Agents:** a launcher lists the agent CLIs clycody knows (Claude Code, Codex, Gemini CLI, GitHub
-  Copilot CLI, opencode, Aider, Hermes) and whether each is installed. Pick one to run it in the
-  panel, in the workspace folder. Several can run at once; `+ agent` goes back to the launcher.
-- While a terminal has focus every key goes to the program, except: ``Ctrl+` ``/`Alt+T`, `Alt+A`,
-  `Ctrl+Shift+C`/`V`, `Ctrl+Shift+P`, `Ctrl+P`, `Ctrl+J`, `Alt+↑` (back to the editor),
-  `Alt+Shift+↑/↓` (panel height), `Ctrl+,` and `Ctrl+Q`.
-- Select text by dragging; `Ctrl+C` copies when something is selected (otherwise it interrupts the
-  program, as usual). A finished program says so; `Enter` closes it.
+</td>
+</tr>
+<tr>
+<td>
 
-## Themes
+### Settings without the maze
 
-17 colour themes ship with clycody: `dark` (default, keeps your terminal's colours), `light`,
-`dracula`, `cyberpunk`, `flashbang` (light, high contrast), `nightsqueeze` (dark, high contrast),
-`midnight` (dim, for dark rooms), `hacking`, `prismarine`, and eight for colour-vision
-deficiencies (deuteranomaly, deuteranopia, protanomaly, protanopia, tritanomaly, tritanopia,
-monochromacy, achromatopsia).
+One window (`Ctrl+,` / `F10`) for every setting **and** every shortcut. Type to search, `←`/`→`
+to change a value, `Del` to reset, `F2` to switch between your settings and the workspace's.
 
-Pick one in the settings window (*Appearance → Color Theme*, `←`/`→` preview live) or with
-`theme = "dracula"` under `[appearance]`. A theme is a single JSON file you can share: put it in
-`~/.config/clycody/themes/`, inherit any other theme with `"extends"`, and override only what you
-want. *Preferences: New Color Theme from Current* starts one for you, and saved changes show at
-once. Format, tokens and the reasoning behind the colour-vision themes:
-[docs/themes.md](docs/themes.md).
+Each row says what it does and where its value comes from. Changes apply at once and are saved
+to a plain TOML file, comments kept.
 
-## Language servers
+</td>
+<td width="55%"><img src="docs/assets/settings.png" alt="The settings window with the Appearance and Editor sections, in the Prismarine theme"></td>
+</tr>
+<tr>
+<td width="55%"><img src="docs/assets/agents.png" alt="The agents panel listing Claude Code, opencode and Hermes as installed, in the Cyberpunk theme"></td>
+<td>
 
-clycody starts a server the first time you open a file of its language (one per language, JS and
-TS share one) and shows its diagnostics as gutter dots, underlines, status-bar counts and in the
-problems panel (`Ctrl+J`; click a row to jump, `F8`/`Shift+F8` to walk them).
+### Terminal and agents
 
-| Language | Server (must be on `PATH`) |
+A real **terminal** in the bottom panel: colours, full-screen programs, mouse, history and
+several sessions.
+
+The **agents** tab finds the coding agents you have installed and runs them in the workspace,
+next to your code.
+
+Quick buttons on the status bar open the problems, terminal and agents panels, like in VS Code.
+
+</td>
+</tr>
+<tr>
+<td>
+
+### Markdown preview
+
+`.md` files render in the terminal: headings, lists, task lists, tables, highlighted code,
+GitHub alerts and links. Show the preview beside the source (`Alt+V`) and it follows your edits
+and your scrolling, or read a document on its own with `cly --read`.
+
+Links work: anchors scroll, files open, URLs go to the browser. Text can be selected and copied.
+
+</td>
+<td width="55%"><img src="docs/assets/markdown.png" alt="docs/themes.md beside its rendered preview, in the Light theme"></td>
+</tr>
+</table>
+
+### Themes
+
+17 colour themes, from your terminal's own colours to Dracula, Cyberpunk, high-contrast light and
+dark, a dim theme for coding at night, and **eight themes for colour-vision deficiencies**
+(deuteranomaly, deuteranopia, protanomaly, protanopia, tritanomaly, tritanopia, monochromacy,
+achromatopsia), checked by simulation in the test suite.
+
+A theme is **one JSON file you can share**. `extends` another theme and change only what you
+want; saved changes show immediately. Format and tokens: [docs/themes.md](docs/themes.md).
+
+<img src="docs/assets/themes.png" alt="Nine themes side by side: dark, dracula, cyberpunk, flashbang, hacking, prismarine, midnight, nightsqueeze and colorblind-deuteranopia" width="100%">
+
+### And the basics, done properly
+
+- **Tiling splits and docks.** Split right or down, drag tabs between groups or to an edge to make
+  a new one, resize with the mouse or `Alt+Shift+arrows`.
+- **Fuzzy finder and command palette.** `Ctrl+P` for files, `Ctrl+Shift+P` for every command with
+  its shortcut, `Ctrl+G` for a line.
+- **Editing.** Undo grouped by word, clipboard through OSC 52 (works over SSH), whole-line
+  cut/copy, mouse selection, folding.
+- **Safe with untrusted repositories.** A project's `.clycody/config.toml` can set editor options
+  and a theme, but never programs to run or key bindings.
+
+## Keys
+
+The default preset is VS Code-like (`cua`). Every command is also in the palette
+(`Ctrl+Shift+P`), next to its shortcut.
+
+| Keys | Action |
 |---|---|
-| Rust | `rust-analyzer` (`rustup component add rust-analyzer`) |
-| Python | `pyright-langserver --stdio` |
-| JS / TS / JSX / TSX | `typescript-language-server --stdio` |
-| JSON | `vscode-json-language-server --stdio` |
-| TOML | `taplo lsp stdio` |
-| Bash | `bash-language-server start` |
+| `Ctrl+P` / `Ctrl+Shift+P` (`F1`) | Go to file / command palette |
+| `Ctrl+,` (`F10`) | Settings and shortcuts |
+| `Ctrl+S` / `Ctrl+W` / `Ctrl+Q` | Save / close tab / quit |
+| `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
+| ``Ctrl+` `` (`Alt+T`) / `Alt+A` | Toggle terminal / agents |
+| `Ctrl+\` / `Alt+Shift+H` | Split right / down |
+| `Alt+Arrows` / `Ctrl+Alt+Arrows` | Move focus / move the tab to the group on that side |
+| `F12` / `Shift+F12` / `Alt+I` | Go to definition / references / hover |
+| `Ctrl+Space` / `F8` | Suggestions / next problem |
+| `Alt+V` / `Alt+Shift+V` | Markdown preview beside / in place |
 
-A missing server is reported once in the status bar; a server that dies during startup shows the
-last lines of its stderr. `CLYCODY_NO_LSP=1` disables servers, `CLYCODY_LSP_LOG=<file>` logs every
-server event.
-
-## Configuration
-
-**Settings window: `Ctrl+,` or `F10`** (or *Preferences: Open Settings* in the palette). Every
-setting and shortcut is in one list:
-- type to search; `Tab` switches section (All, Modified, Editor, Layout, Languages, Shortcuts);
-- `Enter`/`Space` toggles a switch or edits a value, `←`/`→` adjust numbers and choices;
-- `Del` resets to the default; on a shortcut, `Enter` then the new keys;
-- `F2` switches between your user settings and this workspace's settings;
-- each row shows its value, `●` if you changed it, and below it what it does and where the value comes from.
-
-The mouse works too: click a section, a row, or a value to change it. Changes are saved at once, to
-the TOML file below (comments kept), which you can also edit by hand
-(*Preferences: Open User Settings File*).
-
-Settings live in `~/.config/clycody/config.toml` and are reloaded when you save the file:
-
-```toml
-[editor]
-tab_size = 2
-
-[[keymap.overrides]]
-scope = "global"
-chord = "f5"
-action = "dock.toggle_bottom"
-```
-
-A repository can set editor and layout options in `.clycody/config.toml`, but not commands or keys.
-`--set editor.tab_size=2` overrides a setting for one run and `--config FILE` replaces the user file.
-All settings: [docs/config.md](docs/config.md).
-
-## Keys (default `cua` preset)
+<details>
+<summary>All keys and mouse actions</summary>
 
 | Keys | Action |
 |---|---|
@@ -211,7 +225,7 @@ All settings: [docs/config.md](docs/config.md).
 | `Alt+Shift+Arrows` | Move the nearest border that way (split divider, or the explorer / bottom panel edge); *Equalize Split Sizes* in the palette resets |
 | `Ctrl+W`, `Ctrl+PgUp/PgDn` | Close tab, previous/next tab |
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo (typing is grouped per word) |
-| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut (whole line without a selection) / paste — also sets the system clipboard via OSC 52 |
+| `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut (whole line without a selection) / paste; also sets the system clipboard via OSC 52 |
 | `Ctrl+A`, `Ctrl+Shift+K` | Select all, delete line |
 | `F8` / `Shift+F8` | Next / previous problem |
 | `F12` (or `Ctrl+click`) / `Shift+F12` | Go to definition / find all references (needs a language server) |
@@ -219,20 +233,108 @@ All settings: [docs/config.md](docs/config.md).
 | `Alt+-` | Go back to where the last jump started |
 | `Alt+Z` (or `Ctrl+Shift+[`), click `▾`/`▸` in the gutter | Fold / unfold the block at the cursor |
 | `Alt+Shift+F` / `Alt+Shift+U` | Fold all / unfold all |
-| `Alt+V` / `Alt+Shift+V` | Markdown preview beside / in place |
+| `Alt+V` / `Alt+Shift+V` | Markdown preview beside (follows the editor) / in place |
 | `Ctrl+Space` | Suggestions (they also open while typing; `↑`/`↓` pick, `Enter`/`Tab` insert, `Esc` closes) |
 | `Ctrl+Shift+M` | Show and focus the problems panel (arrows, `Enter`; `Esc` returns to the editor) |
 | `Ctrl+Q` | Quit (asks again if there are unsaved files) |
 
-Mouse: click tabs (middle-click or `×` closes); drag a tab to another group's tab strip, to the
-middle of a group (joins it) or to an edge of one (new group on that side; `Esc` cancels); drag
-split dividers and dock borders (highlighted while dragged), click to place
-the cursor, double/triple-click selects word/line, drag or Shift+click to select, wheel scrolls.
+**Mouse:** click tabs (middle-click or `×` closes); drag a tab to another group's tab strip, to
+the middle of a group (joins it) or to an edge of one (new group on that side; `Esc` cancels);
+drag split dividers and dock borders; click to place the cursor, double/triple-click selects a
+word/line, drag or `Shift+click` to select, wheel scrolls. Status-bar buttons open and close
+their panel. In the Markdown preview and the terminal, drag to select and `Ctrl+C` copies.
 
-`Ctrl+Shift+…` chords need a terminal with the kitty keyboard protocol (kitty, WezTerm, Ghostty,
-foot, recent Alacritty); everything also has a fallback (`F1`, palette). Set
-`CLYCODY_NO_KITTY_KEYS=1` to disable the protocol.
+**While a terminal has focus** every key goes to the program, except ``Ctrl+` ``/`Alt+T`,
+`Alt+A`, `Ctrl+Shift+C`/`V`, `Ctrl+Shift+P`, `Ctrl+P`, `Ctrl+J`, `Alt+↑` (back to the editor),
+`Alt+Shift+↑/↓` (panel height), `Ctrl+,` and `Ctrl+Q`. `Ctrl+C` copies when text is selected
+and interrupts the program otherwise.
 
-## License
+`Ctrl+Shift+…` and ``Ctrl+` `` need a terminal with the kitty keyboard protocol (kitty, WezTerm,
+Ghostty, foot, recent Alacritty); everything also has a fallback (`F1`, `F10`, `Alt+T`, the
+palette). Set `CLYCODY_NO_KITTY_KEYS=1` to disable the protocol.
 
-MIT — see [LICENSE](LICENSE).
+</details>
+
+## Configuration
+
+Use the settings window, or edit `~/.config/clycody/config.toml` (reloaded when you save it):
+
+```toml
+[editor]
+tab_size = 2
+
+[appearance]
+theme = "dracula"
+
+[[keymap.overrides]]
+scope = "global"
+chord = "f5"
+action = "dock.toggle_bottom"
+```
+
+A repository can set editor, layout and theme options in `.clycody/config.toml`, but not commands
+or keys. `--set editor.tab_size=2` overrides a setting for one run, and `--config FILE` replaces
+the user file. Every setting: [docs/config.md](docs/config.md).
+
+<details>
+<summary>Language servers and grammars</summary>
+
+clycody starts a server the first time you open a file of its language (one per language; JS and
+TS share one).
+
+| Language | Server (must be on `PATH`) |
+|---|---|
+| Rust | `rust-analyzer` (`rustup component add rust-analyzer`) |
+| Python | `pyright-langserver --stdio` |
+| JS / TS / JSX / TSX | `typescript-language-server --stdio` |
+| JSON | `vscode-json-language-server --stdio` |
+| TOML | `taplo lsp stdio` |
+| Bash | `bash-language-server start` |
+
+A missing server is reported once in the status bar; a server that dies during startup shows the
+last lines of its stderr. `CLYCODY_NO_LSP=1` disables servers, `CLYCODY_LSP_LOG=<file>` logs every
+server event.
+
+tree-sitter grammars compiled in by default: Rust, Python, JavaScript/JSX, TypeScript/TSX, JSON,
+TOML, Bash. Each is a Cargo feature of `clycody-syntax` (`lang-rust`, `lang-python`, …), so a
+minimal build can drop them.
+
+</details>
+
+## Project
+
+<details>
+<summary>Crates</summary>
+
+| Crate | Responsibility |
+|---|---|
+| `clycody-core` | Buffers, `DocVersion`, undo groups, patch/hunk engine, folding projection (pure Rust) |
+| `clycody-syntax` | tree-sitter parses, highlights, fold regions, outlines |
+| `clycody-layout` | Binary tiling tree, tabs, docks, hit-testing, keymaps |
+| `clycody-lsp` | Async LSP client, debounced `didChange`, versioned diagnostics |
+| `clycody-config` | Layered TOML settings, validation, change detection |
+| `clycody-agent` | Agent drivers, context manifest, redaction, command sandbox |
+| `clycody-term` | Integrated terminal: programs on PTYs and a terminal emulator |
+| `clycody-theme` | Theme files: parsing, inheritance, token lookup; the built-in themes |
+| `clycody-tui` | ratatui + crossterm frontend, frame-paced UI loop |
+| `clycody-cli` | `clycody` binary: flags, trust, runtime wiring, shutdown |
+
+</details>
+
+**Docs:** [architecture & event loop](docs/architecture.md) ·
+[data model](docs/data-model.md) · [keymaps & palette](docs/keymaps.md) ·
+[configuration](docs/config.md) · [themes](docs/themes.md) ·
+[agent protocol](docs/protocol-agent.md) · [CLI lifecycle & trust](docs/cli-lifecycle.md) ·
+[sessions & recovery](docs/session-recovery.md) · [roadmap](docs/roadmap.md) ·
+[development guide](docs/development.md)
+
+**Not planned for now:** a graphical debugger, 3-way merge, git graph, an extension marketplace,
+embedded scripting.
+
+**Contributing:** start with the [development guide](docs/development.md) (workflow, quality
+gate, testing). The screenshots above are captured from the real binary with
+[`scripts/readme_shots.py`](scripts/readme_shots.py).
+
+<div align="center">
+<sub>MIT licensed · made by the <a href="https://devscafe.org">Dev's Café</a> community</sub>
+</div>
