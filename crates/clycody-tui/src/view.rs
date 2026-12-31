@@ -712,6 +712,9 @@ fn draw_panel(buf: &mut Buffer, app: &App, dock: Rect) {
         };
         put(buf, rect.x, rect.y, rect.right(), label, style);
     }
+    if matches!(app.panel.active, Panel::Terminal | Panel::Agents) {
+        return draw_terminal_panel(buf, app);
+    }
     let (selected, len) = app.panel_position();
     if len == 0 && dock.h > 1 {
         let msg = match &app.lsp_status {
@@ -742,7 +745,138 @@ fn draw_panel(buf: &mut Buffer, app: &App, dock: Rect) {
         match app.panel.active {
             Panel::Problems => draw_problem(buf, app, line, base, &problems[row]),
             Panel::Places => draw_place(buf, app, line, base, &app.places.rows[row]),
+            Panel::Terminal | Panel::Agents => {}
         }
+    }
+}
+
+fn term_color(c: clycody_term::Color) -> Option<ratatui::style::Color> {
+    use ratatui::style::Color as C;
+    match c {
+        clycody_term::Color::Default => None,
+        clycody_term::Color::Indexed(i) => Some(C::Indexed(i)),
+        clycody_term::Color::Rgb(r, g, b) => Some(C::Rgb(r, g, b)),
+    }
+}
+
+/// Header chips, and the shown session's screen (or the agent launcher).
+fn draw_terminal_panel(buf: &mut Buffer, app: &App) {
+    use crate::sessions::Chip;
+    use ratatui::style::Modifier;
+    let shown = app.shown_session().map(|s| s.id);
+    for (chip, rect) in &app.terms.chips {
+        let label = match chip {
+            Chip::Session(id) => app
+                .terms
+                .sessions
+                .iter()
+                .find(|s| s.id == *id)
+                .map(|s| {
+                    let mark = if s.exited.is_some() { "◌ " } else { "" };
+                    format!(" {mark}{} ", s.label)
+                })
+                .unwrap_or_default(),
+            Chip::Close(_) => "× ".into(),
+            Chip::New if app.panel.active == Panel::Terminal => " + ".into(),
+            Chip::New => " + agent ".into(),
+        };
+        let style = match chip {
+            Chip::Session(id) if Some(*id) == shown => theme::tab_active_focused(),
+            Chip::New if shown.is_none() => theme::tab_active_focused(),
+            _ => theme::dim(),
+        };
+        put(buf, rect.x, rect.y, rect.right(), &label, style);
+    }
+    let area = app.terms.area;
+    if area.is_empty() {
+        return;
+    }
+    let Some(s) = app.shown_session() else {
+        return draw_launcher(buf, app, area);
+    };
+    let sel = s.sel.map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
+    let selected = |r: u16, c: u16| sel.is_some_and(|(a, b)| (r, c) >= a && (r, c) <= b && a != b);
+    for r in 0..area.h {
+        for c in 0..area.w {
+            let Some(cell) = s.emu.cell(r, c) else {
+                continue;
+            };
+            if cell.continuation {
+                continue;
+            }
+            let mut style = Style::default();
+            if let Some(fg) = term_color(cell.fg) {
+                style = style.fg(fg);
+            }
+            if let Some(bg) = term_color(cell.bg) {
+                style = style.bg(bg);
+            }
+            let mut m = Modifier::empty();
+            m.set(Modifier::BOLD, cell.bold);
+            m.set(Modifier::DIM, cell.dim);
+            m.set(Modifier::ITALIC, cell.italic);
+            m.set(Modifier::UNDERLINED, cell.underline);
+            m.set(Modifier::REVERSED, cell.inverse);
+            style = style.add_modifier(m);
+            if selected(r, c) {
+                style = style.patch(theme::selection());
+            }
+            if let Some(b) = buf.cell_mut((area.x + c, area.y + r)) {
+                b.set_symbol(if cell.text.is_empty() {
+                    " "
+                } else {
+                    &cell.text
+                });
+                b.set_style(style);
+            }
+        }
+    }
+    if s.emu.scrollback() > 0 {
+        let tag = format!(" ↑ {} lines back ", s.emu.scrollback());
+        let x = area.right().saturating_sub(tag.width() as u16 + 1);
+        put(buf, x, area.y, area.right(), &tag, theme::status_warn());
+    }
+    if let Some(why) = &s.exited {
+        let msg = format!(" Process {why}. Enter closes it. ");
+        let y = area.bottom() - 1;
+        fill(buf, Rect::new(area.x, y, area.w, 1), " ", theme::status());
+        put(buf, area.x, y, area.right(), &msg, theme::status());
+    }
+}
+
+/// Agents that can be started in the Agents panel.
+fn draw_launcher(buf: &mut Buffer, app: &App, area: Rect) {
+    put(
+        buf,
+        area.x + 1,
+        area.y,
+        area.right(),
+        "Start an agent in this panel (it runs in its own terminal, in the workspace folder):",
+        theme::dim(),
+    );
+    let entries = crate::sessions::agent_entries();
+    let focused = app.focus == Focus::Panel;
+    for (i, (rect, e)) in app.terms.launcher_rows.iter().zip(&entries).enumerate() {
+        let base = if i == app.terms.launcher {
+            theme::list_selected(focused)
+        } else {
+            theme::text()
+        };
+        fill(buf, *rect, " ", base);
+        let x = put(buf, rect.x + 2, rect.y, rect.right(), e.title, base);
+        let detail = if e.installed {
+            format!("  {}", e.command)
+        } else {
+            format!("  not installed ({} not on PATH)", e.command)
+        };
+        put(
+            buf,
+            x,
+            rect.y,
+            rect.right(),
+            &detail,
+            theme::dim().patch(bg_of(base)),
+        );
     }
 }
 
@@ -886,12 +1020,6 @@ fn draw_status(buf: &mut Buffer, app: &App) {
             ));
         }
     }
-    if let Some((_, _, doc)) = editor {
-        let (e, w) = app.diag_counts(doc);
-        if e + w > 0 {
-            right.insert_str(0, &format!("✖ {e} ⚠ {w}  "));
-        }
-    }
     if let Some(s) = &app.lsp_status {
         right.push_str(&format!("{}  ", truncate(s, 30)));
     }
@@ -899,6 +1027,20 @@ fn draw_status(buf: &mut Buffer, app: &App) {
     let rw = right.width() as u16;
     let right_x = area.right().saturating_sub(rw);
     put(buf, right_x, area.y, area.right(), &right, theme::status());
+    let mut left_x = area.x;
+    for (item, rect, label) in app.status_item_rects() {
+        if rect.right() >= right_x {
+            break;
+        }
+        let style = if app.status_item_active(item) {
+            theme::status_item_active()
+        } else {
+            theme::status()
+        };
+        put(buf, rect.x, rect.y, rect.right(), &label, style);
+        left_x = rect.right() + 1;
+    }
+    let area = Rect::new(left_x, area.y, area.right().saturating_sub(left_x), 1);
     let left_max = right_x.saturating_sub(1);
     match &app.status {
         Some(s) => {
@@ -1016,6 +1158,12 @@ pub fn cursor_position(app: &App) -> Option<(u16, u16)> {
     if let Some(p) = &app.palette {
         let x = p.rect.x + 2 + p.palette.query.width() as u16;
         return (x < p.rect.right().saturating_sub(1)).then_some((x, p.rect.y + 1));
+    }
+    if app.terminal_has_keys() {
+        let s = app.shown_session()?;
+        let (r, c) = s.emu.cursor()?;
+        let a = app.terms.area;
+        return (s.exited.is_none() && r < a.h && c < a.w).then_some((a.x + c, a.y + r));
     }
     if app.focus != Focus::Editor {
         return None;

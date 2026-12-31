@@ -7,6 +7,7 @@ members = [
     "crates/clycody-lsp",
     "crates/clycody-config",
     "crates/clycody-agent",
+    "crates/clycody-term",
     "crates/clycody-tui",
     "crates/clycody-cli",
 ]
@@ -27,6 +28,7 @@ clycody-layout = { path = "crates/clycody-layout" }
 clycody-lsp = { path = "crates/clycody-lsp" }
 clycody-config = { path = "crates/clycody-config" }
 clycody-agent = { path = "crates/clycody-agent" }
+clycody-term = { path = "crates/clycody-term" }
 clycody-tui = { path = "crates/clycody-tui" }
 
 # External — only what crates already use. Still planned: tokio-util 0.7,
@@ -45,6 +47,8 @@ tree-sitter = "0.27"
 tokio = { version = "1.47", features = ["rt-multi-thread", "macros", "process", "io-util", "sync", "time"] }
 serde_json = "1"
 streaming-iterator = "0.1"
+portable-pty = "0.9"
+vt100 = "0.18"
 pulldown-cmark = { version = "0.13", default-features = false }
 tree-sitter-rust = "0.24"
 tree-sitter-python = "0.25"

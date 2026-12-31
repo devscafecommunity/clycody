@@ -291,6 +291,11 @@ actions! {
     ResizeUp => "layout.resize_up", "Move Border Up";
     ResizeDown => "layout.resize_down", "Move Border Down";
     LayoutEqualize => "layout.equalize", "Equalize Split Sizes";
+    TerminalToggle => "terminal.toggle", "View: Toggle Terminal";
+    TerminalNew => "terminal.new", "Terminal: New Terminal";
+    AgentsToggle => "agents.toggle", "View: Toggle Agents";
+    TerminalCopy => "terminal.copy", "Terminal: Copy Selection";
+    TerminalPaste => "terminal.paste", "Terminal: Paste";
     SettingsOpen => "settings.open", "Preferences: Open Settings";
     SettingsShortcuts => "settings.shortcuts", "Preferences: Keyboard Shortcuts";
     SettingsUserFile => "settings.user_file", "Preferences: Open User Settings File (TOML)";
@@ -366,6 +371,13 @@ impl Keymap {
             (e, "alt+shift+u", UnfoldAll),
             (g, "alt+v", MarkdownPreviewSide),
             (g, "ctrl+,", SettingsOpen),
+            (g, "ctrl+`", TerminalToggle),
+            (g, "alt+t", TerminalToggle),
+            (g, "ctrl+shift+`", TerminalNew),
+            (g, "alt+shift+t", TerminalNew),
+            (g, "alt+a", AgentsToggle),
+            (g, "ctrl+shift+c", TerminalCopy),
+            (g, "ctrl+shift+v", TerminalPaste),
             (g, "f10", SettingsOpen),
             (g, "ctrl+alt+left", TabMoveLeft),
             (g, "ctrl+alt+right", TabMoveRight),

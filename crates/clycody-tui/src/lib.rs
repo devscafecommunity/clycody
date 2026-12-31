@@ -3,6 +3,7 @@
 //! - [`input`] normalizes crossterm events into backend-independent input.
 //! - [`app`] owns editor state and handles input (no terminal access — fully testable).
 //! - [`nav`] adds code navigation to it: definitions, references, hover, bottom panel.
+//! - [`sessions`] runs terminals and agent CLIs in the bottom panel (through the UI loop).
 //! - [`view`] renders an [`app::App`] into a ratatui buffer.
 //! - [`ui_loop`] wires the terminal reader thread, frame pacing and rendering.
 //!
@@ -19,6 +20,7 @@ pub mod input;
 pub mod markdown;
 pub mod nav;
 pub mod preview;
+pub mod sessions;
 pub mod settings_ui;
 pub mod terminal;
 pub mod theme;

@@ -29,6 +29,7 @@ Graphical debugger, 3-way merge, git graph, extension marketplace, embedded scri
 | `clycody-lsp` | Async LSP client, debounced `didChange`, versioned diagnostics |
 | `clycody-config` | Layered TOML settings, validation, change detection |
 | `clycody-agent` | Agent drivers, context manifest, redaction, command sandbox |
+| `clycody-term` | Integrated terminal: programs on PTYs and a terminal emulator |
 | `clycody-tui` | ratatui + crossterm frontend, frame-paced UI loop |
 | `clycody-cli` | `clycody` binary: flags, trust, runtime wiring, shutdown |
 
@@ -105,6 +106,24 @@ with syntax highlighting, quotes and GitHub alerts (`> [!NOTE]`), links and foot
 - In the preview, `↑`/`↓`, `PgUp`/`PgDn`, `Space`, `Home`/`End` and the wheel scroll. Click a link:
   `#anchors` jump to the heading, relative files open, URLs open in the browser (or are copied).
 
+## Terminal and agents
+
+The bottom panel has a **TERMINAL** and an **AGENTS** tab, and the status bar has quick buttons for
+them, as in VS Code: `✖ 0 ⚠ 0` (problems), `⌨ Terminal` and `✦ Agents`. Click one to open its panel,
+click it again to close it.
+
+- **Terminal:** your shell (`$SHELL`) in the workspace folder, with colours, full-screen programs
+  (`less`, `vim`, `htop`), mouse support for programs that ask for it, and 5000 lines of history
+  (wheel to scroll). Several terminals show as chips in the panel header (`name ×`, `+`).
+- **Agents:** a launcher lists the agent CLIs clycody knows (Claude Code, Codex, Gemini CLI, GitHub
+  Copilot CLI, opencode, Aider, Hermes) and whether each is installed. Pick one to run it in the
+  panel, in the workspace folder. Several can run at once; `+ agent` goes back to the launcher.
+- While a terminal has focus every key goes to the program, except: ``Ctrl+` ``/`Alt+T`, `Alt+A`,
+  `Ctrl+Shift+C`/`V`, `Ctrl+Shift+P`, `Ctrl+P`, `Ctrl+J`, `Alt+↑` (back to the editor),
+  `Alt+Shift+↑/↓` (panel height), `Ctrl+,` and `Ctrl+Q`.
+- Select text by dragging; `Ctrl+C` copies when something is selected (otherwise it interrupts the
+  program, as usual). A finished program says so; `Enter` closes it.
+
 ## Language servers
 
 clycody starts a server the first time you open a file of its language (one per language, JS and
@@ -164,6 +183,10 @@ All settings: [docs/config.md](docs/config.md).
 | `Ctrl+G` | Go to line (`:line[:col]`) |
 | `Ctrl+S` / `Ctrl+Alt+S` | Save / save all |
 | `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
+| ``Ctrl+` `` / `Alt+T` | Toggle the terminal (starts a shell the first time) |
+| ``Ctrl+Shift+` `` / `Alt+Shift+T` | New terminal |
+| `Alt+A` | Toggle the agents panel |
+| `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy the terminal selection / paste into the terminal |
 | `Ctrl+Shift+E` / `Ctrl+E` | Focus explorer / editor |
 | `Ctrl+\` (or `Alt+Shift+D`) / `Alt+Shift+H` | Split right / down |
 | `Alt+Arrows` | Move focus between panes (left of the first pane = explorer, below the last = bottom panel) |

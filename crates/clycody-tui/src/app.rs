@@ -29,6 +29,7 @@ use crate::folding::{LineShift, ViewFolds};
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
 use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
 use crate::preview::Preview;
+use crate::sessions::{TermRequest, Terminals};
 use crate::settings_ui::SettingsState;
 
 /// Which area receives keys (overlays aside).
@@ -106,6 +107,7 @@ enum Drag {
     Dock(DockSide),
     Select { pane: PaneId, tab: TabId },
     PreviewSelect { pane: PaneId, tab: TabId },
+    TermSelect,
 }
 
 /// Syntax state of one document.
@@ -194,6 +196,10 @@ pub struct App {
     pub outbox: Vec<String>,
     /// LSP requests, drained by the UI loop.
     pub io_out: Vec<IoRequest>,
+    /// Terminal requests, drained by the UI loop.
+    pub term_out: Vec<TermRequest>,
+    /// Terminal and agent sessions.
+    pub terms: Terminals,
     /// Diagnostics per document, sorted by position.
     pub diagnostics: HashMap<DocId, Vec<Diag>>,
     /// Language-server state for the status bar (progress, else server name).
@@ -258,6 +264,8 @@ impl App {
             should_quit: false,
             outbox: Vec::new(),
             io_out: Vec::new(),
+            term_out: Vec::new(),
+            terms: Terminals::default(),
             diagnostics: HashMap::new(),
             lsp_status: None,
             lsp_server: None,
@@ -868,6 +876,11 @@ impl App {
             Action::ResizeUp => self.resize_dir(Direction::Up),
             Action::ResizeDown => self.resize_dir(Direction::Down),
             Action::LayoutEqualize => self.equalize(),
+            Action::TerminalToggle => self.toggle_terminal(),
+            Action::TerminalNew => self.new_terminal(),
+            Action::AgentsToggle => self.toggle_agents(),
+            Action::TerminalCopy => self.terminal_copy(),
+            Action::TerminalPaste => self.terminal_paste(),
             Action::SettingsOpen => self.open_settings(false),
             Action::SettingsShortcuts => self.open_settings(true),
             Action::SettingsUserFile => self.open_settings_file(Layer::User),
@@ -1341,6 +1354,8 @@ impl App {
                 if let Some(p) = self.palette.as_mut() {
                     p.palette.push(&text.replace(['\n', '\r'], " "));
                     self.refresh_palette();
+                } else if self.terminal_has_keys() {
+                    self.terminal_paste_text(&text);
                 } else if self.focus == Focus::Editor {
                     self.paste_text(&text);
                 }
@@ -1367,6 +1382,11 @@ impl App {
                 self.run(a);
             }
             return;
+        }
+        if self.terminal_has_keys() {
+            self.hover = None;
+            self.completion = None;
+            return self.terminal_key(key);
         }
         if self.hover_key(key) {
             return;
@@ -1518,6 +1538,9 @@ impl App {
                         self.release_preview(tab, doc);
                     }
                 }
+                if matches!(self.drag, Some(Drag::TermSelect)) {
+                    self.terminal_drag(m.col, m.row, true);
+                }
                 self.drag = None;
                 self.drop_tab();
             }
@@ -1530,6 +1553,21 @@ impl App {
     }
 
     fn mouse_down(&mut self, m: MouseInput, button: Button) {
+        if button == Button::Left && m.row == self.frame.status.y && self.status_click(m.col, m.row)
+        {
+            return;
+        }
+        let tb = match button {
+            Button::Left => clycody_term::MouseButton::Left,
+            Button::Middle => clycody_term::MouseButton::Middle,
+            Button::Right => clycody_term::MouseButton::Right,
+        };
+        if self.terminal_click(m.col, m.row, tb) {
+            if button == Button::Left {
+                self.drag = Some(Drag::TermSelect);
+            }
+            return;
+        }
         let Some(hit) = self.frame.hits.hit(m.col, m.row) else {
             return;
         };
@@ -1651,6 +1689,7 @@ impl App {
                     self.layout_cfg.min_pane_height,
                 );
             }
+            Some(Drag::TermSelect) => self.terminal_drag(m.col, m.row, false),
             Some(Drag::PreviewSelect { pane, tab }) => {
                 let Some(body) = self.frame.pane(pane).map(|p| p.body) else {
                     return;
@@ -1697,6 +1736,11 @@ impl App {
                 } else if let Some(h) = self.hover.as_mut() {
                     h.scroll_by(n);
                 }
+            }
+            HitTarget::DockBody(DockSide::Bottom) | HitTarget::DockTab(..)
+                if matches!(self.panel.active, Panel::Terminal | Panel::Agents) =>
+            {
+                self.terminal_wheel(col, row, delta < 0);
             }
             HitTarget::DockBody(DockSide::Bottom) | HitTarget::DockTab(..) => {
                 self.scroll_panel(n);
@@ -1858,6 +1902,7 @@ impl App {
             self.frame.panes.iter().map(|p| (p.pane, p.body)).collect();
         self.prepare_previews(&bodies);
         self.prepare_panel();
+        self.prepare_terminals();
         self.prepare_hover(area);
         self.prepare_completion(area);
         if let Some(p) = self.palette.as_mut() {
