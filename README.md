@@ -12,7 +12,7 @@ and without Vim's modal learning curve on day one.
 
 - **Zero plugin sprawl** — file explorer, tabs, splits, LSP, fuzzy finder and agent pane ship in the box.
 - **Keyboard + mouse hybrid** — click tabs, drag dividers, fold from the gutter; VS Code-like (`cua`) default keymap, optional `vim-lite`.
-- **Bring your own agent** — one interface for any CLI agent (Claude Code, opencode, Codex, …; planned); agents *propose* (patches, commands); clycody reviews hunks and sandboxes commands.
+- **Bring your own agent** — one interface for any CLI agent (Claude Code, opencode, Codex, …; planned); agents *propose* (patches, commands); clycody reviews hunks and sandboxes commands, and it isnt bloated to the core on the editor.
 - **Light enough for SSH, containers and low-RAM laptops** — single static binary.
 
 ## Non-goals (for now)
