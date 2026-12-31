@@ -33,6 +33,8 @@ pub enum SettingKind {
     Text,
     /// List of words (edited as space-separated text).
     List,
+    /// A colour theme id; the UI offers the themes it found.
+    Theme,
 }
 
 /// A setting's value.
@@ -73,7 +75,9 @@ impl SettingValue {
         Some(match kind {
             SettingKind::Bool => Self::Bool(v.as_bool()?),
             SettingKind::Int { .. } => Self::Int(v.as_integer()?),
-            SettingKind::Choice(_) | SettingKind::Text => Self::Text(v.as_str()?.to_string()),
+            SettingKind::Choice(_) | SettingKind::Text | SettingKind::Theme => {
+                Self::Text(v.as_str()?.to_string())
+            }
             SettingKind::List => Self::List(
                 v.as_array()?
                     .iter()
@@ -120,6 +124,17 @@ impl SettingInfo {
                 .find(|o| **o == text)
                 .map(|o| SettingValue::Text((*o).to_string()))
                 .ok_or_else(|| format!("expected one of: {}", options.join(", "))),
+            SettingKind::Theme => {
+                let ok = !text.is_empty()
+                    && text
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+                if ok {
+                    Ok(SettingValue::Text(text.to_lowercase()))
+                } else {
+                    Err("a theme name has only letters, digits, - and _".into())
+                }
+            }
             SettingKind::Text if text.is_empty() => Err("cannot be empty".into()),
             SettingKind::Text => Ok(SettingValue::Text(text.to_string())),
             SettingKind::List => Ok(SettingValue::List(
@@ -154,6 +169,22 @@ pub fn settings() -> Vec<SettingInfo> {
     };
     let int = |min, max| SettingKind::Int { min, max };
     let mut out = vec![
+        s(
+            "appearance.theme",
+            "Appearance",
+            "Color Theme",
+            "Colours of the whole editor: the built-in themes plus every .json file in the themes folder next to your config. ←/→ previews them.",
+            SettingKind::Theme,
+            true,
+        ),
+        s(
+            "appearance.true_color",
+            "Appearance",
+            "True Color",
+            "Send 24-bit colours to the terminal. auto asks the environment; off uses the nearest of the 256 standard colours (for older terminals and tmux without RGB).",
+            SettingKind::Choice(&["auto", "on", "off"]),
+            true,
+        ),
         s(
             "editor.tab_size",
             "Editor",
@@ -297,6 +328,15 @@ impl Config {
             "layout.min_pane_width" => Int(l.limits.min_pane_width.into()),
             "layout.min_pane_height" => Int(l.limits.min_pane_height.into()),
             "keymap.preset" => Text("cua".into()),
+            "appearance.theme" => Text(self.appearance.theme.clone()),
+            "appearance.true_color" => Text(
+                match self.appearance.true_color {
+                    crate::TrueColor::Auto => "auto",
+                    crate::TrueColor::On => "on",
+                    crate::TrueColor::Off => "off",
+                }
+                .into(),
+            ),
             _ => {
                 let rest = key.strip_prefix("lsp.")?;
                 let (lang, field) = rest.split_once('.')?;

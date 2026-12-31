@@ -15,6 +15,7 @@ use crate::input::KeyInput;
 pub const SECTIONS: &[&str] = &[
     "All",
     "Modified",
+    "Appearance",
     "Editor",
     "Layout",
     "Languages",
@@ -174,6 +175,15 @@ fn chords_text(chords: &[Chord]) -> String {
 
 impl App {
     /// Opens the settings window (`shortcuts`: on the shortcuts section).
+    /// Opens the settings window with `query` typed in.
+    pub(crate) fn open_settings_query(&mut self, query: &str) {
+        self.open_settings(false);
+        if let Some(st) = self.settings_ui.as_mut() {
+            st.query = query.into();
+        }
+        self.settings_select(0, 1);
+    }
+
     pub(crate) fn open_settings(&mut self, shortcuts: bool) {
         let section = if shortcuts {
             SECTIONS.iter().position(|s| *s == SHORTCUTS).unwrap_or(0)
@@ -316,6 +326,9 @@ impl App {
                                 if b { "[x] on" } else { "[ ] off" }.into()
                             }
                             (SettingKind::Choice(_), v) => format!("‹ {} ›", v.display()),
+                            (SettingKind::Theme, v) => {
+                                format!("‹ {} ›", self.theme_name(&v.display()))
+                            }
                             (SettingKind::List, v) if v.display().is_empty() => "(none)".into(),
                             (_, v) => v.display(),
                         })
@@ -445,6 +458,7 @@ impl App {
                 let n = options.len() as i64;
                 SettingValue::Text(options[((i + dir).rem_euclid(n)) as usize].into())
             }
+            (SettingKind::Theme, _) => SettingValue::Text(self.next_theme(dir)),
             (SettingKind::Int { min, max }, SettingValue::Int(v)) => {
                 let next = (v + dir).clamp(*min, *max);
                 if next == v {
@@ -473,7 +487,9 @@ impl App {
                 ));
             }
             Row::Setting(s) => match s.kind {
-                SettingKind::Bool | SettingKind::Choice(_) => self.step_setting(s, 1),
+                SettingKind::Bool | SettingKind::Choice(_) | SettingKind::Theme => {
+                    self.step_setting(s, 1)
+                }
                 _ => {
                     let text = self
                         .settings()

@@ -1,0 +1,217 @@
+{
+  "$schema": "https://raw.githubusercontent.com/devscafecommunity/clycody/main/docs/theme.schema.json",
+  "name": "Prismarine",
+  "type": "dark",
+  "description": "Cyan and blue-green, like the sea.",
+  "palette": {
+    "bg": "#0f1e24",
+    "bg2": "#0b171c",
+    "bg3": "#163038",
+    "bg4": "#1e3f48",
+    "fg": "#cfeeee",
+    "fgBright": "#f0ffff",
+    "dim": "#5f8f94",
+    "border": "#1e3f48",
+    "selection": "#1e4a52",
+    "accent": "#48cae4",
+    "accent2": "#4fd6be",
+    "statusBg": "#2a9d8f",
+    "statusFg": "#08161a",
+    "statusActive": "#48cae4",
+    "warnFg": "#08161a",
+    "error": "#ff6b6b",
+    "warning": "#ffd166",
+    "info": "#48cae4",
+    "ok": "#4fd6be",
+    "match": "#ffd166",
+    "directory": "#48cae4",
+    "keyword": "#4fd6be",
+    "function": "#7fdbff",
+    "macro": "#90e0ef",
+    "type": "#2ec4b6",
+    "string": "#b8f2c8",
+    "escape": "#ffd166",
+    "number": "#ffd166",
+    "constant": "#66d9e8",
+    "comment": "#4d7c80",
+    "property": "#9be7ff",
+    "operator": "#4fd6be",
+    "punctuation": "#8fb8bb",
+    "attribute": "#90e0ef",
+    "h1": "#48cae4",
+    "h2": "#4fd6be",
+    "h3": "#ffd166",
+    "link": "#7fdbff"
+  },
+  "styles": {
+    "editor": {
+      "fg": "$fg",
+      "bg": "$bg"
+    },
+    "editor.dim": "$dim",
+    "editor.lineNumber.active": "$fgBright",
+    "editor.selection": {
+      "bg": "$selection"
+    },
+    "editor.foldMarker": {
+      "fg": "$fgBright",
+      "bg": "$bg3"
+    },
+    "tabBar": {
+      "fg": "$dim",
+      "bg": "$bg2"
+    },
+    "tab.active": {
+      "fg": "$fg",
+      "bg": "$bg3"
+    },
+    "tab.active.focused": {
+      "fg": "$fgBright",
+      "bg": "$bg4",
+      "bold": true
+    },
+    "tab.inactive": {
+      "fg": "$dim",
+      "bg": "$bg2"
+    },
+    "border": "$border",
+    "border.active": "$accent",
+    "border.dragged": {
+      "fg": "$accent2",
+      "bold": true
+    },
+    "dropZone": {
+      "bg": "$selection"
+    },
+    "panel.header": {
+      "fg": "$fg",
+      "bold": true
+    },
+    "list.selected": {
+      "fg": "$fgBright",
+      "bg": "$selection"
+    },
+    "list.selected.inactive": {
+      "bg": "$bg3"
+    },
+    "explorer.directory": "$directory",
+    "match": {
+      "fg": "$match",
+      "bold": true
+    },
+    "statusBar": {
+      "fg": "$statusFg",
+      "bg": "$statusBg"
+    },
+    "statusBar.warning": {
+      "fg": "$warnFg",
+      "bg": "$warning"
+    },
+    "statusBar.item.active": {
+      "fg": "$statusFg",
+      "bg": "$statusActive",
+      "bold": true
+    },
+    "overlay": {
+      "fg": "$fg",
+      "bg": "$bg3"
+    },
+    "overlay.search": {
+      "fg": "$fgBright",
+      "bg": "$bg4"
+    },
+    "settings.value": "$accent2",
+    "settings.modified": "$warning",
+    "diagnostic.error": "$error",
+    "diagnostic.warning": "$warning",
+    "diagnostic.info": "$info",
+    "diagnostic.hint": "$dim",
+    "syntax.keyword": "$keyword",
+    "syntax.function": "$function",
+    "syntax.macro": "$macro",
+    "syntax.type": "$type",
+    "syntax.string": "$string",
+    "syntax.escape": "$escape",
+    "syntax.number": "$number",
+    "syntax.constant": "$constant",
+    "syntax.builtin": "$constant",
+    "syntax.tag": "$keyword",
+    "syntax.comment": {
+      "fg": "$comment",
+      "italic": true
+    },
+    "syntax.property": "$property",
+    "syntax.label": "$property",
+    "syntax.operator": "$operator",
+    "syntax.punctuation": "$punctuation",
+    "syntax.attribute": "$attribute",
+    "markdown.heading": {
+      "fg": "$fgBright",
+      "bold": true
+    },
+    "markdown.heading1": {
+      "fg": "$h1",
+      "bold": true
+    },
+    "markdown.heading2": {
+      "fg": "$h2",
+      "bold": true
+    },
+    "markdown.heading3": {
+      "fg": "$h3",
+      "bold": true
+    },
+    "markdown.code": {
+      "fg": "$string",
+      "bg": "$bg3"
+    },
+    "markdown.codeBlock": {
+      "bg": "$bg2"
+    },
+    "markdown.link": {
+      "fg": "$link",
+      "underline": true
+    },
+    "markdown.marker": "$dim",
+    "markdown.alert.note": {
+      "fg": "$info",
+      "bold": true
+    },
+    "markdown.alert.tip": {
+      "fg": "$ok",
+      "bold": true
+    },
+    "markdown.alert.important": {
+      "fg": "$keyword",
+      "bold": true
+    },
+    "markdown.alert.warning": {
+      "fg": "$warning",
+      "bold": true
+    },
+    "markdown.alert.caution": {
+      "fg": "$error",
+      "bold": true
+    }
+  },
+  "terminal": {
+    "ansi": [
+      "#0b171c",
+      "#ff6b6b",
+      "#4fd6be",
+      "#ffd166",
+      "#48a9e4",
+      "#9b8cff",
+      "#48cae4",
+      "#cfeeee",
+      "#3d6268",
+      "#ff8f8f",
+      "#7fe6d2",
+      "#ffe099",
+      "#7cc4f0",
+      "#b8adff",
+      "#7fdbff",
+      "#f0ffff"
+    ]
+  }
+}

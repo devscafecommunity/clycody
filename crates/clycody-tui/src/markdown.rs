@@ -9,7 +9,7 @@
 use pulldown_cmark::{
     Alignment, BlockQuoteKind, CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd,
 };
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ropey::Rope;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -86,51 +86,39 @@ pub fn slug(text: &str) -> String {
 // ----- styles ---------------------------------------------------------------
 
 fn heading_style(level: HeadingLevel) -> Style {
-    let (color, extra) = match level {
-        HeadingLevel::H1 => (75, Modifier::BOLD),
-        HeadingLevel::H2 => (114, Modifier::BOLD),
-        HeadingLevel::H3 => (179, Modifier::BOLD),
-        _ => (252, Modifier::BOLD),
-    };
-    Style::default()
-        .fg(Color::Indexed(color))
-        .add_modifier(extra)
+    theme::token(match level {
+        HeadingLevel::H1 => "markdown.heading1",
+        HeadingLevel::H2 => "markdown.heading2",
+        HeadingLevel::H3 => "markdown.heading3",
+        _ => "markdown.heading",
+    })
 }
 
 fn code_inline() -> Style {
-    Style::default()
-        .fg(Color::Indexed(216))
-        .bg(Color::Indexed(236))
+    theme::token("markdown.code")
 }
 
 fn code_block() -> Style {
-    Style::default().bg(Color::Indexed(235))
+    theme::token("markdown.codeBlock")
 }
 
 fn link_style() -> Style {
-    Style::default()
-        .fg(Color::Indexed(75))
-        .add_modifier(Modifier::UNDERLINED)
+    theme::token("markdown.link")
 }
 
 fn marker() -> Style {
-    Style::default().fg(Color::Indexed(245))
+    theme::token("markdown.marker")
 }
 
 fn alert(kind: BlockQuoteKind) -> (&'static str, Style) {
-    let (label, color) = match kind {
-        BlockQuoteKind::Note => ("ℹ Note", 75),
-        BlockQuoteKind::Tip => ("✔ Tip", 114),
-        BlockQuoteKind::Important => ("❢ Important", 141),
-        BlockQuoteKind::Warning => ("⚠ Warning", 214),
-        BlockQuoteKind::Caution => ("✖ Caution", 203),
+    let (label, token) = match kind {
+        BlockQuoteKind::Note => ("ℹ Note", "markdown.alert.note"),
+        BlockQuoteKind::Tip => ("✔ Tip", "markdown.alert.tip"),
+        BlockQuoteKind::Important => ("❢ Important", "markdown.alert.important"),
+        BlockQuoteKind::Warning => ("⚠ Warning", "markdown.alert.warning"),
+        BlockQuoteKind::Caution => ("✖ Caution", "markdown.alert.caution"),
     };
-    (
-        label,
-        Style::default()
-            .fg(Color::Indexed(color))
-            .add_modifier(Modifier::BOLD),
-    )
+    (label, theme::token(token))
 }
 
 // ----- layout ---------------------------------------------------------------

@@ -38,6 +38,7 @@ Also planned for Phase 2:
 - [x] Folding: syntax tree (indentation fallback), gutter markers, `Alt+Z`, fold/unfold all, `editor.fold_mode`
 - [x] Config layering + hot reload, keymap overrides
 - [x] Settings window: every setting and shortcut, searchable, edited in place with keys or mouse, saved to the TOML files keeping comments (`clycody-config/src/registry.rs`, `clycody-tui/src/settings_ui.rs`)
+- [x] Colour themes: JSON files with inheritance, palettes and dotted-token fallback, 17 built-in (incl. 8 colour-vision themes), live reload, settings preview (`clycody-theme`, `docs/themes.md`)
 - [ ] Full command palette (`>`, `@`, `:`)
 - [ ] Session snapshot + WAL recovery
 - [ ] `vim-lite` preset

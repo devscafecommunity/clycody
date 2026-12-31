@@ -30,6 +30,7 @@ Graphical debugger, 3-way merge, git graph, extension marketplace, embedded scri
 | `clycody-config` | Layered TOML settings, validation, change detection |
 | `clycody-agent` | Agent drivers, context manifest, redaction, command sandbox |
 | `clycody-term` | Integrated terminal: programs on PTYs and a terminal emulator |
+| `clycody-theme` | Theme files: parsing, inheritance, token lookup; the built-in themes |
 | `clycody-tui` | ratatui + crossterm frontend, frame-paced UI loop |
 | `clycody-cli` | `clycody` binary: flags, trust, runtime wiring, shutdown |
 
@@ -123,6 +124,21 @@ click it again to close it.
   `Alt+Shift+↑/↓` (panel height), `Ctrl+,` and `Ctrl+Q`.
 - Select text by dragging; `Ctrl+C` copies when something is selected (otherwise it interrupts the
   program, as usual). A finished program says so; `Enter` closes it.
+
+## Themes
+
+17 colour themes ship with clycody: `dark` (default, keeps your terminal's colours), `light`,
+`dracula`, `cyberpunk`, `flashbang` (light, high contrast), `nightsqueeze` (dark, high contrast),
+`midnight` (dim, for dark rooms), `hacking`, `prismarine`, and eight for colour-vision
+deficiencies (deuteranomaly, deuteranopia, protanomaly, protanopia, tritanomaly, tritanopia,
+monochromacy, achromatopsia).
+
+Pick one in the settings window (*Appearance → Color Theme*, `←`/`→` preview live) or with
+`theme = "dracula"` under `[appearance]`. A theme is a single JSON file you can share: put it in
+`~/.config/clycody/themes/`, inherit any other theme with `"extends"`, and override only what you
+want. *Preferences: New Color Theme from Current* starts one for you, and saved changes show at
+once. Format, tokens and the reasoning behind the colour-vision themes:
+[docs/themes.md](docs/themes.md).
 
 ## Language servers
 

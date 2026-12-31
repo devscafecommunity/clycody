@@ -71,6 +71,37 @@ impl Default for EditorSettings {
     }
 }
 
+/// `[appearance]` settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppearanceSettings {
+    /// Colour theme id (a built-in name or a file in the themes folder).
+    pub theme: String,
+    /// Whether to send true colour (24-bit) to the terminal.
+    pub true_color: TrueColor,
+}
+
+impl Default for AppearanceSettings {
+    fn default() -> Self {
+        Self {
+            theme: "dark".into(),
+            true_color: TrueColor::Auto,
+        }
+    }
+}
+
+/// `appearance.true_color`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum TrueColor {
+    /// Guess from the environment (`COLORTERM`, `TERM`, `TERM_PROGRAM`).
+    #[default]
+    Auto,
+    /// Always 24-bit colour.
+    On,
+    /// Nearest 256-colour.
+    Off,
+}
+
 /// `[layout]` settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutSettings {
@@ -108,6 +139,8 @@ pub struct Config {
     pub editor: EditorSettings,
     /// Docks and panes.
     pub layout: LayoutSettings,
+    /// Colours.
+    pub appearance: AppearanceSettings,
     /// Preset plus overrides.
     pub keymap: Keymap,
     lsp: BTreeMap<String, LspSettings>,
@@ -118,6 +151,7 @@ impl Default for Config {
         Self {
             editor: EditorSettings::default(),
             layout: LayoutSettings::default(),
+            appearance: AppearanceSettings::default(),
             keymap: Keymap::cua(),
             lsp: BTreeMap::new(),
         }

@@ -32,6 +32,12 @@ pub fn render(f: &mut Frame<'_>, app: &App) {
 /// Draws into a buffer (used by [`render`] and tests).
 pub fn draw(buf: &mut Buffer, app: &App) {
     let fr = &app.frame;
+    // The theme's background everywhere (a no-op for the terminal's own).
+    let base = theme::text();
+    if base.bg.is_some() || base.fg.is_some() {
+        let a = fr.area;
+        fill(buf, Rect::new(a.x, a.y, a.w, a.h), " ", base);
+    }
     for pl in &fr.panes {
         draw_tab_bar(buf, app, pl);
         draw_editor(buf, app, pl);
@@ -103,7 +109,7 @@ fn draw_settings(buf: &mut Buffer, app: &App) {
         l.outer.y + 1,
         l.tabs[0].x,
         "Saved to:",
-        theme::dim().bg(theme::OVERLAY_BG),
+        theme::dim().bg(theme::overlay_bg()),
     );
     for (rect, label, layer) in [
         (l.tabs[0], " User ", clycody_config::Layer::User),
@@ -127,7 +133,9 @@ fn draw_settings(buf: &mut Buffer, app: &App) {
     let (text, style) = if st.query.is_empty() {
         (
             "🔍 Search settings and shortcuts",
-            theme::search_box().patch(theme::dim()).bg(theme::SEARCH_BG),
+            theme::search_box()
+                .patch(theme::dim())
+                .bg(theme::search_bg()),
         )
     } else {
         (st.query.as_str(), theme::search_box())
@@ -151,7 +159,7 @@ fn draw_settings(buf: &mut Buffer, app: &App) {
         buf,
         Rect::new(l.sections.right(), l.sections.y, 1, l.sections.h),
         "│",
-        theme::border().bg(theme::OVERLAY_BG),
+        theme::border().bg(theme::overlay_bg()),
     );
     // Rows.
     let rows = app.settings_rows();
@@ -170,7 +178,7 @@ fn draw_settings(buf: &mut Buffer, app: &App) {
                 y,
                 l.list.right(),
                 &v.title,
-                theme::header().bg(theme::OVERLAY_BG),
+                theme::header().bg(theme::overlay_bg()),
             );
             continue;
         }
@@ -219,7 +227,7 @@ fn draw_settings(buf: &mut Buffer, app: &App) {
             l.list.y,
             l.list.right(),
             "No settings match.",
-            theme::dim().bg(theme::OVERLAY_BG),
+            theme::dim().bg(theme::overlay_bg()),
         );
     }
     // Detail and hints.
@@ -227,7 +235,7 @@ fn draw_settings(buf: &mut Buffer, app: &App) {
         buf,
         Rect::new(l.outer.x + 1, l.detail.y - 1, l.outer.w - 2, 1),
         "─",
-        theme::border().bg(theme::OVERLAY_BG),
+        theme::border().bg(theme::overlay_bg()),
     );
     for (i, line) in app
         .settings_detail(&rows)
@@ -240,7 +248,7 @@ fn draw_settings(buf: &mut Buffer, app: &App) {
         } else if i == 0 {
             base
         } else {
-            theme::dim().bg(theme::OVERLAY_BG)
+            theme::dim().bg(theme::overlay_bg())
         };
         put(
             buf,
@@ -257,7 +265,7 @@ fn draw_settings(buf: &mut Buffer, app: &App) {
         l.hints.y,
         inner_right,
         app.settings_hints(),
-        theme::dim().bg(theme::OVERLAY_BG),
+        theme::dim().bg(theme::overlay_bg()),
     );
 }
 
@@ -427,7 +435,7 @@ fn draw_tab_drag(buf: &mut Buffer, app: &App, d: &crate::arrange::TabDrag) {
                 for y in rect.y..rect.bottom() {
                     for x in rect.x..rect.right() {
                         if let Some(c) = buf.cell_mut((x, y)) {
-                            c.set_bg(theme::DROP_ZONE);
+                            c.set_bg(theme::drop_zone());
                         }
                     }
                 }
@@ -754,6 +762,7 @@ fn term_color(c: clycody_term::Color) -> Option<ratatui::style::Color> {
     use ratatui::style::Color as C;
     match c {
         clycody_term::Color::Default => None,
+        clycody_term::Color::Indexed(i) if i < 16 => Some(theme::ansi(i).unwrap_or(C::Indexed(i))),
         clycody_term::Color::Indexed(i) => Some(C::Indexed(i)),
         clycody_term::Color::Rgb(r, g, b) => Some(C::Rgb(r, g, b)),
     }
