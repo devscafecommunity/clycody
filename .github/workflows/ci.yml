@@ -37,6 +37,7 @@ jobs:
         run: |
           sh scripts/install.sh --prefix "$RUNNER_TEMP/inst" --ref "$GITHUB_SHA"
           "$RUNNER_TEMP/inst/bin/clycody" --version
+          "$RUNNER_TEMP/inst/bin/cly" --version
           sh scripts/install.sh --prefix "$RUNNER_TEMP/inst" --ref "$GITHUB_SHA" | grep "already up to date"
           sh scripts/install.sh --prefix "$RUNNER_TEMP/inst" --uninstall
-          test ! -e "$RUNNER_TEMP/inst/bin/clycody"
+          test ! -e "$RUNNER_TEMP/inst/bin/clycody" && test ! -e "$RUNNER_TEMP/inst/bin/cly"

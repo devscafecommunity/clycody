@@ -48,7 +48,7 @@ Graphical debugger, Markdown preview, 3-way merge, git graph, extension marketpl
 
 Linux and macOS. Needs `git`, a Rust toolchain ([rustup](https://rustup.rs)) and a C compiler (the
 tree-sitter grammars are C). The script builds from source and installs `clycody` to
-`~/.local/bin`:
+`~/.local/bin`, plus the short alias **`cly`** (`cly .`, `cly src/main.rs`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/devscafecommunity/clycody/main/scripts/install.sh | sh
@@ -72,7 +72,8 @@ sh ~/.local/share/clycody/src/scripts/install.sh --update
 
 The sources are kept in `~/.local/share/clycody/src`, so updates rebuild incrementally. On Windows,
 use `cargo install --git https://github.com/devscafecommunity/clycody clycody-cli --locked` (add
-`--force` to update).
+`--force` to update); with `cargo install` the alias is up to you (for example
+`ln -s clycody ~/.cargo/bin/cly`).
 
 ## Build & run from a checkout
 

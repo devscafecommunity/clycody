@@ -18,6 +18,7 @@ clycody — CLI code IDE
 
 Usage:
   clycody [PATH]      Open a folder (default: .) or a file
+  cly [PATH]          Same, shorter (installed by scripts/install.sh)
 
 Options:
   --config FILE       Use FILE instead of the user config

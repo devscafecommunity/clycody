@@ -5,7 +5,8 @@
 #   curl -fsSL .../install.sh | sh -s -- --update
 #
 # Builds clycody from source (there are no prebuilt binaries yet) and puts the
-# binary in ~/.local/bin. Running it again updates to the latest `main`.
+# binary in ~/.local/bin, plus a `cly` symlink. Running it again updates to the
+# latest `main`.
 # POSIX sh; needs git, a Rust toolchain (cargo) and a C compiler.
 
 set -eu
@@ -30,7 +31,7 @@ Usage: install.sh [options]
   --ref REF       Branch, tag or commit to build (default: main)
   --prefix DIR    Install into DIR/bin (default: ~/.local, or $CLYCODY_PREFIX)
   --force         Rebuild even if already up to date
-  --uninstall     Remove the binary and the cached sources
+  --uninstall     Remove the binary, the `cly` alias and the cached sources
   --check         Only report whether an update is available
   -h, --help      Show this help
 
@@ -75,9 +76,21 @@ done
 
 BIN_DIR="$PREFIX/bin"
 BIN="$BIN_DIR/clycody"
+# Short alias, a symlink to the binary.
+ALIAS="$BIN_DIR/cly"
+
+# Whether $ALIAS is our symlink.
+alias_is_ours() {
+    [ -L "$ALIAS" ] && [ "$(readlink "$ALIAS")" = "clycody" ]
+}
 
 uninstall() {
     removed=0
+    if alias_is_ours; then
+        rm -f "$ALIAS"
+        say "Removed $ALIAS"
+        removed=1
+    fi
     if [ -e "$BIN" ]; then
         rm -f "$BIN"
         say "Removed $BIN"
@@ -178,6 +191,12 @@ install() {
     mv -f "$BIN.new" "$BIN"
     printf '%s\n' "$commit" >"$STAMP"
     say "Installed $("$BIN" --version) ($short) to $BIN"
+    if alias_is_ours || { [ ! -e "$ALIAS" ] && [ ! -L "$ALIAS" ]; }; then
+        ln -sfn clycody "$ALIAS"
+        say "Short command: cly"
+    else
+        warn "$ALIAS already exists and is not clycody's; the short command 'cly' was not installed"
+    fi
     case ":$PATH:" in
         *":$BIN_DIR:"*) ;;
         *) warn "$BIN_DIR is not in your PATH. Add this to your shell profile:
