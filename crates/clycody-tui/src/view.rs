@@ -14,7 +14,6 @@ use crate::app::{App, Diag, Focus, PaletteAction, PaletteState};
 use crate::arrange::Border;
 use crate::editor::{self, View};
 use crate::nav::{Hover, Panel, Place};
-use crate::prompt::Prompt;
 use crate::theme::{self, DrawnIcon};
 
 fn r(rect: Rect) -> ratatui::layout::Rect {
