@@ -14,6 +14,7 @@ use crate::app::{App, Diag, Focus, PaletteAction, PaletteState};
 use crate::arrange::Border;
 use crate::editor::{self, View};
 use crate::nav::{Hover, Panel, Place};
+use crate::prompt::Prompt;
 use crate::theme::{self, DrawnIcon};
 
 fn r(rect: Rect) -> ratatui::layout::Rect {
@@ -78,6 +79,9 @@ pub fn draw(buf: &mut Buffer, app: &App) {
     }
     if let Some(p) = &app.palette {
         draw_palette(buf, p);
+    }
+    if let Some(p) = &app.prompt {
+        draw_prompt(buf, p);
     }
     if app.settings_ui.is_some() {
         draw_settings(buf, app);
@@ -1143,6 +1147,31 @@ fn draw_status(buf: &mut Buffer, app: &App) {
     }
 }
 
+fn draw_prompt(buf: &mut Buffer, p: &Prompt) {
+    let rect = p.rect;
+    if rect.w < 8 || rect.h < 3 {
+        return;
+    }
+    fill(buf, rect, " ", theme::overlay());
+    Block::bordered()
+        .title(truncate(&p.title, rect.w as usize - 2))
+        .style(theme::overlay())
+        .border_style(theme::border_active())
+        .render(r(rect), buf);
+    let (x, max_x) = (rect.x + 2, rect.right() - 2);
+    if let Some(input) = &p.input {
+        let (text, _) = input.window((max_x - x) as usize);
+        put(buf, x, rect.y + 1, max_x, text, theme::overlay());
+    }
+    let fg = if p.failed {
+        theme::severity(clycody_lsp::Severity::Error)
+    } else {
+        theme::dim()
+    };
+    let style = fg.bg(theme::overlay_bg());
+    put(buf, x, rect.bottom() - 2, max_x, &p.note, style);
+}
+
 fn draw_palette(buf: &mut Buffer, p: &PaletteState) {
     let rect = p.rect;
     if rect.w < 4 || rect.h < 3 {
@@ -1222,6 +1251,13 @@ pub fn cursor_position(app: &App) -> Option<(u16, u16)> {
         let l = crate::settings_ui::layout(app.frame.area);
         let x = l.search.x + 1 + st.query.width() as u16;
         return (x < l.search.right()).then_some((x, l.search.y));
+    }
+    if let Some(p) = &app.prompt {
+        let (_, col) = p
+            .input
+            .as_ref()?
+            .window(p.rect.w.saturating_sub(4) as usize);
+        return Some((p.rect.x + 2 + col as u16, p.rect.y + 1));
     }
     if let Some(p) = &app.palette {
         let x = p.rect.x + 2 + p.palette.query.width() as u16;

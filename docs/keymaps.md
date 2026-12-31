@@ -16,6 +16,8 @@ are optional, never required.
 |---|---|---|
 | Global | `Ctrl+P` | `palette.open_files` |
 | Global | `Ctrl+Shift+P` / `F1` | `palette.open_commands` |
+| Global | `Ctrl+N` / `F2` | `file.new` / `file.rename` |
+| Explorer | `N` / `Shift+N` / `Del` | `file.new` / `file.new_folder` / `file.delete` |
 | Global | `Ctrl+B` | `dock.toggle_left` |
 | Global | `Ctrl+J` | `dock.toggle_bottom` |
 | Global | `Ctrl+Alt+A` | `agent.focus_dock` |

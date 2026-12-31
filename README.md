@@ -215,6 +215,9 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Ctrl+,` / `F10` | Settings window (settings and shortcuts) |
 | `Ctrl+G` | Go to line (`:line[:col]`) |
 | `Ctrl+S` / `Ctrl+Alt+S` | Save / save all |
+| `Ctrl+N` | New file; missing folders are created, and a name ending in `/` makes a folder |
+| `F2` | Rename or move the active file, or the one selected in the explorer |
+| `N` / `Shift+N` / `Del` in the explorer | New file / new folder / move to the trash (asks first) |
 | `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
 | ``Ctrl+` `` / `Alt+T` | Toggle the terminal (starts a shell the first time) |
 | ``Ctrl+Shift+` `` / `Alt+Shift+T` | New terminal |
