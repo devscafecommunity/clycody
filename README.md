@@ -222,6 +222,8 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Alt+C` / `Alt+W` / `Alt+R` while searching | Match case / whole word / regular expression (`$1` in the replacement) |
 | `F3` / `Shift+F3` | Next / previous match, also with the find bar closed |
 | `Alt+F` (`Ctrl+Shift+F`) | Search in the workspace; results open in the bottom panel |
+| `Alt+M` | Show / hide the minimap (*Minimap* in the settings keeps the choice) |
+| Drag or click a scrollbar or the minimap | Scroll; marks on the bar show matches and problems |
 | `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
 | ``Ctrl+` `` / `Alt+T` | Toggle the terminal (starts a shell the first time) |
 | ``Ctrl+Shift+` `` / `Alt+Shift+T` | New terminal |

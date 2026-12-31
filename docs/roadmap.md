@@ -40,6 +40,7 @@ Also planned for Phase 2:
 - [x] Settings window: every setting and shortcut, searchable, edited in place with keys or mouse, saved to the TOML files keeping comments (`clycody-config/src/registry.rs`, `clycody-tui/src/settings_ui.rs`)
 - [x] Colour themes: JSON files with inheritance, palettes and dotted-token fallback, 17 built-in (incl. 8 colour-vision themes), live reload, settings preview (`clycody-theme`, `docs/themes.md`)
 - [x] File icons in the explorer, tabs and file palette; Nerd Font or Unicode, part of themes (`clycody-theme/src/icons.rs`)
+- [x] Minimap (braille, in syntax colours) and scrollbars to drag: editor (both axes), preview, explorer, lists; matches and problems marked (`clycody-tui/src/bars.rs`)
 - [ ] Full command palette (`>`, `@`, `:`)
 - [ ] Session snapshot + WAL recovery
 - [ ] `vim-lite` preset
@@ -69,6 +70,8 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Area | Today | Fix |
 |---|---|---|
 | Undo/redo + tree-sitter | full re-parse after undo/redo (79 ms on a 9k-line file) | expose undo/redo edits from `DocumentBuffer` and feed them to `Syntax::edit` |
+| Parsing broken code | with a syntax error above thousands of small top-level items, tree-sitter needs 0.1 to 0.2 s per 1000 lines on each key, on the UI thread (valid code: under 10 ms) | parse on a worker with a time limit, keep the old tree meanwhile |
+| Sliders | none for terminals or the settings window; positions count folded lines; the minimap needs a font with braille | expose the scrollback length; map through folds |
 | LSP sync | full text on every debounced change (120 ms) | incremental sync (Phase 2 item 2) |
 | Folding | undo/redo that changes the line count unfolds the document (undo does not report where lines moved); runs of line comments and imports do not fold | expose undo edits (see the first row) |
 | Search | no replace across files, no include/exclude patterns; the first 5000 results only; files over 4 MB are skipped | replace preview, globs |

@@ -21,6 +21,7 @@ are optional, never required.
 | Global | `Ctrl+F` / `Ctrl+H` | `find.open` / `find.replace` |
 | Global | `F3` / `Shift+F3` | `find.next` / `find.prev` |
 | Global | `Alt+F` / `Ctrl+Shift+F` | `search.workspace` |
+| Global | `Alt+M` | `view.toggle_minimap` |
 | Global | `Ctrl+B` | `dock.toggle_left` |
 | Global | `Ctrl+J` | `dock.toggle_bottom` |
 | Global | `Ctrl+Alt+A` | `agent.focus_dock` |
@@ -40,6 +41,7 @@ are optional, never required.
 
 - Left click tab → focus pane + switch tab; middle click closes; `x` closes with dirty guard.
 - `Ctrl+click` in the editor → go to definition; click a bottom panel tab → switch list.
+- Drag a scrollbar or the minimap → scroll; click elsewhere on it → jump there.
 - Drag split divider / dock handle → resize (clamped).
 - Click fold gutter → toggle fold without moving the cursor.
 - Wheel → scroll hovered pane; `Shift+Wheel` → horizontal / tab strip.

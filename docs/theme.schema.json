@@ -103,6 +103,22 @@
           "$ref": "#/$defs/style",
           "description": "Area a dragged tab would land in (background)"
         },
+        "scrollbar": {
+          "$ref": "#/$defs/style",
+          "description": "Scrollbar track (background)"
+        },
+        "scrollbar.thumb": {
+          "$ref": "#/$defs/style",
+          "description": "The part of a scrollbar to drag (background)"
+        },
+        "minimap": {
+          "$ref": "#/$defs/style",
+          "description": "Text without a syntax colour in the minimap"
+        },
+        "minimap.viewport": {
+          "$ref": "#/$defs/style",
+          "description": "Part of the minimap on screen (background)"
+        },
         "panel.header": {
           "$ref": "#/$defs/style",
           "description": "Headers of the explorer and the bottom panel"

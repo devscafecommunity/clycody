@@ -37,6 +37,8 @@ pub enum HitTarget {
     DockBody(DockSide),
     /// The nth tab in a dock's header.
     DockTab(DockSide, usize),
+    /// The nth scrollbar or minimap of the frame.
+    Slider(usize),
     /// Text area of an editor pane.
     EditorBody {
         /// Pane.

@@ -22,6 +22,7 @@ use clycody_syntax::{Lang, Syntax};
 
 use crate::appearance::AppliedTheme;
 use crate::arrange::{Border, HIGHLIGHT_TTL, TabDrag};
+use crate::bars::{BarDrag, Bars};
 use crate::clipboard;
 use crate::completion::Completion;
 use crate::editor::{self, EditorConfig, EditorKey, View};
@@ -113,6 +114,7 @@ enum Drag {
     Select { pane: PaneId, tab: TabId },
     PreviewSelect { pane: PaneId, tab: TabId },
     TermSelect,
+    Bar(BarDrag),
 }
 
 /// Syntax state of one document.
@@ -220,6 +222,7 @@ pub struct App {
     pub hover: Option<Hover>,
     /// Open question.
     pub prompt: Option<Prompt>,
+    pub(crate) bars: Bars,
     /// Find bar.
     pub find: Find,
     /// Workspace search for the UI loop to start.
@@ -299,6 +302,7 @@ impl App {
             places: Places::default(),
             hover: None,
             prompt: None,
+            bars: Bars::default(),
             find: Find::default(),
             search_out: None,
             search_id: 0,
@@ -814,6 +818,7 @@ impl App {
                     self.focus = Focus::Editor;
                 }
             }
+            Action::MinimapToggle => self.cfg.minimap = !self.cfg.minimap,
             Action::FocusExplorer => {
                 self.ws.left.open = true;
                 self.focus = Focus::Explorer;
@@ -1723,6 +1728,9 @@ impl App {
                     self.show_panel(panel);
                 }
             }
+            (HitTarget::Slider(i), Button::Left) => {
+                self.drag = self.press_bar(i, m.col, m.row).map(Drag::Bar);
+            }
             (HitTarget::EditorBody { pane }, Button::Left) => {
                 self.ws.focus(pane);
                 self.focus = Focus::Editor;
@@ -1790,6 +1798,9 @@ impl App {
                 );
             }
             Some(Drag::TermSelect) => self.terminal_drag(m.col, m.row, false),
+            Some(Drag::Bar(bar)) => {
+                self.drag = Some(Drag::Bar(self.drag_bar(bar, m.col, m.row)));
+            }
             Some(Drag::PreviewSelect { pane, tab }) => {
                 let Some(body) = self.frame.pane(pane).map(|p| p.body) else {
                     return;
@@ -1845,6 +1856,7 @@ impl App {
             HitTarget::DockBody(DockSide::Bottom) | HitTarget::DockTab(..) => {
                 self.scroll_panel(n);
             }
+            HitTarget::Slider(i) => self.wheel_bar(i, n),
             HitTarget::EditorBody { pane } | HitTarget::TabBar { pane } => {
                 let Some(tab) = self
                     .ws
@@ -1956,6 +1968,7 @@ impl App {
         });
         self.frame = frame;
         self.prepare_find();
+        self.reserve_bars();
         for pl in self.frame.panes.clone() {
             let Some(tab) = self
                 .ws
@@ -1999,14 +2012,14 @@ impl App {
             }
         }
         if let Some(dock) = self.frame.left_dock {
-            self.explorer
-                .ensure_visible(dock.h.saturating_sub(1) as usize);
+            self.explorer.follow(dock.h.saturating_sub(1) as usize);
         }
         let bodies: Vec<(PaneId, Rect)> =
             self.frame.panes.iter().map(|p| (p.pane, p.body)).collect();
         self.prepare_previews(&bodies);
         self.prepare_panel();
         self.prepare_terminals();
+        self.prepare_bars();
         self.prepare_hover(area);
         self.prepare_completion(area);
         if let Some(p) = self.prompt.as_mut() {

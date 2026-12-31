@@ -255,6 +255,7 @@ actions! {
     AppQuit => "app.quit", "Quit clycody";
     DockToggleLeft => "dock.toggle_left", "View: Toggle Explorer";
     DockToggleBottom => "dock.toggle_bottom", "View: Toggle Bottom Panel";
+    MinimapToggle => "view.toggle_minimap", "View: Toggle Minimap";
     FocusExplorer => "focus.explorer", "View: Focus Explorer";
     FocusEditor => "focus.editor", "View: Focus Editor";
     SplitVertical => "split.vertical", "Split Editor Right";
@@ -376,6 +377,7 @@ impl Keymap {
             (e, "ctrl+x", EditCut),
             (e, "ctrl+v", EditPaste),
             (e, "ctrl+a", EditSelectAll),
+            (g, "alt+m", MinimapToggle),
             (g, "ctrl+f", FindOpen),
             (g, "ctrl+h", FindReplace),
             (g, "f3", FindNext),

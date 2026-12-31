@@ -41,6 +41,8 @@ pub struct EditorSettings {
     pub scroll_lines: usize,
     /// Open completion while typing (else only with `Ctrl+Space`).
     pub auto_complete: bool,
+    /// Miniature of the file beside the text.
+    pub minimap: bool,
     /// Where fold regions come from.
     pub fold_mode: FoldMode,
 }
@@ -66,6 +68,7 @@ impl Default for EditorSettings {
             scroll_off: 3,
             scroll_lines: 3,
             auto_complete: true,
+            minimap: true,
             fold_mode: FoldMode::Auto,
         }
     }
