@@ -32,6 +32,8 @@ pub enum AppEvent {
     Lsp(LspEvent),
     /// The config files changed.
     ConfigReloaded(Box<Loaded>),
+    /// Output or exit of a terminal session.
+    Term(clycody_term::TermEvent),
     /// The terminal stopped delivering input.
     InputClosed,
 }
@@ -117,7 +119,21 @@ fn apply(app: &mut App, ev: AppEvent, pending_drag: &mut Option<InputEvent>) {
             app.handle_lsp(ev);
         }
         AppEvent::ConfigReloaded(loaded) => app.reload_config(*loaded),
+        AppEvent::Term(ev) => app.term_event(ev),
         AppEvent::InputClosed => app.should_quit = true,
+    }
+}
+
+/// Hands the app's terminal requests to the PTY manager.
+fn drain_terms(app: &mut App, ptys: &mut clycody_term::PtyManager) {
+    use crate::sessions::TermRequest;
+    for req in std::mem::take(&mut app.term_out) {
+        match req {
+            TermRequest::Spawn { id, spec } => ptys.spawn(id, spec),
+            TermRequest::Input { id, bytes } => ptys.write(id, bytes),
+            TermRequest::Resize { id, rows, cols } => ptys.resize(id, rows, cols),
+            TermRequest::Kill { id } => ptys.kill(id),
+        }
     }
 }
 
@@ -156,6 +172,13 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
         })
         .ok()
     };
+    // Terminal sessions: processes on their own threads, output through the channel.
+    let mut ptys = {
+        let tx = tx.clone();
+        clycody_term::PtyManager::new(move |ev| {
+            let _ = tx.send(AppEvent::Term(ev));
+        })
+    };
     drop(tx);
 
     let mut dirty = true;
@@ -172,6 +195,7 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
                 (None, _) => {}
             }
         }
+        drain_terms(&mut app, &mut ptys);
         if dirty && last_render.elapsed() >= FRAME_BUDGET {
             let drawn = terminal.draw(|f| {
                 let a = f.area();
@@ -190,6 +214,8 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
             }
             dirty = false;
             last_render = Instant::now();
+            // Drawing may resize the terminals.
+            drain_terms(&mut app, &mut ptys);
         }
         let mut timeout = if dirty {
             FRAME_BUDGET.saturating_sub(last_render.elapsed())
@@ -226,6 +252,8 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
     let _ = reader.join();
     drop(terminal);
     drop(guard);
+    // Ends every shell and agent still running.
+    drop(ptys);
     // After the terminal is restored, so a slow server never holds the screen.
     if let Some(m) = lsp {
         m.shutdown(Duration::from_secs(1));

@@ -45,7 +45,7 @@ Also planned for Phase 2:
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
 - [ ] New file / rename / delete from the explorer and the palette (today only existing files can be opened)
 - [ ] Find / replace in file (`Ctrl+F` / `Ctrl+H`) and workspace search (results in the bottom dock)
-- [ ] Integrated terminal tab in the bottom dock (PTY)
+- [x] Integrated terminal tab in the bottom dock (PTY), several sessions, status-bar quick buttons (`clycody-term`, `clycody-tui/src/sessions.rs`)
 - [ ] Multiple cursors (`Ctrl+D`, `Alt+Click`)
 - [ ] Git gutter (added/modified/deleted lines) and branch in the status bar
 
@@ -56,7 +56,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 - [ ] Workspace trust store (needed before project configs can enable agent drivers, set LSP commands or override keys)
 - [x] Agent-neutral interface: profiles, commands and events (`clycody-agent/src/driver.rs`)
 - [ ] ACP driver (opencode, Gemini, Copilot, and Claude Code / Codex through adapters)
-- [ ] Terminal driver for any other CLI (needs the PTY tab of Phase 2)
+- [x] Agents panel: launcher for agent CLIs, each run in its own terminal (the terminal transport, without hunk review yet)
 - [ ] Agent profiles in the config
 - [ ] Context manifest + redaction (deny globs, byte budgets)
 - [ ] Hunk review UI (Ready / Shifted / Conflicted), single undo group per pass (`EditSource::AgentJob` already exists in `clycody-core`)
@@ -69,6 +69,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Undo/redo + tree-sitter | full re-parse after undo/redo (79 ms on a 9k-line file) | expose undo/redo edits from `DocumentBuffer` and feed them to `Syntax::edit` |
 | LSP sync | full text on every debounced change (120 ms) | incremental sync (Phase 2 item 2) |
 | Folding | undo/redo that changes the line count unfolds the document (undo does not report where lines moved); runs of line comments and imports do not fold | expose undo edits (see the first row) |
+| Terminal | no find in the terminal; selection is lost when the program redraws past it; no shell setting (uses `$SHELL`); Windows untested | `terminal.shell` setting, search |
 | Markdown preview | re-renders the whole document on each change (fine for docs, slow for huge files); no images, math is shown as code, HTML as raw text; no Markdown highlighting in the editor (no grammar compiled in) | incremental rendering; a markdown tree-sitter grammar |
 | Completion | snippets are inserted as plain text (placeholders dropped, no tab stops); no documentation side panel; commit characters ignored | snippet sessions; `completionItem/resolve` |
 | LSP servers | `[lsp.*]` command changes need a restart | restart the affected server and re-open its documents |

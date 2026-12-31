@@ -105,6 +105,10 @@ pub fn status_warn() -> Style {
         .fg(Color::Indexed(16))
         .bg(Color::Indexed(214))
 }
+/// A status-bar button whose panel is open.
+pub fn status_item_active() -> Style {
+    status().add_modifier(Modifier::BOLD).bg(Color::Indexed(31))
+}
 /// Background of overlays.
 pub const OVERLAY_BG: Color = Color::Indexed(236);
 /// Background of the settings search box.

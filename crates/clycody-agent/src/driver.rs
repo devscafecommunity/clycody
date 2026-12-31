@@ -42,6 +42,8 @@ impl AgentProfile {
             ("copilot", "copilot", &["--acp", "--stdio"], Transport::Acp),
             ("gemini", "gemini", &["--acp"], Transport::Acp),
             ("opencode", "opencode", &["acp"], Transport::Acp),
+            ("aider", "aider", &[], Transport::Terminal),
+            ("hermes", "hermes", &[], Transport::Terminal),
         ];
         TABLE
             .iter()

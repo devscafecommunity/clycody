@@ -14,7 +14,8 @@ clycody-cli ──► clycody-tui ──► clycody-layout ──► clycody-cor
      │               (no LSP wire types, no shell exec)
      ├──► clycody-syntax ──► clycody-core
      ├──► clycody-lsp    ──► clycody-core
-     └──► clycody-agent  ──► clycody-core
+     ├──► clycody-agent  ──► clycody-core
+     └──► clycody-term   ──► clycody-layout (keys)
 ```
 
 | Crate | Owns | Must NOT depend on |
@@ -25,6 +26,7 @@ clycody-cli ──► clycody-tui ──► clycody-layout ──► clycody-cor
 | `clycody-lsp` | Framing, server lifecycle, `didChange` debounce, versioned diagnostics/refs | tui, layout |
 | `clycody-config` | TOML schema, layer merge, validation, change detection | tui, agent |
 | `clycody-agent` | Driver trait, redaction, `ContextManifest`, approval & sandbox | tui cell/ANSI types |
+| `clycody-term` | PTY processes (own threads, events through a callback), terminal emulator, key/paste/mouse encoding | tui, ratatui, crossterm |
 | `clycody-tui` | Terminal reader, `AppEvent`/`IoCommand` channels, rendering, diff review UI | LSP wire types, raw shell exec |
 | `clycody-cli` | Flags, runtime + UI thread wiring, shutdown | business logic |
 
