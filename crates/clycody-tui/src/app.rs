@@ -16,13 +16,14 @@ use clycody_layout::{
     TabContent, TabId, Workspace,
 };
 
-use clycody_lsp::{LspCommand, LspEvent, Severity};
+use clycody_lsp::{LspCommand, LspEvent, RequestKind, Severity};
 use clycody_syntax::{Lang, Syntax};
 
 use crate::clipboard;
 use crate::editor::{self, EditorConfig, EditorKey, View};
 use crate::explorer::Explorer;
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
+use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
 
 /// Which area receives keys (overlays aside).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,6 +32,8 @@ pub enum Focus {
     Editor,
     /// The file explorer dock.
     Explorer,
+    /// The bottom panel.
+    Panel,
 }
 
 /// What a palette row does.
@@ -191,6 +194,13 @@ pub struct App {
     lsp_server: Option<String>,
     /// Selected row in the problems panel.
     pub problem_selected: usize,
+    /// Bottom panel.
+    pub panel: PanelState,
+    /// Places found by the last search.
+    pub places: Places,
+    /// Open hover popup.
+    pub hover: Option<Hover>,
+    pub(crate) nav: Nav,
     lsp_pending: HashMap<DocId, Instant>,
     armed: Option<Armed>,
     drag: Option<Drag>,
@@ -228,6 +238,10 @@ impl App {
             lsp_status: None,
             lsp_server: None,
             problem_selected: 0,
+            panel: PanelState::default(),
+            places: Places::default(),
+            hover: None,
+            nav: Nav::default(),
             lsp_pending: HashMap::new(),
             armed: None,
             drag: None,
@@ -266,13 +280,17 @@ impl App {
     /// Path relative to the root, for display.
     pub fn display_path(&self, doc: DocId) -> String {
         match self.docs.get(&doc).and_then(|b| b.path()) {
-            Some(p) => p
-                .strip_prefix(&self.root)
-                .unwrap_or(p)
-                .display()
-                .to_string(),
+            Some(p) => self.relative(p),
             None => "untitled".into(),
         }
+    }
+
+    /// `path` relative to the root when inside it, for display.
+    pub fn relative(&self, path: &Path) -> String {
+        path.strip_prefix(&self.root)
+            .unwrap_or(path)
+            .display()
+            .to_string()
     }
 
     /// Language of a document, if highlighted.
@@ -290,7 +308,7 @@ impl App {
 
     // ----- status --------------------------------------------------------
 
-    fn info(&mut self, text: impl Into<String>) {
+    pub(crate) fn info(&mut self, text: impl Into<String>) {
         self.status = Some(Status {
             text: text.into(),
             warn: false,
@@ -298,7 +316,7 @@ impl App {
         });
     }
 
-    fn warn(&mut self, text: impl Into<String>) {
+    pub(crate) fn warn(&mut self, text: impl Into<String>) {
         self.status = Some(Status {
             text: text.into(),
             warn: true,
@@ -449,9 +467,7 @@ impl App {
             Ok(()) => {
                 self.info(format!("Saved {shown}"));
                 // The server must see the saved text before `didSave`.
-                if self.lsp_pending.remove(&doc).is_some() {
-                    self.send_change(doc);
-                }
+                self.flush_change(doc);
                 self.lsp_request(doc, |path, _| LspCommand::DidSave { path });
                 true
             }
@@ -540,7 +556,7 @@ impl App {
         }
     }
 
-    fn set_selection(&mut self, tab: TabId, sel: Selection) {
+    pub(crate) fn set_selection(&mut self, tab: TabId, sel: Selection) {
         if let Some(v) = self.views.get_mut(&tab) {
             v.sel = sel;
             v.reveal = true;
@@ -634,7 +650,12 @@ impl App {
                     self.focus = Focus::Editor;
                 }
             }
-            Action::DockToggleBottom => self.ws.bottom.open = !self.ws.bottom.open,
+            Action::DockToggleBottom => {
+                self.ws.bottom.open = !self.ws.bottom.open;
+                if !self.ws.bottom.open && self.focus == Focus::Panel {
+                    self.focus = Focus::Editor;
+                }
+            }
             Action::FocusExplorer => {
                 self.ws.left.open = true;
                 self.focus = Focus::Explorer;
@@ -661,14 +682,13 @@ impl App {
                     _ => Direction::Down,
                 };
                 let rects = self.frame.pane_rects();
-                if !self.ws.focus_direction(dir, &rects)
-                    && dir == Direction::Left
-                    && self.ws.left.open
-                {
-                    self.focus = Focus::Explorer;
-                } else {
-                    self.focus = Focus::Editor;
-                }
+                let leaving_panel = self.focus == Focus::Panel && dir == Direction::Up;
+                let moved = leaving_panel || self.ws.focus_direction(dir, &rects);
+                self.focus = match dir {
+                    Direction::Left if !moved && self.ws.left.open => Focus::Explorer,
+                    Direction::Down if !moved && self.ws.bottom.open => Focus::Panel,
+                    _ => Focus::Editor,
+                };
             }
             Action::TabClose => match editor {
                 Some((pane, tab, _)) => self.close_tab(pane, tab),
@@ -721,6 +741,12 @@ impl App {
             }
             Action::ProblemNext => self.goto_problem(true),
             Action::ProblemPrev => self.goto_problem(false),
+            Action::PanelProblems => self.show_panel(Panel::Problems),
+            Action::PanelPlaces => self.show_panel(Panel::Places),
+            Action::LspGotoDef => self.ask(RequestKind::Definition),
+            Action::LspRefs => self.ask(RequestKind::References),
+            Action::LspHover => self.ask(RequestKind::Hover),
+            Action::NavBack => self.go_back(),
             Action::EditDeleteLine => {
                 if let Some((_, tab, doc)) = editor {
                     let sel = self.views[&tab].sel;
@@ -757,7 +783,7 @@ impl App {
 
     /// Queues an LSP command for `doc` (no-op for plain text / pathless docs).
     /// `DidOpen` gets its `language_id` filled in here.
-    fn lsp_request(
+    pub(crate) fn lsp_request(
         &mut self,
         doc: DocId,
         make: impl FnOnce(PathBuf, &DocumentBuffer) -> LspCommand,
@@ -807,6 +833,13 @@ impl App {
         });
     }
 
+    /// Sends `doc`'s pending change now.
+    pub(crate) fn flush_change(&mut self, doc: DocId) {
+        if self.lsp_pending.remove(&doc).is_some() {
+            self.send_change(doc);
+        }
+    }
+
     /// Emits the debounced `didChange`s that are due at `now`.
     pub fn flush_lsp(&mut self, now: Instant) {
         let due: Vec<DocId> = self
@@ -826,7 +859,7 @@ impl App {
         self.lsp_pending.values().min().copied()
     }
 
-    fn doc_by_path(&self, path: &Path) -> Option<DocId> {
+    pub(crate) fn doc_by_path(&self, path: &Path) -> Option<DocId> {
         let want = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         self.docs
             .iter()
@@ -845,6 +878,7 @@ impl App {
                 self.lsp_status = Some(server.clone());
                 self.lsp_server = Some(server);
             }
+            LspEvent::Response { id, result } => self.answered(id, result),
             LspEvent::Status { message, .. } if message.is_empty() => {
                 self.lsp_status = self.lsp_server.clone();
             }
@@ -859,6 +893,7 @@ impl App {
                 ));
             }
             LspEvent::Exited { language_id, error } => {
+                self.nav.asked = None;
                 self.lsp_status = None;
                 self.lsp_server = None;
                 if let Some(e) = error {
@@ -875,11 +910,7 @@ impl App {
                     return;
                 };
                 let buf = &self.docs[&doc];
-                let pos = |p: clycody_lsp::Position| {
-                    let line = (p.line as usize).min(buf.len_lines() - 1);
-                    let col = clycody_lsp::col_to_char(&buf.line_text(line), p.character, encoding);
-                    (line, col, buf.line_to_char(line) + col)
-                };
+                let pos = |p| nav::resolve(buf, p, encoding);
                 let mut list: Vec<Diag> = diagnostics
                     .into_iter()
                     .map(|d| {
@@ -930,11 +961,12 @@ impl App {
 
     /// `(errors, warnings)` in `doc`.
     pub fn diag_counts(&self, doc: DocId) -> (usize, usize) {
-        self.diagnostics.get(&doc).map_or((0, 0), |l| {
-            let e = l.iter().filter(|d| d.severity == Severity::Error).count();
-            let w = l.iter().filter(|d| d.severity == Severity::Warning).count();
-            (e, w)
-        })
+        count_severities(self.diagnostics.get(&doc).into_iter().flatten())
+    }
+
+    /// `(errors, warnings)` in every document.
+    pub fn problem_totals(&self) -> (usize, usize) {
+        count_severities(self.diagnostics.values().flatten())
     }
 
     fn goto_problem(&mut self, forward: bool) {
@@ -1148,6 +1180,7 @@ impl App {
             InputEvent::Key(k) => self.handle_key(k),
             InputEvent::Mouse(m) => self.handle_mouse(m),
             InputEvent::Paste(text) => {
+                self.hover = None;
                 if let Some(p) = self.palette.as_mut() {
                     p.palette.push(&text.replace(['\n', '\r'], " "));
                     self.refresh_palette();
@@ -1172,11 +1205,15 @@ impl App {
             }
             return;
         }
-        let scope = match self.focus {
-            Focus::Editor => Scope::Editor,
-            Focus::Explorer => Scope::Explorer,
+        if self.hover_key(key) {
+            return;
+        }
+        let scopes: &[Scope] = match self.focus {
+            Focus::Editor => &[Scope::Editor, Scope::Global],
+            Focus::Explorer => &[Scope::Explorer, Scope::Global],
+            Focus::Panel => &[Scope::Global],
         };
-        if let Some(a) = self.keymap.resolve(&[scope, Scope::Global], key.chord) {
+        if let Some(a) = self.keymap.resolve(scopes, key.chord) {
             self.run(a);
             return;
         }
@@ -1184,6 +1221,7 @@ impl App {
         match self.focus {
             Focus::Editor => self.editor_key(key),
             Focus::Explorer => self.explorer_key(key),
+            Focus::Panel => self.panel_key(key),
         }
     }
 
@@ -1293,6 +1331,9 @@ impl App {
         if !matches!(hit.target, HitTarget::TabClose { .. }) {
             self.armed = None;
         }
+        if hit.target != HitTarget::Overlay {
+            self.hover = None;
+        }
         match (hit.target, button) {
             (HitTarget::Backdrop, _) => self.close_palette(),
             (HitTarget::OverlayRow(i), Button::Left) => self.execute_palette(i),
@@ -1324,7 +1365,12 @@ impl App {
             (HitTarget::DockBody(DockSide::Bottom), Button::Left) => {
                 // Row 0 is the header.
                 if let Some(dock) = self.frame.bottom_dock.filter(|d| m.row > d.y) {
-                    self.open_problem((m.row - dock.y - 1) as usize);
+                    self.open_panel_row(self.panel.scroll + (m.row - dock.y - 1) as usize);
+                }
+            }
+            (HitTarget::DockTab(_, i), Button::Left) => {
+                if let Some(panel) = self.panel.tabs.get(i).map(|t| t.0) {
+                    self.show_panel(panel);
                 }
             }
             (HitTarget::EditorBody { pane }, Button::Left) => {
@@ -1348,7 +1394,11 @@ impl App {
                 if let Some(v) = self.views.get_mut(&tab) {
                     v.sel = sel;
                 }
-                self.drag = Some(Drag::Select { pane, tab });
+                if m.mods.ctrl {
+                    self.run(Action::LspGotoDef);
+                } else {
+                    self.drag = Some(Drag::Select { pane, tab });
+                }
             }
             _ => {}
         }
@@ -1407,7 +1457,12 @@ impl App {
                 if let Some(p) = self.palette.as_mut() {
                     let len = p.items.len();
                     p.palette.move_selection(delta, len, p.visible);
+                } else if let Some(h) = self.hover.as_mut() {
+                    h.scroll_by(n);
                 }
+            }
+            HitTarget::DockBody(DockSide::Bottom) | HitTarget::DockTab(..) => {
+                self.scroll_panel(n);
             }
             HitTarget::EditorBody { pane } | HitTarget::TabBar { pane } => {
                 let Some(tab) = self
@@ -1505,6 +1560,8 @@ impl App {
             self.explorer
                 .ensure_visible(dock.h.saturating_sub(1) as usize);
         }
+        self.prepare_panel();
+        self.prepare_hover(area);
         if let Some(p) = self.palette.as_mut() {
             let w = area.w.saturating_sub(4).clamp(20.min(area.w), 90);
             let max_rows = (area.h.saturating_sub(5) as usize).min(PALETTE_ROWS);
@@ -1538,6 +1595,14 @@ impl App {
 
 fn lsp_version(buf: &DocumentBuffer) -> i32 {
     i32::try_from(buf.version().0).unwrap_or(i32::MAX)
+}
+
+fn count_severities<'a>(diags: impl Iterator<Item = &'a Diag>) -> (usize, usize) {
+    diags.fold((0, 0), |(errors, warnings), d| match d.severity {
+        Severity::Error => (errors + 1, warnings),
+        Severity::Warning => (errors, warnings + 1),
+        _ => (errors, warnings),
+    })
 }
 
 fn info_item(text: &str) -> PaletteItem {

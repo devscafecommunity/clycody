@@ -9,6 +9,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use clycody_config::{Loaded, Watcher};
+use clycody_lsp::{LspCommand, LspEvent};
 use crossbeam_channel::{RecvTimeoutError, Sender, bounded};
 use crossterm::event;
 use ratatui::Terminal;
@@ -28,7 +29,7 @@ pub enum AppEvent {
     /// Workspace file index finished.
     FileIndex(Vec<String>),
     /// Language-server event.
-    Lsp(clycody_lsp::LspEvent),
+    Lsp(LspEvent),
     /// The config files changed.
     ConfigReloaded(Box<Loaded>),
     /// The terminal stopped delivering input.
@@ -161,9 +162,14 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
     let mut last_render = Instant::now() - FRAME_BUDGET;
     let result = loop {
         app.flush_lsp(Instant::now());
-        for req in app.io_out.drain(..) {
-            if let Some(m) = lsp.as_mut() {
-                m.send(&req.language_id, req.cmd);
+        for req in std::mem::take(&mut app.io_out) {
+            match (lsp.as_mut(), req.cmd) {
+                (Some(m), cmd) => m.send(&req.language_id, cmd),
+                (None, LspCommand::Request(r)) => app.handle_lsp(LspEvent::Response {
+                    id: r.id,
+                    result: Err("language servers are disabled".into()),
+                }),
+                (None, _) => {}
             }
         }
         if dirty && last_render.elapsed() >= FRAME_BUDGET {

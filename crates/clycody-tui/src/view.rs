@@ -1,6 +1,6 @@
 //! Rendering: draws a prepared [`App`] into a ratatui frame.
 
-use clycody_core::DocumentBuffer;
+use clycody_core::{DocId, DocumentBuffer};
 use clycody_layout::palette::Mode;
 use clycody_layout::tree::Axis;
 use clycody_layout::{PaneLayout, Rect};
@@ -10,8 +10,9 @@ use ratatui::style::Style;
 use ratatui::widgets::{Block, Widget};
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{App, Focus, PaletteState};
+use crate::app::{App, Diag, Focus, PaletteState};
 use crate::editor::{self, View};
+use crate::nav::{Hover, Panel, Place};
 use crate::theme;
 
 fn r(rect: Rect) -> ratatui::layout::Rect {
@@ -48,9 +49,12 @@ pub fn draw(buf: &mut Buffer, app: &App) {
     }
     if let (Some(dock), Some(handle)) = (fr.bottom_dock, fr.bottom_handle) {
         fill(buf, handle, "─", theme::border());
-        draw_problems(buf, app, dock);
+        draw_panel(buf, app, dock);
     }
     draw_status(buf, app);
+    if let Some(h) = &app.hover {
+        draw_hover(buf, h);
+    }
     if let Some(p) = &app.palette {
         draw_palette(buf, p);
     }
@@ -351,93 +355,94 @@ fn severity_icon(s: clycody_lsp::Severity) -> &'static str {
     }
 }
 
-fn draw_problems(buf: &mut Buffer, app: &App, dock: Rect) {
+fn draw_panel(buf: &mut Buffer, app: &App, dock: Rect) {
     fill(buf, dock, " ", theme::text());
-    let problems = app.problems();
-    let x = put(
-        buf,
-        dock.x + 1,
-        dock.y,
-        dock.right(),
-        "PROBLEMS",
-        theme::header(),
-    );
-    let errors = problems
-        .iter()
-        .filter(|(_, d)| d.severity == clycody_lsp::Severity::Error)
-        .count();
-    let warnings = problems
-        .iter()
-        .filter(|(_, d)| d.severity == clycody_lsp::Severity::Warning)
-        .count();
-    put(
-        buf,
-        x + 2,
-        dock.y,
-        dock.right(),
-        &format!("✖ {errors}  ⚠ {warnings}"),
-        theme::dim(),
-    );
-    if problems.is_empty() {
-        if dock.h > 1 {
-            let msg = match &app.lsp_status {
-                Some(s) => format!("No problems detected ({s})."),
-                None => "No problems detected.".to_string(),
-            };
-            put(
-                buf,
-                dock.x + 1,
-                dock.y + 1,
-                dock.right(),
-                &msg,
-                theme::dim(),
-            );
-        }
+    for (panel, rect, label) in &app.panel.tabs {
+        let style = if *panel == app.panel.active {
+            theme::header()
+        } else {
+            theme::dim()
+        };
+        put(buf, rect.x, rect.y, rect.right(), label, style);
+    }
+    let (selected, len) = app.panel_position();
+    if len == 0 && dock.h > 1 {
+        let msg = match &app.lsp_status {
+            Some(s) => format!("No problems detected ({s})."),
+            None => "No problems detected.".to_string(),
+        };
+        put(
+            buf,
+            dock.x + 1,
+            dock.y + 1,
+            dock.right(),
+            &msg,
+            theme::dim(),
+        );
         return;
     }
-    for (row, (doc, d)) in problems
-        .iter()
-        .enumerate()
-        .take(dock.h.saturating_sub(1) as usize)
-    {
-        let y = dock.y + 1 + row as u16;
-        let selected = row == app.problem_selected;
-        let base = if selected {
-            theme::list_selected(false)
+    let focused = app.focus == Focus::Panel && app.palette.is_none();
+    let problems = app.problems();
+    let rows = dock.h.saturating_sub(1) as usize;
+    for (y, row) in (dock.y + 1..).zip((app.panel.scroll..len).take(rows)) {
+        let line = Rect::new(dock.x, y, dock.w, 1);
+        let base = if row == selected {
+            theme::list_selected(focused)
         } else {
             theme::text()
         };
-        if selected {
-            fill(buf, Rect::new(dock.x, y, dock.w, 1), " ", base);
+        fill(buf, line, " ", base);
+        match app.panel.active {
+            Panel::Problems => draw_problem(buf, app, line, base, &problems[row]),
+            Panel::Places => draw_place(buf, app, line, base, &app.places.rows[row]),
         }
-        let x = put(
-            buf,
-            dock.x + 1,
-            y,
-            dock.right(),
-            severity_icon(d.severity),
-            theme::severity(d.severity).patch(bg_of(base)),
-        );
-        let loc = format!(" {}:{}:{}  ", app.display_path(*doc), d.line + 1, d.col + 1);
-        let x = put(
-            buf,
-            x,
-            y,
-            dock.right(),
-            &loc,
-            theme::dim().patch(bg_of(base)),
-        );
-        let msg = d.message.lines().next().unwrap_or_default();
-        let x = put(buf, x, y, dock.right(), msg, base);
-        if let Some(src) = &d.source {
-            put(
-                buf,
-                x + 1,
-                y,
-                dock.right(),
-                &format!("[{src}]"),
-                theme::dim().patch(bg_of(base)),
-            );
+    }
+}
+
+fn draw_problem(buf: &mut Buffer, app: &App, line: Rect, base: Style, problem: &(DocId, &Diag)) {
+    let (doc, d) = problem;
+    let dim = theme::dim().patch(bg_of(base));
+    let icon_style = theme::severity(d.severity).patch(bg_of(base));
+    let icon = severity_icon(d.severity);
+    let x = put(buf, line.x + 1, line.y, line.right(), icon, icon_style);
+    let loc = format!(" {}:{}:{}  ", app.display_path(*doc), d.line + 1, d.col + 1);
+    let x = put(buf, x, line.y, line.right(), &loc, dim);
+    let msg = d.message.lines().next().unwrap_or_default();
+    let x = put(buf, x, line.y, line.right(), msg, base);
+    if let Some(src) = &d.source {
+        put(buf, x + 1, line.y, line.right(), &format!("[{src}]"), dim);
+    }
+}
+
+fn draw_place(buf: &mut Buffer, app: &App, line: Rect, base: Style, p: &Place) {
+    let dim = theme::dim().patch(bg_of(base));
+    let loc = format!("{}:{}:{}  ", app.relative(&p.path), p.line + 1, p.col + 1);
+    let x = put(buf, line.x + 1, line.y, line.right(), &loc, dim);
+    put(buf, x, line.y, line.right(), &p.text, base);
+}
+
+fn draw_hover(buf: &mut Buffer, h: &Hover) {
+    let rect = h.rect;
+    if rect.w < 3 || rect.h < 3 {
+        return;
+    }
+    fill(buf, rect, " ", theme::overlay());
+    Block::bordered()
+        .style(theme::overlay())
+        .border_style(theme::border_active())
+        .render(r(rect), buf);
+    let max_x = rect.right() - 1;
+    for (y, line) in (rect.y + 1..rect.bottom() - 1).zip(&h.lines[h.scroll..]) {
+        put(buf, rect.x + 2, y, max_x, line, theme::overlay());
+    }
+    // More text above or below.
+    let end = h.scroll + rect.h as usize - 2;
+    for (more, y, sym) in [
+        (h.scroll > 0, rect.y, "▲"),
+        (end < h.lines.len(), rect.bottom() - 1, "▼"),
+    ] {
+        if more {
+            put(buf, max_x - 1, y, max_x, sym, theme::border_active());
         }
     }
 }

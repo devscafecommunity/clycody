@@ -11,6 +11,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
+use tokio::sync::mpsc::error::TrySendError;
 
 use crate::client::{self, ClientMsg, Emit};
 use crate::{LspCommand, LspEvent, ServerConfig, default_server, server_key};
@@ -72,13 +73,29 @@ impl LspManager {
             let slot = self.start(&key, language_id);
             self.servers.insert(key.clone(), slot);
         }
-        if let Some(Slot::Running(tx, _)) = self.servers.get(&key) {
-            if tx.try_send(ClientMsg::Command(cmd)).is_err() {
-                (self.emit)(LspEvent::Status {
-                    language_id: key,
-                    message: "language server is not keeping up".into(),
-                });
-            }
+        let request = match &cmd {
+            LspCommand::Request(r) => Some(r.id),
+            _ => None,
+        };
+        let problem = match self.servers.get(&key) {
+            Some(Slot::Running(tx, _)) => match tx.try_send(ClientMsg::Command(cmd)) {
+                Ok(()) => return,
+                Err(TrySendError::Full(_)) => "language server is not keeping up",
+                Err(TrySendError::Closed(_)) => "language server is not running",
+            },
+            _ => "no language server is running for this file",
+        };
+        match request {
+            Some(id) => (self.emit)(LspEvent::Response {
+                id,
+                result: Err(problem.into()),
+            }),
+            // Without a server, document updates have nowhere to go.
+            None if matches!(self.servers.get(&key), Some(Slot::Unavailable)) => {}
+            None => (self.emit)(LspEvent::Status {
+                language_id: key,
+                message: problem.into(),
+            }),
         }
     }
 
@@ -242,7 +259,28 @@ mod tests {
         m.send("rust", cmd.clone());
         m.send("rust", cmd.clone());
         m.send("cobol", cmd);
+        m.send(
+            "rust",
+            LspCommand::Request(crate::Request {
+                id: 9,
+                kind: crate::RequestKind::Hover,
+                path: "/x.rs".into(),
+                line: 0,
+                col: 0,
+                line_text: String::new(),
+            }),
+        );
         assert!(m.running().is_empty());
+        assert!(
+            events.lock().unwrap().iter().any(|e| matches!(
+                e,
+                LspEvent::Response {
+                    id: 9,
+                    result: Err(_)
+                }
+            )),
+            "a request always gets an answer"
+        );
         let ev = events.lock().unwrap().clone();
         assert_eq!(
             ev.iter()

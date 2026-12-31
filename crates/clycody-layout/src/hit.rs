@@ -35,6 +35,8 @@ pub enum HitTarget {
     DockHandle(DockSide),
     /// Content area of a dock.
     DockBody(DockSide),
+    /// The nth tab in a dock's header.
+    DockTab(DockSide, usize),
     /// Text area of an editor pane.
     EditorBody {
         /// Pane.

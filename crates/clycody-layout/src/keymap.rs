@@ -271,6 +271,12 @@ actions! {
     EditDeleteLine => "edit.delete_line", "Delete Line";
     ProblemNext => "problem.next", "Go to Next Problem";
     ProblemPrev => "problem.prev", "Go to Previous Problem";
+    PanelProblems => "panel.problems", "View: Show Problems";
+    PanelPlaces => "panel.places", "View: Show Search Results";
+    LspGotoDef => "lsp.goto_def", "Go to Definition";
+    LspRefs => "lsp.refs", "Find All References";
+    LspHover => "lsp.hover", "Show Type and Documentation";
+    NavBack => "nav.back", "Go Back";
 }
 
 /// One binding.
@@ -328,6 +334,11 @@ impl Keymap {
             (e, "ctrl+a", EditSelectAll),
             (g, "f8", ProblemNext),
             (g, "shift+f8", ProblemPrev),
+            (g, "ctrl+shift+m", PanelProblems),
+            (e, "f12", LspGotoDef),
+            (e, "shift+f12", LspRefs),
+            (e, "alt+i", LspHover),
+            (g, "alt+-", NavBack),
             (e, "ctrl+shift+k", EditDeleteLine),
             (Scope::Explorer, "ctrl+e", FocusEditor),
         ];

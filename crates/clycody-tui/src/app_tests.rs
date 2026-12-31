@@ -856,3 +856,244 @@ fn server_changes_ask_for_a_restart() {
     let wait = a.next_deadline().unwrap() - std::time::Instant::now();
     assert!(wait > std::time::Duration::from_secs(4), "{wait:?}");
 }
+
+/// Opens `src/main.rs` (cursor on `main`) and runs `chord`; returns the request sent.
+fn ask(a: &mut App, chord: &str) -> clycody_lsp::Request {
+    a.io_out.clear();
+    key(a, chord);
+    match a.io_out.pop().map(|r| r.cmd) {
+        Some(clycody_lsp::LspCommand::Request(r)) => r,
+        other => panic!("expected a request, got {other:?}"),
+    }
+}
+
+fn answer(a: &mut App, id: u64, result: Result<clycody_lsp::Reply, String>) {
+    a.handle_lsp(clycody_lsp::LspEvent::Response { id, result });
+    a.prepare(Rect::new(0, 0, W, H));
+}
+
+fn places(list: &[(PathBuf, u32, u32, &str)]) -> Result<clycody_lsp::Reply, String> {
+    let locations = list
+        .iter()
+        .map(|(path, line, character, preview)| {
+            let start = clycody_lsp::Position {
+                line: *line,
+                character: *character,
+            };
+            clycody_lsp::Location {
+                path: path.clone(),
+                range: clycody_lsp::Range { start, end: start },
+                preview: Some(preview.to_string()),
+            }
+        })
+        .collect();
+    Ok(clycody_lsp::Reply::Locations {
+        locations,
+        encoding: clycody_lsp::PositionEncoding::Utf16,
+    })
+}
+
+fn nav_app(tag: &str) -> (App, PathBuf) {
+    let (mut a, d) = app(tag);
+    fs::write(d.join("src/util.rs"), "// 😀\nfn a() {} // 😀 b\n").unwrap();
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    for _ in 0..3 {
+        key(&mut a, "right");
+    }
+    (a, d)
+}
+
+#[test]
+fn goto_definition_jumps_and_goes_back() {
+    let (mut a, d) = nav_app("nav-def");
+    typ(&mut a, "x");
+    a.io_out.clear();
+    key(&mut a, "f12");
+    let cmds: Vec<_> = a.io_out.drain(..).map(|r| r.cmd).collect();
+    let [
+        clycody_lsp::LspCommand::DidChange { .. },
+        clycody_lsp::LspCommand::Request(r),
+    ] = &cmds[..]
+    else {
+        panic!("the server must see the edit first: {cmds:?}");
+    };
+    assert_eq!(r.kind, clycody_lsp::RequestKind::Definition);
+    assert_eq!((r.line, r.col), (0, 4));
+    assert_eq!(r.line_text, "fn xmain() {");
+
+    // UTF-16 column 16 is char 15: the emoji counts twice.
+    answer(&mut a, r.id, places(&[(d.join("src/util.rs"), 1, 16, "")]));
+    assert!(active_text(&a).starts_with("// 😀"));
+    let (_, _, doc) = a.active_editor().unwrap();
+    assert_eq!(a.docs[&doc].char_to_line_col(cursor(&a)), (1, 15));
+
+    key(&mut a, "alt+-");
+    assert!(active_text(&a).starts_with("fn xmain"));
+    assert_eq!(cursor(&a), 4);
+    key(&mut a, "alt+-");
+    assert_eq!(status(&a).0, "No previous location");
+}
+
+#[test]
+fn late_or_failed_answers_do_not_move_the_cursor() {
+    let (mut a, d) = nav_app("nav-stale");
+    let target = || places(&[(d.join("src/util.rs"), 0, 0, "")]);
+    let first = ask(&mut a, "f12");
+    let second = ask(&mut a, "f12");
+    answer(&mut a, first.id, target());
+    assert_eq!(cursor(&a), 3, "superseded request");
+    key(&mut a, "right");
+    answer(&mut a, second.id, target());
+    assert_eq!(cursor(&a), 4, "the cursor moved on");
+    assert!(active_text(&a).starts_with("fn main"));
+
+    let r = ask(&mut a, "f12");
+    answer(&mut a, r.id, places(&[]));
+    assert_eq!(status(&a).0, "No definition found");
+    let r = ask(&mut a, "alt+i");
+    answer(&mut a, r.id, Err("boom".into()));
+    assert_eq!(status(&a), ("boom".into(), true));
+    let r = ask(&mut a, "alt+i");
+    answer(
+        &mut a,
+        r.id,
+        Ok(clycody_lsp::Reply::Hover(Some("ok".into()))),
+    );
+    assert!(a.status.is_none(), "an answer clears the old error");
+    key(&mut a, "esc");
+
+    a.open_path(&d.join("notes.txt")).unwrap();
+    a.io_out.clear();
+    key(&mut a, "f12");
+    assert!(a.io_out.is_empty());
+    assert!(status(&a).0.contains("No language server"));
+}
+
+#[test]
+fn references_fill_a_keyboard_driven_panel() {
+    let (mut a, d) = nav_app("nav-refs");
+    let (main, util) = (d.join("src/main.rs"), d.join("src/util.rs"));
+    let r = ask(&mut a, "shift+f12");
+    assert_eq!(r.kind, clycody_lsp::RequestKind::References);
+    let mut list = vec![
+        (main.clone(), 1, 4, "stale text on disk"),
+        (util.clone(), 1, 3, "fn a() {} // 😀 b"),
+    ];
+    list.extend((0..30).map(|_| (util.clone(), 0, 0, "// filler")));
+    answer(&mut a, r.id, places(&list));
+    assert_eq!(a.focus, Focus::Panel);
+    let s = screen(&mut a);
+    let has = |s: &[String], t: &str| s.iter().any(|l| l.contains(t));
+    assert!(has(&s, "PROBLEMS") && has(&s, "REFERENCES 32"), "{s:?}");
+    assert!(
+        has(&s, "src/main.rs:2:5  println!(\"hi\");"),
+        "open buffers win over the disk: {s:?}"
+    );
+    assert!(has(&s, "src/util.rs:2:4  fn a() {}"));
+
+    // The selection scrolls into view.
+    key(&mut a, "end");
+    let dock = a.frame.bottom_dock.unwrap();
+    let last = &screen(&mut a)[dock.bottom() as usize - 1];
+    assert!(last.contains("// filler"), "{last}");
+    assert!(!has(&screen(&mut a), "src/main.rs:2:5"));
+    key(&mut a, "home");
+    key(&mut a, "down");
+    key(&mut a, "enter");
+    assert_eq!(a.focus, Focus::Editor);
+    assert!(active_text(&a).starts_with("// 😀"));
+
+    // Clicking a row works too, and so does the header.
+    click(&mut a, dock.x + 4, dock.y + 1);
+    assert!(active_text(&a).starts_with("fn main"));
+    click(&mut a, dock.x + 2, dock.y);
+    assert!(has(&screen(&mut a), "No problems detected"));
+    assert_eq!(a.focus, Focus::Panel);
+    key(&mut a, "esc");
+    assert_eq!(a.focus, Focus::Editor);
+
+    // Pane focus reaches the panel; hiding it returns to the editor.
+    key(&mut a, "alt+down");
+    assert_eq!(a.focus, Focus::Panel);
+    key(&mut a, "alt+up");
+    assert_eq!(a.focus, Focus::Editor);
+    key(&mut a, "alt+down");
+    key(&mut a, "ctrl+j");
+    assert_eq!(a.focus, Focus::Editor);
+}
+
+#[test]
+fn several_definitions_open_the_panel() {
+    let (mut a, d) = nav_app("nav-many");
+    let util = d.join("src/util.rs");
+    let r = ask(&mut a, "f12");
+    answer(
+        &mut a,
+        r.id,
+        places(&[(util.clone(), 0, 0, "x"), (util, 1, 0, "y")]),
+    );
+    assert!(screen(&mut a).iter().any(|l| l.contains("DEFINITIONS 2")));
+    assert!(active_text(&a).starts_with("fn main"));
+}
+
+#[test]
+fn hover_popup_wraps_scrolls_and_closes() {
+    let (mut a, _) = nav_app("nav-hover");
+    let show = |a: &mut App, text: &str| {
+        let r = ask(a, "alt+i");
+        answer(a, r.id, Ok(clycody_lsp::Reply::Hover(Some(text.into()))));
+    };
+    let shows = |a: &mut App, t: &str| screen(a).iter().any(|l| l.contains(t));
+
+    show(&mut a, "fn main()\n\n\tindented");
+    let s = screen(&mut a);
+    assert!(s[2].contains("┌") && s[3].contains("│ fn main()"), "{s:?}");
+    assert!(shows(&mut a, "    indented"));
+    key(&mut a, "esc");
+    assert!(!shows(&mut a, "indented"));
+    assert_eq!(a.focus, Focus::Editor);
+
+    // Long text wraps at words and scrolls with the keyboard and the wheel.
+    let long = format!("{}\n{}THE END", "word ".repeat(40), "line\n".repeat(30));
+    show(&mut a, &long);
+    let rect = a.hover.as_ref().unwrap().rect;
+    assert!(rect.right() <= W && rect.bottom() < H);
+    assert!(!shows(&mut a, "THE END"));
+    for _ in 0..5 {
+        key(&mut a, "pagedown");
+    }
+    assert!(shows(&mut a, "THE END"));
+    for _ in 0..30 {
+        mouse(
+            &mut a,
+            MouseKind::ScrollUp,
+            rect.x + 2,
+            rect.y + 2,
+            Mods::NONE,
+        );
+    }
+    assert!(shows(&mut a, "word word"));
+
+    // Clicks inside keep it, typing closes it and still types.
+    click(&mut a, rect.x + 2, rect.y + 2);
+    assert!(a.hover.is_some());
+    typ(&mut a, "z");
+    assert!(a.hover.is_none());
+    assert!(active_text(&a).starts_with("fn zmain"));
+    show(&mut a, "bye");
+    click(&mut a, 2, 5);
+    assert!(a.hover.is_none());
+}
+
+#[test]
+fn ctrl_click_goes_to_the_definition() {
+    let (mut a, _) = nav_app("nav-click");
+    a.io_out.clear();
+    let body = a.frame.panes[0].body;
+    let ctrl = MouseKind::Down(Button::Left);
+    mouse(&mut a, ctrl, body.x + 5 + 5, body.y, Mods::CTRL);
+    assert!(matches!(
+        &a.io_out[..],
+        [r] if matches!(&r.cmd, clycody_lsp::LspCommand::Request(q) if q.col == 5)
+    ));
+}
