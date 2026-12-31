@@ -8,6 +8,7 @@
     "editor.dim": 243,
     "editor.lineNumber.active": 252,
     "editor.selection": { "bg": 24 },
+    "editor.findMatch": { "fg": 16, "bg": 179 },
     "editor.foldMarker": { "fg": 252, "bg": 238 },
     "tabBar": { "fg": 245, "bg": 235 },
     "tab.active": { "fg": 250, "bg": 237 },

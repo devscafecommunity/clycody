@@ -26,6 +26,7 @@ crossbeam-channel.workspace = true
 ignore.workspace = true
 unicode-width.workspace = true
 trash.workspace = true
+regex.workspace = true
 
 [lints]
 workspace = true

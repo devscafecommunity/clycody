@@ -120,6 +120,8 @@ pub enum Purpose {
     Rename(std::path::PathBuf),
     /// Move this path to the trash.
     Delete(std::path::PathBuf),
+    /// Search the workspace for the text typed.
+    Search,
 }
 
 /// An open prompt.

@@ -218,6 +218,10 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Ctrl+N` | New file; missing folders are created, and a name ending in `/` makes a folder |
 | `F2` | Rename or move the active file, or the one selected in the explorer |
 | `N` / `Shift+N` / `Del` in the explorer | New file / new folder / move to the trash (asks first) |
+| `Ctrl+F` / `Ctrl+H` | Find / replace in the file: `Enter` or `↓` next, `↑` previous, `Tab` switches field, `Enter` in *Replace* replaces one, `Alt+Enter` all |
+| `Alt+C` / `Alt+W` / `Alt+R` while searching | Match case / whole word / regular expression (`$1` in the replacement) |
+| `F3` / `Shift+F3` | Next / previous match, also with the find bar closed |
+| `Alt+F` (`Ctrl+Shift+F`) | Search in the workspace; results open in the bottom panel |
 | `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
 | ``Ctrl+` `` / `Alt+T` | Toggle the terminal (starts a shell the first time) |
 | ``Ctrl+Shift+` `` / `Alt+Shift+T` | New terminal |

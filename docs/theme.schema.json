@@ -63,6 +63,10 @@
           "$ref": "#/$defs/style",
           "description": "Selected text (usually only a background)"
         },
+        "editor.findMatch": {
+          "$ref": "#/$defs/style",
+          "description": "Matches of the find bar, except the selected one"
+        },
         "editor.foldMarker": {
           "$ref": "#/$defs/style",
           "description": "The … after a folded line"

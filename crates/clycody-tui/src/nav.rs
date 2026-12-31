@@ -2,6 +2,7 @@
 //! bottom panel that lists places, the hover popup and "go back".
 
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use clycody_core::{DocId, DocVersion, DocumentBuffer, Selection};
@@ -47,6 +48,8 @@ pub struct Place {
     pub col: usize,
     /// Text of the line, trimmed.
     pub text: String,
+    /// Chars of `text` that matched a search.
+    pub mark: Range<usize>,
 }
 
 /// Result list of a search.
@@ -220,7 +223,9 @@ impl App {
             [] => self.info("No references found"),
             [only] if definition => {
                 let start = only.range.start;
-                self.jump(&only.path, |buf| resolve(buf, start, enc).2);
+                self.jump(&only.path, |buf| {
+                    Selection::point(resolve(buf, start, enc).2)
+                });
             }
             many => {
                 let title = if definition {
@@ -259,6 +264,7 @@ impl App {
                     line,
                     col: col_to_char(&text, l.range.start.character, enc),
                     text: text.trim().to_string(),
+                    mark: 0..0,
                 }
             })
             .collect()
@@ -273,9 +279,9 @@ impl App {
         Some((buf.path()?.to_path_buf(), line, col))
     }
 
-    /// Opens `path` at the char index given by `target`, remembering where
+    /// Opens `path` with the selection given by `target`, remembering where
     /// the cursor was.
-    fn jump(&mut self, path: &Path, target: impl FnOnce(&DocumentBuffer) -> usize) {
+    fn jump(&mut self, path: &Path, target: impl FnOnce(&DocumentBuffer) -> Selection) {
         let from = self.current_place();
         if !self.open_at(path, target) || from == self.current_place() {
             return;
@@ -286,7 +292,7 @@ impl App {
         self.nav.history.extend(from);
     }
 
-    fn open_at(&mut self, path: &Path, target: impl FnOnce(&DocumentBuffer) -> usize) -> bool {
+    fn open_at(&mut self, path: &Path, target: impl FnOnce(&DocumentBuffer) -> Selection) -> bool {
         let tab = match self.open_path(path) {
             Ok(tab) => tab,
             Err(e) => {
@@ -295,8 +301,8 @@ impl App {
             }
         };
         if let Some(buf) = self.doc_of(tab).and_then(|d| self.docs.get(&d)) {
-            let pos = target(buf);
-            self.set_selection(tab, Selection::point(pos));
+            let sel = target(buf);
+            self.set_selection(tab, sel);
         }
         true
     }
@@ -316,7 +322,9 @@ impl App {
     pub(crate) fn go_back(&mut self) {
         match self.nav.history.pop() {
             Some((path, line, col)) => {
-                self.open_at(&path, |buf| buf.line_col_to_char(line, col));
+                self.open_at(&path, |buf| {
+                    Selection::point(buf.line_col_to_char(line, col))
+                });
             }
             None => self.info("No previous location"),
         }
@@ -365,7 +373,10 @@ impl App {
                 };
                 self.places.selected = row;
                 self.jump(&place.path, |buf| {
-                    buf.line_col_to_char(place.line, place.col)
+                    let anchor = buf.line_col_to_char(place.line, place.col);
+                    let end = place.col + place.mark.len();
+                    let head = buf.line_col_to_char(place.line, end);
+                    Selection::new(anchor, head)
                 });
             }
             Panel::Terminal | Panel::Agents => {}
