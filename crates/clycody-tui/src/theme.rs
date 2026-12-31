@@ -79,6 +79,14 @@ pub fn matched() -> Style {
         .fg(Color::Indexed(214))
         .add_modifier(Modifier::BOLD)
 }
+/// A border being dragged or just resized.
+pub fn border_dragged() -> Style {
+    Style::default()
+        .fg(Color::Indexed(75))
+        .add_modifier(Modifier::BOLD)
+}
+/// Background of the area a dragged tab would drop into.
+pub const DROP_ZONE: Color = Color::Indexed(24);
 /// The "⋯" after a folded line.
 pub fn fold_marker() -> Style {
     Style::default()

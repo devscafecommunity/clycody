@@ -141,11 +141,22 @@ impl SplitTree {
 
     /// Splits `pane`, placing `new_pane` after it. Returns false if `pane` is unknown.
     pub fn split(&mut self, pane: PaneId, axis: Axis, new_pane: PaneId) -> bool {
+        self.split_at(pane, axis, new_pane, false)
+    }
+
+    /// Splits `pane`, placing `new_pane` before it (left / above) when
+    /// `before`, else after it.
+    pub fn split_at(&mut self, pane: PaneId, axis: Axis, new_pane: PaneId, before: bool) -> bool {
         let Some(at) = self.leaf_of(pane) else {
             return false;
         };
-        let first = self.alloc(SplitNode::Leaf(pane), Some(at));
-        let second = self.alloc(SplitNode::Leaf(new_pane), Some(at));
+        let (a, b) = if before {
+            (new_pane, pane)
+        } else {
+            (pane, new_pane)
+        };
+        let first = self.alloc(SplitNode::Leaf(a), Some(at));
+        let second = self.alloc(SplitNode::Leaf(b), Some(at));
         self.nodes[at as usize] = Some(SplitNode::Split {
             axis,
             ratio: 0.5,
@@ -178,6 +189,44 @@ impl SplitTree {
         }
         self.nodes[parent as usize] = sibling_node;
         true
+    }
+
+    /// The divider on the `dir` side of `pane`: the nearest enclosing split
+    /// along that axis with `pane` on the other side of it.
+    pub fn divider_beside(&self, pane: PaneId, dir: Direction) -> Option<SplitNodeId> {
+        let (want_axis, pane_first) = match dir {
+            Direction::Left => (Axis::Vertical, false),
+            Direction::Right => (Axis::Vertical, true),
+            Direction::Up => (Axis::Horizontal, false),
+            Direction::Down => (Axis::Horizontal, true),
+        };
+        let mut child = self.leaf_of(pane)?;
+        while let Some(parent) = self.parents[child as usize] {
+            if let Some(SplitNode::Split { axis, first, .. }) = self.node(parent) {
+                if axis == want_axis && (first == child) == pane_first {
+                    return Some(parent);
+                }
+            }
+            child = parent;
+        }
+        None
+    }
+
+    /// Ratio of split `node`.
+    pub fn ratio(&self, node: SplitNodeId) -> Option<f32> {
+        match self.node(node)? {
+            SplitNode::Split { ratio, .. } => Some(ratio),
+            SplitNode::Leaf(_) => None,
+        }
+    }
+
+    /// Sets every split back to 50/50.
+    pub fn equalize(&mut self) {
+        for n in self.nodes.iter_mut().flatten() {
+            if let SplitNode::Split { ratio, .. } = n {
+                *ratio = 0.5;
+            }
+        }
     }
 
     /// Sets the ratio of split `node` (clamped). Returns false if not a split.
@@ -287,6 +336,32 @@ fn split_len(total: u16, ratio: f32, min: u16) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dividers_beside_a_pane_and_splitting_before() {
+        let (a, b, c) = (PaneId(1), PaneId(2), PaneId(3));
+        let mut t = SplitTree::new(a);
+        // a | (b / c), with c added above b.
+        t.split(a, Axis::Vertical, b);
+        t.split_at(b, Axis::Horizontal, c, true);
+        assert_eq!(t.panes(), vec![a, c, b]);
+        let root = t.root();
+        assert_eq!(t.divider_beside(a, Direction::Right), Some(root));
+        assert_eq!(t.divider_beside(a, Direction::Left), None);
+        assert_eq!(
+            t.divider_beside(b, Direction::Left),
+            Some(root),
+            "through the inner split"
+        );
+        let inner = t.divider_beside(b, Direction::Up).unwrap();
+        assert_eq!(t.divider_beside(c, Direction::Down), Some(inner));
+        assert_eq!(t.divider_beside(c, Direction::Up), None);
+        t.set_ratio(root, 0.8);
+        assert_eq!(t.ratio(root), Some(0.8));
+        t.equalize();
+        assert_eq!(t.ratio(root), Some(0.5));
+        assert_eq!(t.ratio(t.leaf_of(a).unwrap()), None);
+    }
 
     fn p(n: u64) -> PaneId {
         PaneId(n)

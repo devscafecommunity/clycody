@@ -3,7 +3,7 @@
 use clycody_core::{DocId, DocumentBuffer};
 use clycody_layout::palette::Mode;
 use clycody_layout::tree::Axis;
-use clycody_layout::{PaneLayout, Rect};
+use clycody_layout::{DockSide, PaneLayout, Rect};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::style::Style;
@@ -11,6 +11,7 @@ use ratatui::widgets::{Block, Widget};
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Diag, Focus, PaletteState};
+use crate::arrange::Border;
 use crate::editor::{self, View};
 use crate::nav::{Hover, Panel, Place};
 use crate::theme;
@@ -35,21 +36,32 @@ pub fn draw(buf: &mut Buffer, app: &App) {
         draw_tab_bar(buf, app, pl);
         draw_editor(buf, app, pl);
     }
+    let lit = app.highlighted_border();
+    let border = |b: Border| {
+        if lit == Some(b) {
+            theme::border_dragged()
+        } else {
+            theme::border()
+        }
+    };
     for d in &fr.dividers {
         let sym = if d.axis == Axis::Vertical {
             "│"
         } else {
             "─"
         };
-        fill(buf, d.rect, sym, theme::border());
+        fill(buf, d.rect, sym, border(Border::Divider(d.node)));
     }
     if let (Some(dock), Some(handle)) = (fr.left_dock, fr.left_handle) {
-        fill(buf, handle, "│", theme::border());
+        fill(buf, handle, "│", border(Border::Dock(DockSide::Left)));
         draw_explorer(buf, app, dock);
     }
     if let (Some(dock), Some(handle)) = (fr.bottom_dock, fr.bottom_handle) {
-        fill(buf, handle, "─", theme::border());
+        fill(buf, handle, "─", border(Border::Dock(DockSide::Bottom)));
         draw_panel(buf, app, dock);
+    }
+    if let Some(d) = app.tab_drag.filter(|d| d.active) {
+        draw_tab_drag(buf, app, &d);
     }
     draw_status(buf, app);
     if let Some(h) = &app.hover {
@@ -208,6 +220,56 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             }
         }
     }
+}
+
+/// Drop zone of a dragged tab, and its title at the pointer.
+fn draw_tab_drag(buf: &mut Buffer, app: &App, d: &crate::arrange::TabDrag) {
+    if let Some((target, rect)) = d.drop {
+        match target {
+            crate::arrange::DropTarget::Into { .. } if rect.w == 1 && rect.h == 1 => {
+                put(
+                    buf,
+                    rect.x,
+                    rect.y,
+                    rect.right(),
+                    "▌",
+                    theme::border_dragged(),
+                );
+            }
+            _ => {
+                // Tint the zone, keeping what is drawn there.
+                for y in rect.y..rect.bottom() {
+                    for x in rect.x..rect.right() {
+                        if let Some(c) = buf.cell_mut((x, y)) {
+                            c.set_bg(theme::DROP_ZONE);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let title = app
+        .ws
+        .tabs()
+        .find(|(_, t)| t.id == d.tab)
+        .map(|(_, t)| {
+            let name = app.title(t.content.doc());
+            match t.content {
+                clycody_layout::TabContent::Preview(_) => format!(" ◉ {name} "),
+                clycody_layout::TabContent::Document(_) => format!(" {name} "),
+            }
+        })
+        .unwrap_or_default();
+    let (x, y) = d.at;
+    let area = app.frame.area;
+    put(
+        buf,
+        (x + 1).min(area.right().saturating_sub(1)),
+        y,
+        area.right(),
+        &title,
+        theme::tab_active_focused(),
+    );
 }
 
 fn draw_preview(buf: &mut Buffer, app: &App, tab: clycody_layout::TabId, body: Rect) {

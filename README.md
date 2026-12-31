@@ -152,6 +152,9 @@ All settings: [docs/config.md](docs/config.md).
 | `Ctrl+Shift+E` / `Ctrl+E` | Focus explorer / editor |
 | `Ctrl+\` (or `Alt+Shift+D`) / `Alt+Shift+H` | Split right / down |
 | `Alt+Arrows` | Move focus between panes (left of the first pane = explorer, below the last = bottom panel) |
+| `Ctrl+Alt+Arrows` | Move the tab to the group on that side (a new group if there is none) |
+| `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | Move the tab left / right within its group |
+| `Alt+Shift+Arrows` | Move the nearest border that way (split divider, or the explorer / bottom panel edge); *Equalize Split Sizes* in the palette resets |
 | `Ctrl+W`, `Ctrl+PgUp/PgDn` | Close tab, previous/next tab |
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo (typing is grouped per word) |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut (whole line without a selection) / paste — also sets the system clipboard via OSC 52 |
@@ -167,7 +170,9 @@ All settings: [docs/config.md](docs/config.md).
 | `Ctrl+Shift+M` | Show and focus the problems panel (arrows, `Enter`; `Esc` returns to the editor) |
 | `Ctrl+Q` | Quit (asks again if there are unsaved files) |
 
-Mouse: click tabs (middle-click or `×` closes), drag split dividers and dock borders, click to place
+Mouse: click tabs (middle-click or `×` closes); drag a tab to another group's tab strip, to the
+middle of a group (joins it) or to an edge of one (new group on that side; `Esc` cancels); drag
+split dividers and dock borders (highlighted while dragged), click to place
 the cursor, double/triple-click selects word/line, drag or Shift+click to select, wheel scrolls.
 
 `Ctrl+Shift+…` chords need a terminal with the kitty keyboard protocol (kitty, WezTerm, Ghostty,

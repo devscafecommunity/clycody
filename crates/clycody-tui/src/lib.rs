@@ -9,6 +9,7 @@
 //! See `docs/architecture.md`.
 
 pub mod app;
+pub mod arrange;
 pub mod clipboard;
 pub mod completion;
 pub mod editor;
