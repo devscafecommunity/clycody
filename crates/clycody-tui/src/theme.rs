@@ -196,6 +196,22 @@ pub fn selection() -> Style {
 pub fn find_match() -> Style {
     token("editor.findMatch")
 }
+/// Scrollbar track.
+pub fn scrollbar() -> Style {
+    token("scrollbar")
+}
+/// Scrollbar thumb.
+pub fn scrollbar_thumb() -> Style {
+    token("scrollbar.thumb")
+}
+/// Minimap text without a syntax colour.
+pub fn minimap() -> Style {
+    token("minimap")
+}
+/// Part of the minimap on screen.
+pub fn minimap_viewport() -> Style {
+    token("minimap.viewport")
+}
 /// Pane chrome (tab strip background, borders).
 pub fn chrome() -> Style {
     token("tabBar")

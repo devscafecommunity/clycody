@@ -4,6 +4,7 @@
 //! - [`app`] owns editor state and handles input (no terminal access — fully testable).
 //! - [`nav`] adds code navigation to it: definitions, references, hover, bottom panel.
 //! - [`files`] creates, renames and deletes files, asking through a [`prompt`].
+//! - [`bars`] places scrollbars and the minimap.
 //! - [`find`] finds and replaces in a file, [`search`] looks in the whole workspace.
 //! - [`sessions`] runs terminals and agent CLIs in the bottom panel (through the UI loop).
 //! - [`view`] renders an [`app::App`] into a ratatui buffer.
@@ -14,6 +15,7 @@
 pub mod app;
 pub mod appearance;
 pub mod arrange;
+pub mod bars;
 pub mod clipboard;
 pub mod completion;
 pub mod editor;
@@ -36,6 +38,8 @@ pub mod view;
 
 #[cfg(test)]
 mod app_tests;
+#[cfg(test)]
+mod bars_tests;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]

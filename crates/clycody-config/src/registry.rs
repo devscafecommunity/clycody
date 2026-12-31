@@ -218,6 +218,14 @@ pub fn settings() -> Vec<SettingInfo> {
             true,
         ),
         s(
+            "editor.minimap",
+            "Editor",
+            "Minimap",
+            "Miniature of the file at the right of the editor, to click or drag. Panes narrower than 80 columns do not show it.",
+            SettingKind::Bool,
+            true,
+        ),
+        s(
             "editor.fold_mode",
             "Editor",
             "Folding",
@@ -321,6 +329,7 @@ impl Config {
             "editor.tab_size" => Int(e.tab_size as i64),
             "editor.insert_spaces" => Bool(e.insert_spaces),
             "editor.auto_complete" => Bool(e.auto_complete),
+            "editor.minimap" => Bool(e.minimap),
             "editor.fold_mode" => Text(
                 match e.fold_mode {
                     FoldMode::Auto => "auto",

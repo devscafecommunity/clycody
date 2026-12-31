@@ -22,6 +22,8 @@ pub struct EditorConfig {
     pub scroll_lines: usize,
     /// Open completion while typing.
     pub auto_complete: bool,
+    /// Show the minimap.
+    pub minimap: bool,
     /// Where fold regions come from.
     pub fold_mode: clycody_config::FoldMode,
 }
@@ -45,6 +47,7 @@ impl From<&EditorSettings> for EditorConfig {
             scroll_off: s.scroll_off,
             scroll_lines: s.scroll_lines,
             auto_complete: s.auto_complete,
+            minimap: s.minimap,
             fold_mode: s.fold_mode,
         }
     }

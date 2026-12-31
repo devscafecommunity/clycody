@@ -28,6 +28,17 @@ pub const TOKENS: &[(&str, &str)] = &[
     ("border.active", "Borders of overlays (palette, settings)"),
     ("border.dragged", "A border being dragged or just resized"),
     ("dropZone", "Area a dragged tab would land in (background)"),
+    // Sliders
+    ("scrollbar", "Scrollbar track (background)"),
+    (
+        "scrollbar.thumb",
+        "The part of a scrollbar to drag (background)",
+    ),
+    ("minimap", "Text without a syntax colour in the minimap"),
+    (
+        "minimap.viewport",
+        "Part of the minimap on screen (background)",
+    ),
     // Lists and panels
     (
         "panel.header",

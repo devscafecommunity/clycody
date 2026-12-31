@@ -28,6 +28,8 @@ pub struct Explorer {
     pub selected: usize,
     /// First visible row.
     pub scroll: usize,
+    /// Selection and height last brought into view.
+    followed: Option<(usize, usize)>,
 }
 
 /// Lists a directory: dirs first, then files, case-insensitive; respects
@@ -149,6 +151,17 @@ impl Explorer {
             self.selected =
                 (self.selected as isize + delta).clamp(0, self.rows.len() as isize - 1) as usize;
         }
+    }
+
+    /// Brings the highlight into view when it moved; otherwise the wheel and
+    /// the scrollbar may leave it behind.
+    pub fn follow(&mut self, height: usize) {
+        let now = Some((self.selected, height));
+        if self.followed != now {
+            self.followed = now;
+            self.ensure_visible(height);
+        }
+        self.scroll = self.scroll.min(self.rows.len().saturating_sub(height));
     }
 
     /// Keeps the highlight inside a `height`-row window.

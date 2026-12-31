@@ -98,6 +98,16 @@
     "dropZone": {
       "bg": "$selection"
     },
+    "scrollbar": {
+      "bg": "$bg"
+    },
+    "scrollbar.thumb": {
+      "bg": "$bg4"
+    },
+    "minimap": "$dim",
+    "minimap.viewport": {
+      "bg": "$bg3"
+    },
     "panel.header": {
       "fg": "$fg",
       "bold": true

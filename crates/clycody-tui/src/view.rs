@@ -3,7 +3,7 @@
 use clycody_core::{CharRange, DocId, DocumentBuffer};
 use clycody_layout::palette::Mode;
 use clycody_layout::tree::Axis;
-use clycody_layout::{DockSide, PaneLayout, Rect, TabSlot};
+use clycody_layout::{DockSide, PaneId, PaneLayout, Rect, TabId, TabSlot};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::style::Style;
@@ -12,6 +12,7 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Diag, Focus, PaletteAction, PaletteState};
 use crate::arrange::Border;
+use crate::bars::{Bar, Scrolls};
 use crate::editor::{self, View};
 use crate::find::{COUNT_WIDTH as FIND_COUNT, Field, Find};
 use crate::nav::{Hover, Panel, Place};
@@ -67,6 +68,9 @@ pub fn draw(buf: &mut Buffer, app: &App) {
     if let (Some(dock), Some(handle)) = (fr.bottom_dock, fr.bottom_handle) {
         fill(buf, handle, "─", border(Border::Dock(DockSide::Bottom)));
         draw_panel(buf, app, dock);
+    }
+    for bar in app.bars() {
+        draw_bar(buf, app, bar);
     }
     if let Some(d) = app.tab_drag.filter(|d| d.active) {
         draw_tab_drag(buf, app, &d);
@@ -355,6 +359,75 @@ fn put_icon(
         _ => base,
     };
     put(buf, x, y, max_x, &icon.text, style)
+}
+
+fn draw_bar(buf: &mut Buffer, app: &App, bar: &Bar) {
+    let rect = bar.rect;
+    if let Some(map) = &bar.map {
+        let rows = map.cells.chunks(rect.w.max(1) as usize);
+        for (i, cells) in (0..rect.h).zip(rows) {
+            let mut base = theme::text();
+            if bar.on_thumb(i) {
+                base = base.patch(theme::minimap_viewport());
+            }
+            for (x, (glyph, kind)) in (rect.x..).zip(cells) {
+                let color = kind.map_or_else(theme::minimap, theme::syntax);
+                let style = match color.fg {
+                    Some(fg) => base.fg(fg),
+                    None => base,
+                };
+                put(
+                    buf,
+                    x,
+                    rect.y + i,
+                    rect.right(),
+                    glyph.encode_utf8(&mut [0; 4]),
+                    style,
+                );
+            }
+        }
+        return;
+    }
+    let horizontal = matches!(bar.scrolls, Scrolls::Columns(..));
+    fill(buf, rect, " ", theme::text().patch(theme::scrollbar()));
+    let thumb = if horizontal {
+        Rect::new(rect.x + bar.start, rect.y, bar.len, 1)
+    } else {
+        Rect::new(rect.x, rect.y + bar.start, 1, bar.len)
+    };
+    fill(buf, thumb, " ", theme::scrollbar_thumb());
+    if let Scrolls::Lines(pane, tab) = bar.scrolls {
+        draw_marks(buf, app, bar, pane, tab);
+    }
+}
+
+/// Marks on an editor's scrollbar: where the matches and the problems are.
+fn draw_marks(buf: &mut Buffer, app: &App, bar: &Bar, pane: PaneId, tab: TabId) {
+    let Some((doc, text)) = app.doc_of(tab).and_then(|d| Some((d, app.docs.get(&d)?))) else {
+        return;
+    };
+    let height = bar.rect.h as usize;
+    let mut marks: Vec<Option<Style>> = vec![None; height];
+    let at = |line: usize| (line * height / text.len_lines()).min(height - 1);
+    if app.find.open && app.ws.focused() == pane {
+        let color = theme::find_match().bg.unwrap_or_default();
+        for m in &app.find.matches {
+            marks[at(text.char_to_line(m.start))] = Some(Style::default().fg(color));
+        }
+    }
+    // The worst problem of each row wins, and problems win over matches.
+    let mut problems: Vec<&Diag> = app.diagnostics.get(&doc).into_iter().flatten().collect();
+    problems.retain(|d| d.severity <= clycody_lsp::Severity::Warning);
+    problems.sort_by_key(|d| std::cmp::Reverse(d.severity));
+    for d in problems {
+        marks[at(d.line)] = Some(theme::severity(d.severity));
+    }
+    for (y, mark) in (bar.rect.y..).zip(marks) {
+        if let (Some(fg), Some(c)) = (mark.and_then(|m| m.fg), buf.cell_mut((bar.rect.x, y))) {
+            c.set_symbol("■");
+            c.set_fg(fg);
+        }
+    }
 }
 
 /// The find bar above the text.

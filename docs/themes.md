@@ -148,6 +148,10 @@ tokens, so they match every theme, including the colour-vision ones.
 | `border.active` | Borders of overlays (palette, settings) |
 | `border.dragged` | A border being dragged or just resized |
 | `dropZone` | Area a dragged tab would land in (background) |
+| `scrollbar` | Scrollbar track (background) |
+| `scrollbar.thumb` | The part of a scrollbar to drag (background) |
+| `minimap` | Text without a syntax colour in the minimap |
+| `minimap.viewport` | Part of the minimap on screen (background) |
 | `panel.header` | Headers of the explorer and the bottom panel |
 | `list.selected` | Selected row of a focused list |
 | `list.selected.inactive` | Selected row of an unfocused list |
