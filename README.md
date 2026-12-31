@@ -126,6 +126,18 @@ server event.
 
 ## Configuration
 
+**Settings window: `Ctrl+,` or `F10`** (or *Preferences: Open Settings* in the palette). Every
+setting and shortcut is in one list:
+- type to search; `Tab` switches section (All, Modified, Editor, Layout, Languages, Shortcuts);
+- `Enter`/`Space` toggles a switch or edits a value, `←`/`→` adjust numbers and choices;
+- `Del` resets to the default; on a shortcut, `Enter` then the new keys;
+- `F2` switches between your user settings and this workspace's settings;
+- each row shows its value, `●` if you changed it, and below it what it does and where the value comes from.
+
+The mouse works too: click a section, a row, or a value to change it. Changes are saved at once, to
+the TOML file below (comments kept), which you can also edit by hand
+(*Preferences: Open User Settings File*).
+
 Settings live in `~/.config/clycody/config.toml` and are reloaded when you save the file:
 
 ```toml
@@ -148,6 +160,7 @@ All settings: [docs/config.md](docs/config.md).
 |---|---|
 | `Ctrl+P` | Go to file (fuzzy) |
 | `Ctrl+Shift+P` / `F1` | Command palette (`>`), shows every binding |
+| `Ctrl+,` / `F10` | Settings window (settings and shortcuts) |
 | `Ctrl+G` | Go to line (`:line[:col]`) |
 | `Ctrl+S` / `Ctrl+Alt+S` | Save / save all |
 | `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |

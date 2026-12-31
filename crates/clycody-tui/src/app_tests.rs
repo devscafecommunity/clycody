@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use clycody_layout::{Chord, Key, Mods, Rect, TabContent};
+use clycody_layout::{Action, Chord, Key, Mods, Rect, TabContent};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
@@ -2163,4 +2163,226 @@ fn markdown_preview_text_selection() {
     assert!(a.preview_selection(ptab).is_none());
     key(&mut a, "ctrl+c");
     assert!(a.status.as_ref().unwrap().text.contains("Select text"));
+}
+
+fn settings_app(tag: &str) -> (App, PathBuf, PathBuf) {
+    let (mut a, d) = app(tag);
+    let user = d.join("user-config.toml");
+    fs::write(&user, "# mine\n[editor]\ntab_size = 4 # keep\n").unwrap();
+    let src = clycody_config::ConfigSources::new(Some(user.clone()), &d, &[]).unwrap();
+    a.configure(src.load());
+    a.set_config_sources(src);
+    a.prepare(Rect::new(0, 0, W, H));
+    (a, d, user)
+}
+
+fn selected_title(a: &App) -> String {
+    let rows = a.settings_rows();
+    let st = a.settings_ui.as_ref().unwrap();
+    a.settings_row_views(&rows)[st.selected].title.clone()
+}
+
+#[test]
+fn settings_window_search_change_and_reset() {
+    let (mut a, d, user) = settings_app("settings");
+    key(&mut a, "f10");
+    assert!(a.settings_ui.is_some());
+    let s = screen(&mut a);
+    assert!(s.iter().any(|l| l.contains("Settings")), "{s:#?}");
+    assert!(s.iter().any(|l| l.contains("Search settings")));
+    assert!(s.iter().any(|l| l.contains("Tab Size")));
+    assert_eq!(
+        selected_title(&a),
+        "Tab Size",
+        "first row selected, header skipped"
+    );
+
+    // Type to search; Left/Right adjust a number and save it at once.
+    typ(&mut a, "tab size");
+    assert_eq!(selected_title(&a), "Tab Size");
+    key(&mut a, "right");
+    key(&mut a, "right");
+    assert_eq!(a.cfg.tab_width, 6, "applied immediately");
+    let text = fs::read_to_string(&user).unwrap();
+    assert!(
+        text.starts_with("# mine\n[editor]\ntab_size = 6 # keep"),
+        "{text}"
+    );
+    assert!(a.status.as_ref().unwrap().text.contains("Tab Size = 6"));
+    assert!(
+        screen(&mut a).iter().any(|l| l.contains("● Tab Size")),
+        "modified dot"
+    );
+
+    // Enter on a number edits it as text; a bad value is explained, not saved.
+    key(&mut a, "enter");
+    key(&mut a, "backspace");
+    typ(&mut a, "99");
+    key(&mut a, "enter");
+    let err = a.settings_ui.as_ref().unwrap().error.clone().unwrap();
+    assert!(err.contains("from 1 to 16"), "{err}");
+    assert!(fs::read_to_string(&user).unwrap().contains("tab_size = 6"));
+    key(&mut a, "esc");
+    assert!(a.settings_ui.as_ref().unwrap().edit.is_none());
+    assert_eq!(
+        a.settings_ui.as_ref().unwrap().query,
+        "tab size",
+        "Esc only left the edit"
+    );
+
+    // Del resets to the default (the key leaves the file).
+    key(&mut a, "delete");
+    assert_eq!(a.cfg.tab_width, 4);
+    assert!(!fs::read_to_string(&user).unwrap().contains("tab_size"));
+
+    // Esc clears the search, Space toggles a switch.
+    key(&mut a, "esc");
+    assert!(a.settings_ui.as_ref().unwrap().query.is_empty());
+    typ(&mut a, "spaces");
+    assert_eq!(selected_title(&a), "Insert Spaces");
+    key(&mut a, "enter");
+    assert!(!a.settings().editor.insert_spaces);
+
+    // A choice cycles.
+    for _ in 0..6 {
+        key(&mut a, "backspace");
+    }
+    typ(&mut a, "folding");
+    key(&mut a, "right");
+    assert_eq!(
+        a.settings().editor.fold_mode,
+        clycody_config::FoldMode::Indent
+    );
+
+    // Modified section lists only what the file sets.
+    key(&mut a, "esc");
+    key(&mut a, "tab");
+    let rows = a.settings_rows();
+    let titles: Vec<String> = a
+        .settings_row_views(&rows)
+        .into_iter()
+        .filter(|v| !v.header)
+        .map(|v| v.title)
+        .collect();
+    assert_eq!(titles, vec!["Insert Spaces", "Folding"]);
+
+    // Workspace layer: commands are locked, other values go to .clycody/config.toml.
+    key(&mut a, "shift+tab");
+    key(&mut a, "f2");
+    assert_eq!(
+        a.settings_ui.as_ref().unwrap().layer,
+        clycody_config::Layer::Project
+    );
+    typ(&mut a, "rust server command");
+    assert_eq!(selected_title(&a), "Rust: Server Command");
+    key(&mut a, "enter");
+    assert!(
+        a.settings_ui
+            .as_ref()
+            .unwrap()
+            .error
+            .as_ref()
+            .unwrap()
+            .contains("user settings")
+    );
+    assert!(a.settings_ui.as_ref().unwrap().edit.is_none());
+    key(&mut a, "esc"); // the message
+    key(&mut a, "esc"); // the search
+    typ(&mut a, "scroll margin");
+    key(&mut a, "right");
+    let ws = fs::read_to_string(d.join(".clycody/config.toml")).unwrap();
+    assert!(ws.contains("scroll_off = "), "{ws}");
+
+    // Esc with an empty search closes.
+    key(&mut a, "esc");
+    key(&mut a, "esc");
+    assert!(a.settings_ui.is_none());
+    // The watcher's later reload of the same files is silent.
+    let before = a.status.clone();
+    let loaded = a.config_sources.as_ref().unwrap().load();
+    a.reload_config(loaded);
+    assert_eq!(a.status, before);
+}
+
+#[test]
+fn settings_window_shortcuts_and_mouse() {
+    let (mut a, _d, user) = settings_app("settings-keys");
+    a.run(Action::SettingsShortcuts);
+    let st = a.settings_ui.as_ref().unwrap();
+    assert_eq!(crate::settings_ui::SECTIONS[st.section], "Shortcuts");
+    typ(&mut a, "save all");
+    assert_eq!(selected_title(&a), "File: Save All");
+    // Enter, then the new keys.
+    key(&mut a, "enter");
+    assert!(a.settings_ui.as_ref().unwrap().capture);
+    key(&mut a, "x"); // a plain letter is refused
+    assert!(a.settings_ui.as_ref().unwrap().error.is_some());
+    key(&mut a, "ctrl+alt+s");
+    assert!(!a.settings_ui.as_ref().unwrap().capture);
+    assert_eq!(
+        a.keymap.resolve(
+            &[clycody_layout::Scope::Global],
+            clycody_layout::Chord::parse("ctrl+alt+s").unwrap()
+        ),
+        Some(Action::FileSaveAll)
+    );
+    assert!(
+        fs::read_to_string(&user)
+            .unwrap()
+            .contains("action = \"file.save_all\"")
+    );
+    let rows = a.settings_rows();
+    let v = &a.settings_row_views(&rows)[a.settings_ui.as_ref().unwrap().selected];
+    assert!(v.value.contains("Ctrl+Alt+S") && v.modified, "{v:?}");
+    // Del restores the default; Backspace in capture removes every shortcut.
+    key(&mut a, "delete");
+    assert!(!fs::read_to_string(&user).unwrap().contains("keymap"));
+    key(&mut a, "esc");
+    typ(&mut a, "file: save");
+    assert_eq!(selected_title(&a), "File: Save");
+    key(&mut a, "enter");
+    key(&mut a, "backspace");
+    assert!(a.keymap.chords_for(Action::FileSave).is_empty());
+    key(&mut a, "delete");
+    assert!(!a.keymap.chords_for(Action::FileSave).is_empty());
+
+    // Mouse: sections, rows, values, outside closes.
+    key(&mut a, "esc");
+    let l = crate::settings_ui::layout(a.frame.area);
+    click(&mut a, l.sections.x + 1, l.sections.y + 2); // Editor
+    assert_eq!(a.settings_ui.as_ref().unwrap().section, 2);
+    let rows = a.settings_rows();
+    let i = rows
+        .iter()
+        .position(
+            |r| matches!(r, crate::settings_ui::Row::Setting(s) if s.key == "editor.auto_complete"),
+        )
+        .unwrap();
+    let y = l.list.y + (i - a.settings_ui.as_ref().unwrap().scroll) as u16;
+    let before = a.settings().editor.auto_complete;
+    click(&mut a, l.value_x + 1, y);
+    assert_eq!(
+        a.settings().editor.auto_complete,
+        !before,
+        "clicking the value toggles it"
+    );
+    assert_eq!(selected_title(&a), "Suggestions While Typing");
+    click(&mut a, l.tabs[1].x + 1, l.tabs[1].y);
+    assert_eq!(
+        a.settings_ui.as_ref().unwrap().layer,
+        clycody_config::Layer::Project
+    );
+    mouse(
+        &mut a,
+        MouseKind::ScrollDown,
+        l.list.x + 2,
+        l.list.y + 1,
+        Mods::NONE,
+    );
+    click(&mut a, 0, 0);
+    assert!(a.settings_ui.is_none());
+    // The TOML file is one command away.
+    a.run(Action::SettingsUserFile);
+    let (_, _, doc) = a.active_editor().unwrap();
+    assert_eq!(a.docs[&doc].path().unwrap(), user.as_path());
 }

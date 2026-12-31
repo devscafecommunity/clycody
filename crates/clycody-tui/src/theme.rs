@@ -105,11 +105,25 @@ pub fn status_warn() -> Style {
         .fg(Color::Indexed(16))
         .bg(Color::Indexed(214))
 }
+/// Background of overlays.
+pub const OVERLAY_BG: Color = Color::Indexed(236);
+/// Background of the settings search box.
+pub const SEARCH_BG: Color = Color::Indexed(238);
 /// Palette box.
 pub fn overlay() -> Style {
-    Style::default()
-        .fg(Color::Indexed(252))
-        .bg(Color::Indexed(236))
+    Style::default().fg(Color::Indexed(252)).bg(OVERLAY_BG)
+}
+/// Settings search box.
+pub fn search_box() -> Style {
+    Style::default().fg(Color::Indexed(255)).bg(SEARCH_BG)
+}
+/// A setting's value.
+pub fn setting_value() -> Style {
+    Style::default().fg(Color::Indexed(117))
+}
+/// "Changed" dot of a setting.
+pub fn modified_mark() -> Style {
+    Style::default().fg(Color::Indexed(214))
 }
 
 /// Syntax colours (256-colour palette, dark-terminal friendly).

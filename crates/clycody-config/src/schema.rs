@@ -68,8 +68,13 @@ impl Preset {
 struct Override {
     scope: Parsed<Scope>,
     chord: Parsed<Chord>,
-    action: Parsed<Action>,
+    /// `"none"` removes the binding.
+    action: Parsed<Bound>,
 }
+
+/// Action of an override, or none (unbinds the keys).
+#[derive(Debug, Clone, Copy)]
+struct Bound(Option<Action>);
 
 #[derive(Debug, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -120,7 +125,10 @@ impl PartialConfig {
         self.editor.apply(&mut config.editor);
         self.layout.apply(&mut config.layout);
         for o in self.keymap.overrides {
-            config.keymap.bind(o.scope.0, o.chord.0, o.action.0);
+            match o.action.0.0 {
+                Some(action) => config.keymap.bind(o.scope.0, o.chord.0, action),
+                None => config.keymap.unbind(o.scope.0, o.chord.0),
+            }
         }
         for (language, lsp) in self.lsp {
             lsp.apply(config.lsp.entry(language.0).or_default());
@@ -218,9 +226,14 @@ impl FromText for Chord {
     }
 }
 
-impl FromText for Action {
+impl FromText for Bound {
     fn from_text(s: &str) -> Result<Self, String> {
-        Action::from_id(s).ok_or_else(|| format!("unknown action `{s}`"))
+        if s == "none" {
+            return Ok(Self(None));
+        }
+        Action::from_id(s)
+            .map(|a| Self(Some(a)))
+            .ok_or_else(|| format!("unknown action `{s}` (or \"none\" to unbind)"))
     }
 }
 

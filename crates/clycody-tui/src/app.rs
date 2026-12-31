@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use clycody_config::{Config, Loaded};
+use clycody_config::{Config, ConfigSources, Layer, Loaded};
 use clycody_core::fold::FoldState;
 use clycody_core::ops::Change;
 use clycody_core::{CharRange, DocId, DocVersion, DocumentBuffer, Edit, EditSource, Selection};
@@ -29,6 +29,7 @@ use crate::folding::{LineShift, ViewFolds};
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
 use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
 use crate::preview::Preview;
+use crate::settings_ui::SettingsState;
 
 /// Which area receives keys (overlays aside).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +218,10 @@ pub struct App {
     pub previews: HashMap<TabId, Preview>,
     /// Tab being dragged with the mouse.
     pub tab_drag: Option<TabDrag>,
+    /// The settings window, when open.
+    pub settings_ui: Option<SettingsState>,
+    /// Config files, for the settings window to write.
+    pub(crate) config_sources: Option<ConfigSources>,
     /// Border just moved from the keyboard, and when.
     pub(crate) border_flash: Option<(Border, Instant)>,
     pub(crate) nav: Nav,
@@ -266,6 +271,8 @@ impl App {
             folds: HashMap::new(),
             previews: HashMap::new(),
             tab_drag: None,
+            settings_ui: None,
+            config_sources: None,
             border_flash: None,
             nav: Nav::default(),
             lsp_pending: HashMap::new(),
@@ -420,8 +427,17 @@ impl App {
         }
     }
 
+    /// Lets the settings window save to these files.
+    pub fn set_config_sources(&mut self, sources: ConfigSources) {
+        self.config_sources = Some(sources);
+    }
+
     /// Installs reloaded settings, or keeps the current ones if a file is broken.
     pub fn reload_config(&mut self, loaded: Loaded) {
+        // The settings window already applied its own writes.
+        if loaded.errors.is_empty() && loaded.notices.is_empty() && loaded.config == self.settings {
+            return;
+        }
         if !loaded.errors.is_empty() {
             self.warn(format!(
                 "{} — keeping the previous settings",
@@ -852,6 +868,10 @@ impl App {
             Action::ResizeUp => self.resize_dir(Direction::Up),
             Action::ResizeDown => self.resize_dir(Direction::Down),
             Action::LayoutEqualize => self.equalize(),
+            Action::SettingsOpen => self.open_settings(false),
+            Action::SettingsShortcuts => self.open_settings(true),
+            Action::SettingsUserFile => self.open_settings_file(Layer::User),
+            Action::SettingsWorkspaceFile => self.open_settings_file(Layer::Project),
             Action::MarkdownPreviewSide => self.toggle_preview(true),
             Action::MarkdownPreview => self.toggle_preview(false),
             Action::FoldAll => self.fold_all(true),
@@ -1333,6 +1353,9 @@ impl App {
         if key.chord.key == Key::Esc && self.cancel_tab_drag() {
             return;
         }
+        if self.settings_ui.is_some() {
+            return self.settings_key(key);
+        }
         if self.palette.is_some() {
             if self.palette_key(key) {
                 return;
@@ -1476,6 +1499,15 @@ impl App {
     }
 
     fn handle_mouse(&mut self, m: MouseInput) {
+        if self.settings_ui.is_some() {
+            match m.kind {
+                MouseKind::Down(Button::Left) => self.settings_click(m.col, m.row),
+                MouseKind::ScrollUp => self.settings_scroll(-1),
+                MouseKind::ScrollDown => self.settings_scroll(1),
+                _ => {}
+            }
+            return;
+        }
         match m.kind {
             MouseKind::Down(button) => self.mouse_down(m, button),
             MouseKind::Drag(Button::Left) if self.tab_drag.is_some() => self.drag_tab(m.col, m.row),

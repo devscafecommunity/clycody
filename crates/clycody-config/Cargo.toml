@@ -13,6 +13,7 @@ clycody-layout.workspace = true
 clycody-lsp.workspace = true
 serde.workspace = true
 toml.workspace = true
+toml_edit.workspace = true
 
 [lints]
 workspace = true
