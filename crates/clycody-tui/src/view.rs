@@ -1118,6 +1118,10 @@ fn draw_status(buf: &mut Buffer, app: &App) {
             } else {
                 (bar.x, bar.right())
             };
+            if max > left_max {
+                // No half-covered leftovers.
+                fill(buf, Rect::new(x, area.y, max - x, 1), " ", theme::status());
+            }
             put(buf, x, area.y, max, &text, style);
         }
         None if app.diag_at_cursor().is_some() => {
