@@ -1,8 +1,8 @@
 //! clycody — CLI code IDE.
 //!
-//! Composition root: parses flags, resolves the workspace and starts the UI.
-//! Config layering, workspace trust and the async runtime land in later
-//! phases (see `docs/cli-lifecycle.md`).
+//! Composition root: parses flags, resolves the workspace, loads the config
+//! layers and starts the UI. Workspace trust lands in a later phase (see
+//! `docs/cli-lifecycle.md`).
 
 // Not wired yet; keeps the crate graph from the architecture doc.
 use clycody_agent as _;
@@ -11,6 +11,8 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use clycody_config::{ConfigSources, Watcher, user_config_path};
+
 const USAGE: &str = "\
 clycody — CLI code IDE
 
@@ -18,6 +20,8 @@ Usage:
   clycody [PATH]      Open a folder (default: .) or a file
 
 Options:
+  --config FILE       Use FILE instead of the user config
+  --set KEY=VALUE     Override a setting, e.g. --set editor.tab_size=2 (repeatable)
   -h, --help          Show this help
   -V, --version       Show the version
 
@@ -28,24 +32,47 @@ Keys: Ctrl+P files · Ctrl+Shift+P/F1 commands · Ctrl+B explorer · Ctrl+\\ spl
 enum Command {
     Help,
     Version,
-    Open(PathBuf),
+    Open(OpenArgs),
+}
+
+/// Options for starting the editor.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct OpenArgs {
+    path: Option<PathBuf>,
+    config: Option<PathBuf>,
+    set: Vec<String>,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
-    let mut path = None;
-    for a in args {
+    let mut open = OpenArgs::default();
+    let mut args = args.into_iter();
+    while let Some(a) = args.next() {
+        let mut value = || args.next().ok_or_else(|| format!("`{a}` needs a value"));
         match a.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
             "-V" | "--version" => return Ok(Command::Version),
+            "--config" => open.config = Some(value()?.into()),
+            "--set" => open.set.push(value()?),
             s if s.starts_with('-') && s != "-" => return Err(format!("unknown option `{s}`")),
             s => {
-                if path.replace(PathBuf::from(s)).is_some() {
+                if open.path.replace(PathBuf::from(s)).is_some() {
                     return Err("expected at most one PATH".into());
                 }
             }
         }
     }
-    Ok(Command::Open(path.unwrap_or_else(|| PathBuf::from("."))))
+    Ok(Command::Open(open))
+}
+
+fn config_sources(args: &OpenArgs, root: &Path) -> Result<ConfigSources, String> {
+    match &args.config {
+        Some(file) => ConfigSources::with_file(file, root, &args.set),
+        None => ConfigSources::new(
+            user_config_path(|name| std::env::var_os(name)),
+            root,
+            &args.set,
+        ),
+    }
 }
 
 /// Workspace root and optional file to open. A file inside the current
@@ -86,7 +113,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let path = match cmd {
+    let args = match cmd {
         Command::Help => {
             println!("{USAGE}");
             return ExitCode::SUCCESS;
@@ -95,28 +122,36 @@ fn main() -> ExitCode {
             println!("clycody {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
-        Command::Open(p) => p,
+        Command::Open(args) => args,
     };
     if !std::io::stdout().is_terminal() || !std::io::stdin().is_terminal() {
         eprintln!("clycody: needs an interactive terminal");
         return ExitCode::from(2);
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let (root, file) = match resolve(&path, &cwd) {
+    let (root, file) = match resolve(args.path.as_deref().unwrap_or(Path::new(".")), &cwd) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("clycody: {e}");
             return ExitCode::from(1);
         }
     };
+    let watcher = match config_sources(&args, &root) {
+        Ok(sources) => Watcher::new(sources),
+        Err(e) => {
+            eprintln!("clycody: {e}");
+            return ExitCode::from(2);
+        }
+    };
     let mut app = clycody_tui::App::new(&root);
+    app.configure(watcher.sources().load());
     if let Some(f) = file {
         if let Err(e) = app.open_path(&f) {
             eprintln!("clycody: {e}");
             return ExitCode::from(1);
         }
     }
-    match clycody_tui::run(app) {
+    match clycody_tui::run(app, watcher) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("clycody: {e}");
@@ -135,8 +170,17 @@ mod tests {
 
     #[test]
     fn parses_arguments() {
-        assert_eq!(args(&[]), Ok(Command::Open(".".into())));
-        assert_eq!(args(&["src"]), Ok(Command::Open("src".into())));
+        assert_eq!(args(&[]), Ok(Command::Open(OpenArgs::default())));
+        let want = OpenArgs {
+            path: Some("src".into()),
+            config: Some("c.toml".into()),
+            set: vec!["a=1".into(), "b=2".into()],
+        };
+        assert_eq!(
+            args(&["--set", "a=1", "src", "--config", "c.toml", "--set", "b=2"]),
+            Ok(Command::Open(want))
+        );
+        assert!(args(&["--set"]).is_err());
         assert_eq!(args(&["-h"]), Ok(Command::Help));
         assert_eq!(args(&["x", "--version"]), Ok(Command::Version));
         assert!(args(&["--nope"]).is_err());

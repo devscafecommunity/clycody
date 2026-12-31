@@ -198,6 +198,16 @@ pub fn default_server(language_id: &str) -> Option<ServerConfig> {
     })
 }
 
+/// Every server group, as returned by [`server_key`].
+pub const SERVER_KEYS: &[&str] = &[
+    "rust",
+    "python",
+    "typescript",
+    "json",
+    "toml",
+    "shellscript",
+];
+
 /// Server group for a language id: JS and TS share one server.
 pub fn server_key(language_id: &str) -> &str {
     match language_id {
@@ -338,5 +348,9 @@ mod tests {
         assert!(default_server("cobol").is_none());
         assert_eq!(server_key("javascriptreact"), "typescript");
         assert_eq!(server_key("rust"), "rust");
+        for key in SERVER_KEYS {
+            assert!(default_server(key).is_some(), "{key}");
+            assert_eq!(server_key(key), *key);
+        }
     }
 }

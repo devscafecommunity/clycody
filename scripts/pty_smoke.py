@@ -2,7 +2,7 @@
 
 Usage: python pty_smoke.py [kitty]   (needs `pip install pyte`; CLYCODY_BIN overrides the binary)
 Checks: palette open, typing, Ctrl+S writes the file, split, mouse click in the explorer,
-Ctrl+Q exit code 0, terminal restored, syntax colours emitted.
+config hot reload (valid, then broken), Ctrl+Q exit code 0, terminal restored, syntax colours emitted.
 """
 import fcntl, os, pty, select, shutil, struct, sys, termios, time
 import pyte
@@ -22,7 +22,7 @@ raw = bytearray()
 pid, fd = pty.fork()
 if pid == 0:
     os.chdir(work)
-    env = dict(os.environ, TERM="xterm-256color")
+    env = dict(os.environ, TERM="xterm-256color", XDG_CONFIG_HOME=f"{work}/xdg")
     if len(sys.argv) < 2 or sys.argv[1] != "kitty":
         env["CLYCODY_NO_KITTY_KEYS"] = "1"
     os.execve(BIN, [BIN, "."], env)
@@ -74,6 +74,24 @@ send(b"\x13", 0.5)            # Ctrl+S
 send(b"\x1c", 0.5)            # Ctrl+\ (split)
 click(3, 3)                   # explorer row: notes.txt (src expanded by reveal)
 snap("after edit+save+split+click")
+
+
+def write_config(text):  # atomic save, like most editors
+    os.makedirs(f"{work}/xdg/clycody", exist_ok=True)
+    open(f"{work}/xdg/clycody/tmp", "w").write(text)
+    os.replace(f"{work}/xdg/clycody/tmp", f"{work}/xdg/clycody/config.toml")
+    pump(1.0)
+    return screen.display[-1]
+
+
+def dock_width():  # column of the explorer's right border
+    return screen.display[10].find("│") + 1
+
+
+print("dock width before:", dock_width())
+print("config reload:", "Settings reloaded" in write_config("[layout]\nleft_dock_width = 40\n"), "dock width:", dock_width())
+print("broken config reported:", "User config:2:19: 1 is out of range (3 to 500)" in write_config("[layout]\nleft_dock_width = 1\n"), "dock width kept:", dock_width())
+snap("after config reloads")
 send(b"\x11", 1.0)            # Ctrl+Q
 pump(1.0)
 # Reap with a bounded wait: WNOHANG right after quit races the reader-thread join.
