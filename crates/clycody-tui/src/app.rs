@@ -20,6 +20,7 @@ use clycody_layout::{
 use clycody_lsp::{LspCommand, LspEvent, PositionEncoding, Reply, RequestKind, Severity};
 use clycody_syntax::{Lang, Syntax};
 
+use crate::arrange::{Border, HIGHLIGHT_TTL, TabDrag};
 use crate::clipboard;
 use crate::completion::Completion;
 use crate::editor::{self, EditorConfig, EditorKey, View};
@@ -213,6 +214,10 @@ pub struct App {
     pub(crate) folds: HashMap<TabId, ViewFolds>,
     /// Markdown preview tabs.
     pub previews: HashMap<TabId, Preview>,
+    /// Tab being dragged with the mouse.
+    pub tab_drag: Option<TabDrag>,
+    /// Border just moved from the keyboard, and when.
+    pub(crate) border_flash: Option<(Border, Instant)>,
     pub(crate) nav: Nav,
     lsp_pending: HashMap<DocId, Instant>,
     armed: Option<Armed>,
@@ -259,6 +264,8 @@ impl App {
             completion_triggers: HashMap::new(),
             folds: HashMap::new(),
             previews: HashMap::new(),
+            tab_drag: None,
+            border_flash: None,
             nav: Nav::default(),
             lsp_pending: HashMap::new(),
             armed: None,
@@ -289,6 +296,15 @@ impl App {
                 TabContent::Document(d) => Some(d),
                 TabContent::Preview(_) => None,
             })
+    }
+
+    /// Border being dragged with the mouse.
+    pub(crate) fn dragged_border(&self) -> Option<Border> {
+        match self.drag {
+            Some(Drag::Divider(d)) => Some(Border::Divider(d.node)),
+            Some(Drag::Dock(side)) => Some(Border::Dock(side)),
+            _ => None,
+        }
     }
 
     /// Puts `text` on the clipboard (OSC 52 and the internal one).
@@ -358,6 +374,14 @@ impl App {
         // Large documents' folds recompute on the next frame.
         let due = [self.fold_deadline(), self.preview_deadline()];
         if due.iter().flatten().any(|t| *t <= now) {
+            return true;
+        }
+        // A highlighted border fades.
+        if self
+            .border_flash
+            .take_if(|(_, at)| now.duration_since(*at) >= HIGHLIGHT_TTL)
+            .is_some()
+        {
             return true;
         }
         if self
@@ -808,6 +832,17 @@ impl App {
             Action::LspHover => self.ask(RequestKind::Hover),
             Action::LspComplete => self.complete(true, None),
             Action::FoldToggle => self.toggle_fold(),
+            Action::TabMoveLeft => self.move_tab_dir(Direction::Left),
+            Action::TabMoveRight => self.move_tab_dir(Direction::Right),
+            Action::TabMoveUp => self.move_tab_dir(Direction::Up),
+            Action::TabMoveDown => self.move_tab_dir(Direction::Down),
+            Action::TabMovePrev => self.reorder_tab(-1),
+            Action::TabMoveNext => self.reorder_tab(1),
+            Action::ResizeLeft => self.resize_dir(Direction::Left),
+            Action::ResizeRight => self.resize_dir(Direction::Right),
+            Action::ResizeUp => self.resize_dir(Direction::Up),
+            Action::ResizeDown => self.resize_dir(Direction::Down),
+            Action::LayoutEqualize => self.equalize(),
             Action::MarkdownPreviewSide => self.toggle_preview(true),
             Action::MarkdownPreview => self.toggle_preview(false),
             Action::FoldAll => self.fold_all(true),
@@ -1286,6 +1321,9 @@ impl App {
     }
 
     fn handle_key(&mut self, key: KeyInput) {
+        if key.chord.key == Key::Esc && self.cancel_tab_drag() {
+            return;
+        }
         if self.palette.is_some() {
             if self.palette_key(key) {
                 return;
@@ -1425,8 +1463,12 @@ impl App {
     fn handle_mouse(&mut self, m: MouseInput) {
         match m.kind {
             MouseKind::Down(button) => self.mouse_down(m, button),
+            MouseKind::Drag(Button::Left) if self.tab_drag.is_some() => self.drag_tab(m.col, m.row),
             MouseKind::Drag(Button::Left) => self.mouse_drag(m),
-            MouseKind::Up(_) => self.drag = None,
+            MouseKind::Up(_) => {
+                self.drag = None;
+                self.drop_tab();
+            }
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let delta: isize = if m.kind == MouseKind::ScrollUp { -1 } else { 1 };
                 self.scroll_at(m.col, m.row, delta);
@@ -1460,6 +1502,7 @@ impl App {
             (HitTarget::Tab { pane, tab }, Button::Left) => {
                 self.ws.activate(pane, tab);
                 self.focus = Focus::Editor;
+                self.press_tab(pane, tab, m.col, m.row);
             }
             (HitTarget::TabBar { pane }, _) => {
                 self.ws.focus(pane);

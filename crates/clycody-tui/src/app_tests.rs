@@ -1793,3 +1793,272 @@ fn large_markdown_previews_wait_for_a_pause() {
     a.prepare(Rect::new(0, 0, W, H));
     assert_eq!(first(&a), "So Big");
 }
+
+fn tab_ids(a: &App, pane: clycody_layout::PaneId) -> Vec<clycody_layout::TabId> {
+    a.ws.pane(pane).unwrap().tabs.iter().map(|t| t.id).collect()
+}
+
+#[test]
+fn keyboard_moves_tabs_between_groups_and_resizes() {
+    use crate::arrange::Border;
+    let (mut a, d) = app("arrange-keys");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    let left = a.ws.focused();
+    let main_tab = a.ws.active_tab().unwrap().id;
+    // No group on the right: a new one is made for the tab.
+    key(&mut a, "ctrl+alt+right");
+    assert_eq!(a.ws.panes().count(), 2);
+    let right = a.ws.focused();
+    assert_ne!(right, left);
+    assert_eq!(tab_ids(&a, right), vec![main_tab]);
+    assert_eq!(tab_ids(&a, left).len(), 1);
+    // Its only tab cannot leave to make a group beside itself.
+    key(&mut a, "ctrl+alt+right");
+    assert!(a.status.as_ref().unwrap().text.contains("only tab"));
+    // Back to the left: the emptied group goes away.
+    key(&mut a, "ctrl+alt+left");
+    assert_eq!(a.ws.panes().count(), 1);
+    assert_eq!(a.ws.active_tab().unwrap().id, main_tab);
+    // Reordering within the group.
+    key(&mut a, "ctrl+shift+pageup");
+    assert_eq!(tab_ids(&a, left)[0], main_tab);
+    key(&mut a, "ctrl+shift+pagedown");
+    assert_eq!(tab_ids(&a, left)[1], main_tab);
+
+    // Resize: the focused group's own border moves the way pressed.
+    key(&mut a, "ctrl+alt+right");
+    let width = |a: &App, p| a.frame.pane(p).unwrap().rect.w;
+    let (lw, rw) = (width(&a, left), width(&a, right_of(&a, left)));
+    a.ws.focus(left);
+    key(&mut a, "alt+shift+right");
+    assert_eq!(width(&a, left), lw + 2, "left grows by two columns");
+    assert!(matches!(a.highlighted_border(), Some(Border::Divider(_))));
+    let r = right_of(&a, left);
+    a.ws.focus(r);
+    key(&mut a, "alt+shift+right");
+    key(&mut a, "alt+shift+right");
+    assert_eq!(
+        width(&a, r),
+        rw - 6,
+        "from the right group its left border moves right"
+    );
+    a.run(clycody_layout::Action::LayoutEqualize);
+    a.prepare(Rect::new(0, 0, W, H));
+    assert_eq!(width(&a, left), lw);
+    // No horizontal border: up/down move the bottom dock when it is open.
+    key(&mut a, "alt+shift+up");
+    assert!(a.status.as_ref().unwrap().text.contains("No border"));
+    key(&mut a, "ctrl+j");
+    let h = a.ws.bottom.size;
+    key(&mut a, "alt+shift+up");
+    assert_eq!(a.ws.bottom.size, h + 1);
+    assert_eq!(
+        a.highlighted_border(),
+        Some(Border::Dock(clycody_layout::DockSide::Bottom))
+    );
+    // From the explorer, left/right size it.
+    a.focus = Focus::Explorer;
+    let w = a.ws.left.size;
+    key(&mut a, "alt+shift+right");
+    assert_eq!(a.ws.left.size, w + 2);
+    key(&mut a, "alt+shift+left");
+    assert_eq!(a.ws.left.size, w);
+    // The highlight fades.
+    a.border_flash = a
+        .border_flash
+        .map(|(b, at)| (b, at - crate::arrange::HIGHLIGHT_TTL));
+    assert!(a.tick(std::time::Instant::now()));
+    assert_eq!(a.highlighted_border(), None);
+}
+
+fn right_of(a: &App, left: clycody_layout::PaneId) -> clycody_layout::PaneId {
+    a.ws.panes().map(|p| p.id).find(|p| *p != left).unwrap()
+}
+
+#[test]
+fn mouse_drags_tabs_between_groups() {
+    let (mut a, d) = app("arrange-mouse");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    a.prepare(Rect::new(0, 0, W, H));
+    let first = a.ws.focused();
+    let main_tab = a.ws.active_tab().unwrap().id;
+    let slot = |a: &App, p, t| {
+        a.frame
+            .pane(p)
+            .unwrap()
+            .tabs
+            .iter()
+            .find(|s| s.tab == t)
+            .unwrap()
+            .rect
+    };
+    let body = a.frame.pane(first).unwrap().body;
+
+    // A click without moving only activates the tab.
+    let r = slot(&a, first, main_tab);
+    click(&mut a, r.x + 1, r.y);
+    assert_eq!(a.ws.panes().count(), 1);
+
+    // Drag to the right edge of the editor: a new group on the right.
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        r.x + 1,
+        r.y,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Drag(Button::Left),
+        body.right() - 2,
+        body.y + body.h / 2,
+        Mods::NONE,
+    );
+    let drag = a.tab_drag.unwrap();
+    assert!(drag.active);
+    let zone = drag.drop.unwrap().1;
+    assert_eq!(zone.right(), body.right(), "right half highlighted");
+    let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
+    t.draw(|f| view::render(f, &a)).unwrap();
+    let buf = t.backend().buffer().clone();
+    assert_eq!(buf[(zone.x + 1, zone.y + 1)].bg, crate::theme::DROP_ZONE);
+    assert_eq!(
+        buf[(body.x + 1, body.y + 1)].bg,
+        crate::theme::text()
+            .bg
+            .unwrap_or(ratatui::style::Color::Reset)
+    );
+    mouse(
+        &mut a,
+        MouseKind::Up(Button::Left),
+        body.right() - 2,
+        body.y + body.h / 2,
+        Mods::NONE,
+    );
+    assert_eq!(a.ws.panes().count(), 2);
+    let second = right_of(&a, first);
+    assert_eq!(tab_ids(&a, second), vec![main_tab]);
+
+    // Drag it into the first group's tab strip, before its tab.
+    let notes = tab_ids(&a, first)[0];
+    let r = slot(&a, second, main_tab);
+    let target = slot(&a, first, notes);
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        r.x + 1,
+        r.y,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Drag(Button::Left),
+        target.x + 1,
+        target.y,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Up(Button::Left),
+        target.x + 1,
+        target.y,
+        Mods::NONE,
+    );
+    assert_eq!(a.ws.panes().count(), 1, "the emptied group closes");
+    assert_eq!(tab_ids(&a, first), vec![main_tab, notes]);
+
+    // Reorder within the strip: drag the first tab past the second.
+    let r = slot(&a, first, main_tab);
+    let end = slot(&a, first, notes);
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        r.x + 1,
+        r.y,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Drag(Button::Left),
+        end.right() + 2,
+        end.y,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Up(Button::Left),
+        end.right() + 2,
+        end.y,
+        Mods::NONE,
+    );
+    assert_eq!(tab_ids(&a, first), vec![notes, main_tab]);
+
+    // Esc cancels; the middle of its own group is not a target.
+    let r = slot(&a, first, main_tab);
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        r.x + 1,
+        r.y,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Drag(Button::Left),
+        body.x + body.w / 2,
+        body.y + body.h / 2,
+        Mods::NONE,
+    );
+    assert!(a.tab_drag.unwrap().drop.is_none());
+    mouse(
+        &mut a,
+        MouseKind::Drag(Button::Left),
+        body.x + 1,
+        body.y + body.h / 2,
+        Mods::NONE,
+    );
+    assert!(a.tab_drag.unwrap().drop.is_some());
+    key(&mut a, "esc");
+    assert!(a.tab_drag.is_none());
+    mouse(
+        &mut a,
+        MouseKind::Up(Button::Left),
+        body.x + 1,
+        body.y + body.h / 2,
+        Mods::NONE,
+    );
+    assert_eq!(a.ws.panes().count(), 1);
+
+    // Dragging a divider highlights it.
+    key(&mut a, "ctrl+alt+down");
+    let div = a.frame.dividers[0];
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        div.rect.x + 3,
+        div.rect.y,
+        Mods::NONE,
+    );
+    assert_eq!(
+        a.highlighted_border(),
+        Some(crate::arrange::Border::Divider(div.node))
+    );
+    mouse(
+        &mut a,
+        MouseKind::Drag(Button::Left),
+        div.rect.x + 3,
+        div.rect.y + 3,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Up(Button::Left),
+        div.rect.x + 3,
+        div.rect.y + 3,
+        Mods::NONE,
+    );
+    assert!(a.frame.dividers[0].rect.y > div.rect.y, "moved down");
+    assert_eq!(a.highlighted_border(), None);
+}

@@ -275,11 +275,94 @@ impl Workspace {
         new
     }
 
+    /// Moves `tab` from `from` to `to` at `index` (end if past it); within
+    /// one pane this reorders. If `to` already shows the same content, that
+    /// tab is activated and the moved one closed. An emptied source pane is
+    /// removed. Returns the tab now showing the content, focused.
+    pub fn move_tab(
+        &mut self,
+        from: PaneId,
+        tab: TabId,
+        to: PaneId,
+        index: usize,
+    ) -> Option<TabId> {
+        if !self.panes.contains_key(&to) {
+            return None;
+        }
+        let src = self.panes.get_mut(&from)?;
+        let i = src.tabs.iter().position(|t| t.id == tab)?;
+        if from == to {
+            let moved = src.tabs.remove(i);
+            let at = index.min(src.tabs.len());
+            src.tabs.insert(at, moved);
+            src.active = at;
+            self.focused = to;
+            return Some(tab);
+        }
+        let moved = src.tabs[i].clone();
+        if let Some(existing) = self.find_in_pane(to, moved.content) {
+            self.close(from, tab);
+            self.activate(to, existing);
+            return Some(existing);
+        }
+        self.close(from, tab);
+        let dst = self.panes.get_mut(&to)?;
+        let at = index.min(dst.tabs.len());
+        dst.tabs.insert(at, moved);
+        dst.active = at;
+        self.focused = to;
+        Some(tab)
+    }
+
+    /// Moves `tab` into a new pane split off `target` on side `dir`. Refused
+    /// when it would leave its own pane empty to split that same pane.
+    pub fn move_tab_to_split(
+        &mut self,
+        from: PaneId,
+        tab: TabId,
+        target: PaneId,
+        dir: Direction,
+    ) -> Option<PaneId> {
+        let alone = self.panes.get(&from)?.tabs.len() == 1;
+        if (alone && from == target) || !self.panes.contains_key(&target) {
+            return None;
+        }
+        self.panes.get(&from)?.tabs.iter().find(|t| t.id == tab)?;
+        let new = PaneId(self.next_pane);
+        self.next_pane += 1;
+        let (axis, before) = match dir {
+            Direction::Left => (Axis::Vertical, true),
+            Direction::Right => (Axis::Vertical, false),
+            Direction::Up => (Axis::Horizontal, true),
+            Direction::Down => (Axis::Horizontal, false),
+        };
+        self.tree.split_at(target, axis, new, before);
+        self.panes.insert(
+            new,
+            Pane {
+                id: new,
+                tabs: Vec::new(),
+                active: 0,
+            },
+        );
+        self.move_tab(from, tab, new, 0)?;
+        Some(new)
+    }
+
     /// Moves focus to the nearest pane in `dir`, given this frame's pane rects.
     pub fn focus_direction(&mut self, dir: Direction, rects: &[(PaneId, Rect)]) -> bool {
-        let Some(&(_, cur)) = rects.iter().find(|(p, _)| *p == self.focused) else {
-            return false;
-        };
+        match self.neighbour(dir, rects) {
+            Some(p) => {
+                self.focused = p;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Nearest pane in `dir` from the focused one, given this frame's pane rects.
+    pub fn neighbour(&self, dir: Direction, rects: &[(PaneId, Rect)]) -> Option<PaneId> {
+        let &(_, cur) = rects.iter().find(|(p, _)| *p == self.focused)?;
         let (cx, cy) = (
             cur.x as i32 * 2 + cur.w as i32,
             cur.y as i32 * 2 + cur.h as i32,
@@ -303,13 +386,7 @@ impl Workspace {
                 };
                 (along + across * 2, along)
             });
-        match best {
-            Some(&(p, _)) => {
-                self.focused = p;
-                true
-            }
-            None => false,
-        }
+        best.map(|&(p, _)| p)
     }
 
     /// Dock by side.
@@ -324,6 +401,45 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn moving_tabs_between_panes() {
+        let mut ws = Workspace::new();
+        let a = ws.focused();
+        let t1 = ws.open(a, doc(1)).unwrap();
+        let t2 = ws.open(a, doc(2)).unwrap();
+        let t3 = ws.open(a, doc(3)).unwrap();
+        // Reorder: t3 to the front.
+        assert_eq!(ws.move_tab(a, t3, a, 0), Some(t3));
+        let ids = |ws: &Workspace, p| {
+            ws.pane(p)
+                .unwrap()
+                .tabs
+                .iter()
+                .map(|t| t.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&ws, a), vec![t3, t1, t2]);
+        assert_eq!(ws.active_tab().unwrap().id, t3);
+        // Into a new pane on the left of `a`.
+        let b = ws.move_tab_to_split(a, t2, a, Direction::Left).unwrap();
+        assert_eq!(ws.tree.panes(), vec![b, a]);
+        assert_eq!(ids(&ws, b), vec![t2]);
+        assert_eq!(ws.focused(), b);
+        // The last tab of a pane cannot split its own pane.
+        assert!(ws.move_tab_to_split(b, t2, b, Direction::Right).is_none());
+        // Moving it into `a` empties and removes `b`.
+        assert_eq!(ws.move_tab(b, t2, a, 1), Some(t2));
+        assert!(ws.pane(b).is_none());
+        assert_eq!(ids(&ws, a), vec![t3, t2, t1]);
+        // Same content already there: the existing tab wins.
+        let c = ws.move_tab_to_split(a, t1, a, Direction::Down).unwrap();
+        let dup = ws.open(c, doc(3)).unwrap();
+        assert_eq!(ws.move_tab(c, dup, a, 0), Some(t3));
+        assert_eq!(ids(&ws, c), vec![t1]);
+        assert_eq!(ws.active_tab().unwrap().id, t3);
+        assert!(ws.move_tab(a, TabId(99), c, 0).is_none());
+    }
 
     fn doc(n: u64) -> TabContent {
         TabContent::Document(DocId(n))

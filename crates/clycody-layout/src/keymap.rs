@@ -280,6 +280,17 @@ actions! {
     FoldToggle => "fold.toggle", "Fold / Unfold";
     FoldAll => "fold.all", "Fold All";
     UnfoldAll => "fold.unfold_all", "Unfold All";
+    TabMoveLeft => "tab.move_left", "Move Tab to the Group on the Left";
+    TabMoveRight => "tab.move_right", "Move Tab to the Group on the Right";
+    TabMoveUp => "tab.move_up", "Move Tab to the Group Above";
+    TabMoveDown => "tab.move_down", "Move Tab to the Group Below";
+    TabMovePrev => "tab.move_prev", "Move Tab Left in Its Group";
+    TabMoveNext => "tab.move_next", "Move Tab Right in Its Group";
+    ResizeLeft => "layout.resize_left", "Move Border Left";
+    ResizeRight => "layout.resize_right", "Move Border Right";
+    ResizeUp => "layout.resize_up", "Move Border Up";
+    ResizeDown => "layout.resize_down", "Move Border Down";
+    LayoutEqualize => "layout.equalize", "Equalize Split Sizes";
     MarkdownPreviewSide => "markdown.preview_side", "Markdown: Open Preview to the Side";
     MarkdownPreview => "markdown.preview", "Markdown: Toggle Preview";
     NavBack => "nav.back", "Go Back";
@@ -350,6 +361,16 @@ impl Keymap {
             (e, "alt+shift+f", FoldAll),
             (e, "alt+shift+u", UnfoldAll),
             (g, "alt+v", MarkdownPreviewSide),
+            (g, "ctrl+alt+left", TabMoveLeft),
+            (g, "ctrl+alt+right", TabMoveRight),
+            (g, "ctrl+alt+up", TabMoveUp),
+            (g, "ctrl+alt+down", TabMoveDown),
+            (g, "ctrl+shift+pageup", TabMovePrev),
+            (g, "ctrl+shift+pagedown", TabMoveNext),
+            (g, "alt+shift+left", ResizeLeft),
+            (g, "alt+shift+right", ResizeRight),
+            (g, "alt+shift+up", ResizeUp),
+            (g, "alt+shift+down", ResizeDown),
             (g, "alt+shift+v", MarkdownPreview),
             (g, "alt+-", NavBack),
             (e, "ctrl+shift+k", EditDeleteLine),

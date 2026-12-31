@@ -41,6 +41,7 @@ Also planned for Phase 2:
 - [ ] Session snapshot + WAL recovery
 - [ ] `vim-lite` preset
 - [x] Markdown preview: beside (`Alt+V`, follows the editor) or in place, `--read` reader mode, clickable links (`clycody-tui/src/markdown.rs`, `preview.rs`)
+- [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
 - [ ] New file / rename / delete from the explorer and the palette (today only existing files can be opened)
 - [ ] Find / replace in file (`Ctrl+F` / `Ctrl+H`) and workspace search (results in the bottom dock)
 - [ ] Integrated terminal tab in the bottom dock (PTY)
