@@ -192,6 +192,10 @@ pub fn line_nr_active() -> Style {
 pub fn selection() -> Style {
     token("editor.selection")
 }
+/// Matches of the find bar.
+pub fn find_match() -> Style {
+    token("editor.findMatch")
+}
 /// Pane chrome (tab strip background, borders).
 pub fn chrome() -> Style {
     token("tabBar")

@@ -278,6 +278,7 @@ dependencies = [
  "ignore",
  "pulldown-cmark",
  "ratatui",
+ "regex",
  "ropey",
  "serde_json",
  "trash",

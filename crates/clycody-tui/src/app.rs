@@ -26,11 +26,13 @@ use crate::clipboard;
 use crate::completion::Completion;
 use crate::editor::{self, EditorConfig, EditorKey, View};
 use crate::explorer::Explorer;
+use crate::find::Find;
 use crate::folding::{LineShift, ViewFolds};
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
 use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
 use crate::preview::Preview;
 use crate::prompt::Prompt;
+use crate::search::SearchRequest;
 use crate::sessions::{TermRequest, Terminals};
 use crate::settings_ui::SettingsState;
 use crate::theme;
@@ -218,6 +220,12 @@ pub struct App {
     pub hover: Option<Hover>,
     /// Open question.
     pub prompt: Option<Prompt>,
+    /// Find bar.
+    pub find: Find,
+    /// Workspace search for the UI loop to start.
+    pub search_out: Option<SearchRequest>,
+    pub(crate) search_id: u64,
+    pub(crate) last_search: String,
     /// Moves a path to the trash (tests replace it).
     pub(crate) trash: fn(&Path) -> Result<(), String>,
     /// Open completion popup.
@@ -291,6 +299,10 @@ impl App {
             places: Places::default(),
             hover: None,
             prompt: None,
+            find: Find::default(),
+            search_out: None,
+            search_id: 0,
+            last_search: String::new(),
             trash: crate::files::trash,
             completion: None,
             completion_seq: 0,
@@ -706,7 +718,7 @@ impl App {
         }
     }
 
-    fn selected_text(&self) -> Option<(TabId, DocId, Selection, String)> {
+    pub(crate) fn selected_text(&self) -> Option<(TabId, DocId, Selection, String)> {
         let (_, tab, doc) = self.active_editor()?;
         let sel = self.views.get(&tab)?.sel;
         let buf = self.docs.get(&doc)?;
@@ -909,6 +921,11 @@ impl App {
                     self.set_selection(tab, all);
                 }
             }
+            Action::FindOpen => self.open_find(false),
+            Action::FindReplace => self.open_find(true),
+            Action::FindNext => self.find_step(true),
+            Action::FindPrev => self.find_step(false),
+            Action::SearchWorkspace => self.ask_search(),
             Action::ProblemNext => self.goto_problem(true),
             Action::ProblemPrev => self.goto_problem(false),
             Action::PanelProblems => self.show_panel(Panel::Problems),
@@ -1420,6 +1437,8 @@ impl App {
                     self.refresh_palette();
                 } else if self.terminal_has_keys() {
                     self.terminal_paste_text(&text);
+                } else if self.find_has_keys() {
+                    self.find_paste(&text);
                 } else if self.focus == Focus::Editor {
                     self.paste_text(&text);
                 }
@@ -1455,6 +1474,9 @@ impl App {
             self.completion = None;
             return self.terminal_key(key);
         }
+        if self.find_has_keys() && self.find_key(key) {
+            return;
+        }
         if self.hover_key(key) {
             return;
         }
@@ -1487,6 +1509,7 @@ impl App {
                 let head = self.views[&tab].sel.head;
                 self.set_selection(tab, Selection::point(head));
             }
+            self.close_find();
             return;
         }
         if let Some((pane, tab, _)) = self.active_preview() {
@@ -1629,6 +1652,9 @@ impl App {
     fn mouse_down(&mut self, m: MouseInput, button: Button) {
         if button == Button::Left && m.row == self.frame.status.y && self.status_click(m.col, m.row)
         {
+            return;
+        }
+        if self.palette.is_none() && self.find_click(m.col, m.row) {
             return;
         }
         let tb = match button {
@@ -1929,6 +1955,7 @@ impl App {
             }
         });
         self.frame = frame;
+        self.prepare_find();
         for pl in self.frame.panes.clone() {
             let Some(tab) = self
                 .ws

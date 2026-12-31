@@ -14,6 +14,10 @@ pub const TOKENS: &[(&str, &str)] = &[
         "editor.selection",
         "Selected text (usually only a background)",
     ),
+    (
+        "editor.findMatch",
+        "Matches of the find bar, except the selected one",
+    ),
     ("editor.foldMarker", "The … after a folded line"),
     // Tabs and borders
     ("tabBar", "Tab strip background and chrome"),

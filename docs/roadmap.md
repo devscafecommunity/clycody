@@ -46,7 +46,7 @@ Also planned for Phase 2:
 - [x] Markdown preview: beside (`Alt+V`, follows the editor) or in place, `--read` reader mode, clickable links (`clycody-tui/src/markdown.rs`, `preview.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
 - [x] New file / folder, rename or move, move to trash, from the explorer and the palette (`clycody-tui/src/files.rs`)
-- [ ] Find / replace in file (`Ctrl+F` / `Ctrl+H`) and workspace search (results in the bottom dock)
+- [x] Find / replace in file (`Ctrl+F` / `Ctrl+H`, regex, case, whole word) and workspace search in the bottom panel (`clycody-tui/src/find.rs`, `search.rs`)
 - [x] Integrated terminal tab in the bottom dock (PTY), several sessions, status-bar quick buttons (`clycody-term`, `clycody-tui/src/sessions.rs`)
 - [ ] Multiple cursors (`Ctrl+D`, `Alt+Click`)
 - [ ] Git gutter (added/modified/deleted lines) and branch in the status bar
@@ -71,6 +71,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Undo/redo + tree-sitter | full re-parse after undo/redo (79 ms on a 9k-line file) | expose undo/redo edits from `DocumentBuffer` and feed them to `Syntax::edit` |
 | LSP sync | full text on every debounced change (120 ms) | incremental sync (Phase 2 item 2) |
 | Folding | undo/redo that changes the line count unfolds the document (undo does not report where lines moved); runs of line comments and imports do not fold | expose undo edits (see the first row) |
+| Search | no replace across files, no include/exclude patterns; the first 5000 results only; files over 4 MB are skipped | replace preview, globs |
 | Terminal | no find in the terminal; selection is lost when the program redraws past it; no shell setting (uses `$SHELL`); Windows untested | `terminal.shell` setting, search |
 | Markdown preview | re-renders the whole document on each change (fine for docs, slow for huge files); no images, math is shown as code, HTML as raw text; no Markdown highlighting in the editor (no grammar compiled in) | incremental rendering; a markdown tree-sitter grammar |
 | Completion | snippets are inserted as plain text (placeholders dropped, no tab stops); no documentation side panel; commit characters ignored | snippet sessions; `completionItem/resolve` |

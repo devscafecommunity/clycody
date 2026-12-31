@@ -4,7 +4,7 @@
 
 use std::io::{self, Write};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -18,6 +18,7 @@ use ratatui::backend::CrosstermBackend;
 use crate::app::App;
 use crate::explorer::index_files;
 use crate::input::{InputEvent, MouseKind, translate};
+use crate::search::{self, SearchBatch, SearchRequest};
 use crate::terminal::TerminalGuard;
 use crate::view;
 
@@ -30,6 +31,8 @@ pub enum AppEvent {
     FileIndex(Vec<String>),
     /// Language-server event.
     Lsp(LspEvent),
+    /// Workspace search results.
+    Search(SearchBatch),
     /// The config files changed.
     ConfigReloaded(Box<Loaded>),
     /// Output or exit of a terminal session.
@@ -83,6 +86,18 @@ fn spawn_indexer(tx: Sender<AppEvent>, root: std::path::PathBuf) {
         });
 }
 
+/// Runs a workspace search; starting another one cancels it.
+fn spawn_search(tx: Sender<AppEvent>, req: SearchRequest, latest: Arc<AtomicU64>) {
+    latest.store(req.id, Ordering::Relaxed);
+    let _ = thread::Builder::new()
+        .name("clycody-search".into())
+        .spawn(move || {
+            search::run(&req, &latest, |batch| {
+                tx.send(AppEvent::Search(batch)).is_ok()
+            });
+        });
+}
+
 fn spawn_config_watcher(tx: Sender<AppEvent>, mut watcher: Watcher, stop: Arc<AtomicBool>) {
     let _ = thread::Builder::new()
         .name("clycody-config".into())
@@ -112,6 +127,7 @@ fn apply(app: &mut App, ev: AppEvent, pending_drag: &mut Option<InputEvent>) {
             app.handle(input);
         }
         AppEvent::FileIndex(files) => app.set_files(files),
+        AppEvent::Search(batch) => app.search_batch(batch),
         AppEvent::Lsp(ev) => {
             if let Some(d) = pending_drag.take() {
                 app.handle(d);
@@ -179,7 +195,7 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
             let _ = tx.send(AppEvent::Term(ev));
         })
     };
-    drop(tx);
+    let latest_search = Arc::new(AtomicU64::new(0));
 
     let mut dirty = true;
     let mut last_render = Instant::now() - FRAME_BUDGET;
@@ -196,6 +212,9 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
             }
         }
         drain_terms(&mut app, &mut ptys);
+        if let Some(req) = app.search_out.take() {
+            spawn_search(tx.clone(), req, latest_search.clone());
+        }
         if dirty && last_render.elapsed() >= FRAME_BUDGET {
             let drawn = terminal.draw(|f| {
                 let a = f.area();

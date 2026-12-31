@@ -64,6 +64,10 @@
     "editor.selection": {
       "bg": "$selection"
     },
+    "editor.findMatch": {
+      "fg": "$bg",
+      "bg": "$match"
+    },
     "editor.foldMarker": {
       "fg": "$fgBright",
       "bg": "$bg3"

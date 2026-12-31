@@ -273,6 +273,11 @@ actions! {
     EditPaste => "edit.paste", "Paste";
     EditSelectAll => "edit.select_all", "Select All";
     EditDeleteLine => "edit.delete_line", "Delete Line";
+    FindOpen => "find.open", "Find in File";
+    FindReplace => "find.replace", "Replace in File";
+    FindNext => "find.next", "Find Next";
+    FindPrev => "find.prev", "Find Previous";
+    SearchWorkspace => "search.workspace", "Search in Workspace…";
     ProblemNext => "problem.next", "Go to Next Problem";
     ProblemPrev => "problem.prev", "Go to Previous Problem";
     PanelProblems => "panel.problems", "View: Show Problems";
@@ -371,6 +376,12 @@ impl Keymap {
             (e, "ctrl+x", EditCut),
             (e, "ctrl+v", EditPaste),
             (e, "ctrl+a", EditSelectAll),
+            (g, "ctrl+f", FindOpen),
+            (g, "ctrl+h", FindReplace),
+            (g, "f3", FindNext),
+            (g, "shift+f3", FindPrev),
+            (g, "ctrl+shift+f", SearchWorkspace),
+            (g, "alt+f", SearchWorkspace),
             (g, "f8", ProblemNext),
             (g, "shift+f8", ProblemPrev),
             (g, "ctrl+shift+m", PanelProblems),

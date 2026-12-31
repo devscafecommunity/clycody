@@ -138,6 +138,7 @@ tokens, so they match every theme, including the colour-vision ones.
 | `editor.dim` | Line numbers, hints and other secondary text |
 | `editor.lineNumber.active` | Line number of the cursor line |
 | `editor.selection` | Selected text (usually only a background) |
+| `editor.findMatch` | Matches of the find bar, except the selected one |
 | `editor.foldMarker` | The … after a folded line |
 | `tabBar` | Tab strip background and chrome |
 | `tab.active` | Active tab of an unfocused group |

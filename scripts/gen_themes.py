@@ -15,6 +15,7 @@ TEMPLATE = {
     "editor.dim": "$dim",
     "editor.lineNumber.active": "$fgBright",
     "editor.selection": {"bg": "$selection"},
+    "editor.findMatch": {"fg": "$bg", "bg": "$match"},
     "editor.foldMarker": {"fg": "$fgBright", "bg": "$bg3"},
     "tabBar": {"fg": "$dim", "bg": "$bg2"},
     "tab.active": {"fg": "$fg", "bg": "$bg3"},

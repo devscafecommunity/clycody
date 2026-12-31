@@ -1,6 +1,6 @@
 //! Rendering: draws a prepared [`App`] into a ratatui frame.
 
-use clycody_core::{DocId, DocumentBuffer};
+use clycody_core::{CharRange, DocId, DocumentBuffer};
 use clycody_layout::palette::Mode;
 use clycody_layout::tree::Axis;
 use clycody_layout::{DockSide, PaneLayout, Rect, TabSlot};
@@ -13,6 +13,7 @@ use unicode_width::UnicodeWidthStr;
 use crate::app::{App, Diag, Focus, PaletteAction, PaletteState};
 use crate::arrange::Border;
 use crate::editor::{self, View};
+use crate::find::{COUNT_WIDTH as FIND_COUNT, Field, Find};
 use crate::nav::{Hover, Panel, Place};
 use crate::prompt::Prompt;
 use crate::theme::{self, DrawnIcon};
@@ -356,8 +357,61 @@ fn put_icon(
     put(buf, x, y, max_x, &icon.text, style)
 }
 
+/// The find bar above the text.
+fn draw_find(buf: &mut Buffer, f: &Find) {
+    let rect = f.rect;
+    let base = theme::overlay();
+    fill(buf, rect, " ", base);
+    let o = f.options;
+    let mut x = rect.right();
+    for (label, on) in [(" .* ", o.regex), (" W ", o.word), (" Aa ", o.case)] {
+        x = x.saturating_sub(label.width() as u16).max(rect.x);
+        let style = if on {
+            theme::list_selected(true)
+        } else {
+            theme::dim().bg(theme::overlay_bg())
+        };
+        put(buf, x, rect.y, rect.right(), label, style);
+    }
+    let (count, style) = match (&f.error, f.current, f.matches.len()) {
+        (Some(e), ..) => (e.clone(), theme::severity(clycody_lsp::Severity::Error)),
+        (_, _, 0) if f.query.text().is_empty() => (String::new(), theme::dim()),
+        (_, _, 0) => ("No matches".into(), theme::dim()),
+        (_, Some(i), n) => (format!("{} of {n}", i + 1), theme::dim()),
+        (_, None, n) => (format!("{n} matches"), theme::dim()),
+    };
+    let field = f.field_rect();
+    let x = field.right() + 1;
+    put(
+        buf,
+        x,
+        rect.y,
+        x + FIND_COUNT,
+        &count,
+        style.bg(theme::overlay_bg()),
+    );
+    put(buf, rect.x + 1, rect.y, field.x, "Find", base);
+    let mut rows = vec![(&f.query, rect.y)];
+    if rect.h > 1 {
+        put(buf, rect.x + 1, rect.y + 1, field.x, "Replace", base);
+        let hint = "Enter one · Alt+Enter all";
+        let dim = theme::dim().bg(theme::overlay_bg());
+        put(buf, x, rect.y + 1, rect.right(), hint, dim);
+        rows.push((&f.replacement, rect.y + 1));
+    }
+    for (input, y) in rows {
+        let area = Rect::new(field.x, y, field.w, 1);
+        fill(buf, area, " ", theme::search_box());
+        let (text, _) = input.window(field.w as usize);
+        put(buf, area.x, y, area.right(), text, theme::search_box());
+    }
+}
+
 fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     let body = pl.body;
+    if pl.focused && !app.find.rect.is_empty() {
+        draw_find(buf, &app.find);
+    }
     fill(buf, body, " ", theme::text());
     let Some(tab) = app.ws.pane(pl.pane).and_then(|p| p.active_tab()) else {
         draw_welcome(buf, body);
@@ -404,7 +458,18 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         }
     }
     let diags = app.diagnostics.get(&doc).map_or(&[][..], Vec::as_slice);
-    let hl = Highlights { runs: &runs, diags };
+    let shown = lines.first().zip(lines.last()).map(|(first, last)| {
+        text.line_to_char(*first)..text.line_to_char(*last) + text.line_len(*last)
+    });
+    let found = match shown {
+        Some(chars) if pl.focused && app.find.open => app.find.visible(chars),
+        _ => &[],
+    };
+    let hl = Highlights {
+        runs: &runs,
+        diags,
+        found,
+    };
     for (row, &line) in lines.iter().enumerate() {
         let y = body.y + row as u16;
         let nr = format!("{:>w$}   ", line + 1, w = gutter.saturating_sub(3) as usize);
@@ -573,9 +638,16 @@ fn visible_lines(
 struct Highlights<'a> {
     runs: &'a [(usize, Vec<Option<clycody_syntax::Highlight>>)],
     diags: &'a [crate::app::Diag],
+    /// Find matches on screen.
+    found: &'a [CharRange],
 }
 
 impl Highlights<'_> {
+    fn is_found(&self, pos: usize) -> bool {
+        let i = self.found.partition_point(|m| m.end <= pos);
+        self.found.get(i).is_some_and(|m| m.start <= pos)
+    }
+
     fn style(&self, pos: usize) -> Style {
         let base = self
             .runs
@@ -624,6 +696,8 @@ fn draw_line(
         let style = hl.style(start + i);
         let style = if !sel.is_empty() && (sel.start..sel.end).contains(&(start + i)) {
             style.patch(theme::selection())
+        } else if hl.is_found(start + i) {
+            style.patch(theme::find_match())
         } else {
             style
         };
@@ -955,7 +1029,17 @@ fn draw_place(buf: &mut Buffer, app: &App, line: Rect, base: Style, p: &Place) {
     let dim = theme::dim().patch(bg_of(base));
     let loc = format!("{}:{}:{}  ", app.relative(&p.path), p.line + 1, p.col + 1);
     let x = put(buf, line.x + 1, line.y, line.right(), &loc, dim);
-    put(buf, x, line.y, line.right(), &p.text, base);
+    let bytes = |chars: usize| {
+        p.text
+            .char_indices()
+            .nth(chars)
+            .map_or(p.text.len(), |(i, _)| i)
+    };
+    let (from, to) = (bytes(p.mark.start), bytes(p.mark.end));
+    let marked = theme::matched().patch(bg_of(base));
+    let x = put(buf, x, line.y, line.right(), &p.text[..from], base);
+    let x = put(buf, x, line.y, line.right(), &p.text[from..to], marked);
+    put(buf, x, line.y, line.right(), &p.text[to..], base);
 }
 
 fn draw_hover(buf: &mut Buffer, h: &Hover) {
@@ -1271,6 +1355,16 @@ pub fn cursor_position(app: &App) -> Option<(u16, u16)> {
     }
     if app.focus != Focus::Editor {
         return None;
+    }
+    if app.find_has_keys() {
+        let f = &app.find;
+        let field = f.field_rect();
+        let (input, y) = match f.field {
+            Field::Query => (&f.query, field.y),
+            Field::Replace => (&f.replacement, field.y + 1),
+        };
+        let (_, col) = input.window(field.w as usize);
+        return (!field.is_empty()).then_some((field.x + col as u16, y));
     }
     let (pane, tab, doc) = app.active_editor()?;
     let pl = app.frame.pane(pane)?;
