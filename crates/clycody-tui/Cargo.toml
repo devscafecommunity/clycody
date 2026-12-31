@@ -12,6 +12,7 @@ authors.workspace = true
 clycody-core.workspace = true
 clycody-config.workspace = true
 ropey.workspace = true
+pulldown-cmark.workspace = true
 clycody-layout.workspace = true
 clycody-syntax.workspace = true
 clycody-lsp.workspace = true

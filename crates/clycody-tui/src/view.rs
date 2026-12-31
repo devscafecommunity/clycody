@@ -116,6 +116,10 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         draw_welcome(buf, body);
         return;
     };
+    if app.preview_doc(tab.id).is_some() {
+        draw_preview(buf, app, tab.id, body);
+        return;
+    }
     let Some(doc) = app.doc_of(tab.id) else {
         return;
     };
@@ -202,6 +206,36 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             if x < body.right() as usize {
                 put(buf, x as u16, y, body.right(), "⋯", theme::fold_marker());
             }
+        }
+    }
+}
+
+fn draw_preview(buf: &mut Buffer, app: &App, tab: clycody_layout::TabId, body: Rect) {
+    let Some(p) = app.previews.get(&tab) else {
+        return;
+    };
+    let Some(r) = p.rendered() else {
+        return;
+    };
+    for (row, line) in r
+        .lines
+        .iter()
+        .skip(p.scroll)
+        .take(body.h as usize)
+        .enumerate()
+    {
+        let y = body.y + row as u16;
+        if let Some(fill_style) = line.fill {
+            fill(
+                buf,
+                Rect::new(body.x + 1, y, body.w.saturating_sub(2), 1),
+                " ",
+                fill_style,
+            );
+        }
+        let mut x = body.x + 1;
+        for (text, style) in &line.spans {
+            x = put(buf, x, y, body.right().saturating_sub(1), text, *style);
         }
     }
 }

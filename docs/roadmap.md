@@ -1,7 +1,7 @@
 # Roadmap
 
-Scope discipline: no debugger, Markdown preview, 3-way merge or git graph before the agent phase
-ships. Each item below is meant to land as one focused PR against `main` (see
+Scope discipline: no debugger, 3-way merge or git graph before the agent phase ships. (The
+Markdown preview was pulled in early because the docs and agent output are Markdown.) Each item below is meant to land as one focused PR against `main` (see
 [development.md](development.md) for the workflow and the quality gate).
 
 ## Phase 0: Scaffold ✅
@@ -40,6 +40,7 @@ Also planned for Phase 2:
 - [ ] Full command palette (`>`, `@`, `:`)
 - [ ] Session snapshot + WAL recovery
 - [ ] `vim-lite` preset
+- [x] Markdown preview: beside (`Alt+V`, follows the editor) or in place, `--read` reader mode, clickable links (`clycody-tui/src/markdown.rs`, `preview.rs`)
 - [ ] New file / rename / delete from the explorer and the palette (today only existing files can be opened)
 - [ ] Find / replace in file (`Ctrl+F` / `Ctrl+H`) and workspace search (results in the bottom dock)
 - [ ] Integrated terminal tab in the bottom dock (PTY)
@@ -66,6 +67,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Undo/redo + tree-sitter | full re-parse after undo/redo (79 ms on a 9k-line file) | expose undo/redo edits from `DocumentBuffer` and feed them to `Syntax::edit` |
 | LSP sync | full text on every debounced change (120 ms) | incremental sync (Phase 2 item 2) |
 | Folding | undo/redo that changes the line count unfolds the document (undo does not report where lines moved); runs of line comments and imports do not fold | expose undo edits (see the first row) |
+| Markdown preview | re-renders the whole document on each change (fine for docs, slow for huge files); no images, math is shown as code, HTML as raw text; no Markdown highlighting in the editor (no grammar compiled in) | incremental rendering; a markdown tree-sitter grammar |
 | Completion | snippets are inserted as plain text (placeholders dropped, no tab stops); no documentation side panel; commit characters ignored | snippet sessions; `completionItem/resolve` |
 | LSP servers | `[lsp.*]` command changes need a restart | restart the affected server and re-open its documents |
 | Multiple views of one doc | other views' cursors shift with each edit, but their scroll does not | map scroll anchors through edits |

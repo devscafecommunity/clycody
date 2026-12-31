@@ -18,10 +18,12 @@ clycody — CLI code IDE
 
 Usage:
   clycody [PATH]      Open a folder (default: .) or a file
+  clycody --read FILE Read a Markdown file rendered (Alt+Shift+V shows the source)
 
 Options:
   --config FILE       Use FILE instead of the user config
   --set KEY=VALUE     Override a setting, e.g. --set editor.tab_size=2 (repeatable)
+  -r, --read          Open PATH (a Markdown file) in the rendered reader
   -h, --help          Show this help
   -V, --version       Show the version
 
@@ -41,6 +43,7 @@ struct OpenArgs {
     path: Option<PathBuf>,
     config: Option<PathBuf>,
     set: Vec<String>,
+    read: bool,
 }
 
 fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
@@ -53,6 +56,7 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Command, String>
             "-V" | "--version" => return Ok(Command::Version),
             "--config" => open.config = Some(value()?.into()),
             "--set" => open.set.push(value()?),
+            "-r" | "--read" => open.read = true,
             s if s.starts_with('-') && s != "-" => return Err(format!("unknown option `{s}`")),
             s => {
                 if open.path.replace(PathBuf::from(s)).is_some() {
@@ -145,11 +149,22 @@ fn main() -> ExitCode {
     };
     let mut app = clycody_tui::App::new(&root);
     app.configure(watcher.sources().load());
-    if let Some(f) = file {
-        if let Err(e) = app.open_path(&f) {
-            eprintln!("clycody: {e}");
-            return ExitCode::from(1);
+    match (file, args.read) {
+        (Some(f), read) => {
+            if let Err(e) = app.open_path(&f) {
+                eprintln!("clycody: {e}");
+                return ExitCode::from(1);
+            }
+            if read && !app.read_mode() {
+                eprintln!("clycody: --read needs a Markdown file");
+                return ExitCode::from(2);
+            }
         }
+        (None, true) => {
+            eprintln!("clycody: --read needs a Markdown file");
+            return ExitCode::from(2);
+        }
+        (None, false) => {}
     }
     match clycody_tui::run(app, watcher) {
         Ok(()) => ExitCode::SUCCESS,
@@ -175,6 +190,7 @@ mod tests {
             path: Some("src".into()),
             config: Some("c.toml".into()),
             set: vec!["a=1".into(), "b=2".into()],
+            read: false,
         };
         assert_eq!(
             args(&["--set", "a=1", "src", "--config", "c.toml", "--set", "b=2"]),
@@ -185,6 +201,10 @@ mod tests {
         assert_eq!(args(&["x", "--version"]), Ok(Command::Version));
         assert!(args(&["--nope"]).is_err());
         assert!(args(&["a", "b"]).is_err());
+        let Ok(Command::Open(o)) = args(&["-r", "README.md"]) else {
+            panic!("expected open");
+        };
+        assert!(o.read && o.path.as_deref() == Some(Path::new("README.md")));
     }
 
     #[test]
