@@ -51,11 +51,41 @@ fn initialize_params(root: &Path) -> Value {
                 "publishDiagnostics": { "versionSupport": true, "relatedInformation": false },
                 "definition": { "linkSupport": false },
                 "references": {},
-                "hover": { "contentFormat": ["plaintext"] }
+                "hover": { "contentFormat": ["plaintext"] },
+                "completion": {
+                    "completionItem": {
+                        "snippetSupport": false,
+                        "labelDetailsSupport": true,
+                        "insertReplaceSupport": true,
+                        "documentationFormat": ["plaintext"]
+                    },
+                    "contextSupport": true
+                }
             },
             "workspace": { "configuration": true, "workspaceFolders": true }
         }
     })
+}
+
+/// Single-char completion triggers, or `None` if the server cannot complete.
+fn completion_triggers(caps: &Value) -> Option<Vec<char>> {
+    let provider = &caps["completionProvider"];
+    if matches!(provider, Value::Null | Value::Bool(false)) {
+        return None;
+    }
+    let triggers = provider["triggerCharacters"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    Some(
+        triggers
+            .iter()
+            .filter_map(|t| {
+                let mut chars = t.as_str()?.chars();
+                let c = chars.next()?;
+                chars.next().is_none().then_some(c)
+            })
+            .collect(),
+    )
 }
 
 fn notification(method: &str, params: Value) -> Value {
@@ -263,7 +293,8 @@ async fn drive<W: AsyncWrite + Unpin>(
                         break;
                     }
                     ready = true;
-                    emit(LspEvent::Ready { language_id: language_id.clone(), server: name, encoding: session.encoding });
+                    let completion_triggers = completion_triggers(caps);
+                    emit(LspEvent::Ready { language_id: language_id.clone(), server: name, encoding: session.encoding, completion_triggers });
                     while let Some(cmd) = queued.pop_front() {
                         if session.forward(&mut writer, &cmd, &emit).await.is_err() {
                             break;
@@ -362,7 +393,7 @@ mod tests {
                         "utf-32"
                     );
                     let resp = json!({"jsonrpc":"2.0","id":msg["id"],"result":{
-                        "capabilities":{"positionEncoding":"utf-32","referencesProvider":true},"serverInfo":{"name":"fake-ls"}}});
+                        "capabilities":{"positionEncoding":"utf-32","referencesProvider":true,"completionProvider":{"triggerCharacters":[".","::",":"]}},"serverInfo":{"name":"fake-ls"}}});
                     write_message(&mut w, &resp).await.unwrap();
                     let req = json!({"jsonrpc":"2.0","id":"cfg","method":"workspace/configuration","params":{"items":[{},{}]}});
                     write_message(&mut w, &req).await.unwrap();
@@ -486,7 +517,8 @@ mod tests {
             LspEvent::Ready {
                 language_id: "rust".into(),
                 server: "fake-ls".into(),
-                encoding: PositionEncoding::Utf32
+                encoding: PositionEncoding::Utf32,
+                completion_triggers: Some(vec!['.', ':']),
             }
         );
         assert!(

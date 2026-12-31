@@ -618,6 +618,7 @@ fn lsp_sync_and_diagnostics() {
         language_id: "rust".into(),
         server: "fake-analyzer".into(),
         encoding: PositionEncoding::Utf16,
+        completion_triggers: None,
     });
     a.handle_lsp(LspEvent::Diagnostics {
         path: path.clone(),
@@ -1096,4 +1097,257 @@ fn ctrl_click_goes_to_the_definition() {
         &a.io_out[..],
         [r] if matches!(&r.cmd, clycody_lsp::LspCommand::Request(q) if q.col == 5)
     ));
+}
+
+fn completion_ready(a: &mut App, triggers: Option<Vec<char>>) {
+    a.handle_lsp(clycody_lsp::LspEvent::Ready {
+        language_id: "rust".into(),
+        server: "fake-analyzer".into(),
+        encoding: clycody_lsp::PositionEncoding::Utf16,
+        completion_triggers: triggers,
+    });
+}
+
+fn completion_reply(
+    items: Vec<clycody_lsp::CompletionItem>,
+    incomplete: bool,
+) -> Result<clycody_lsp::Reply, String> {
+    Ok(clycody_lsp::Reply::Completion {
+        items,
+        incomplete,
+        encoding: clycody_lsp::PositionEncoding::Utf16,
+    })
+}
+
+fn suggestion(label: &str, kind: u8, detail: Option<&str>) -> clycody_lsp::CompletionItem {
+    clycody_lsp::CompletionItem {
+        label: label.into(),
+        kind,
+        detail: detail.map(str::to_string),
+        filter_text: label.into(),
+        sort_text: label.into(),
+        insert_text: label.into(),
+        ..Default::default()
+    }
+}
+
+/// The last completion request in `io_out`, if any.
+fn completion_request(a: &mut App) -> Option<clycody_lsp::Request> {
+    let found = a.io_out.iter().rev().find_map(|r| match &r.cmd {
+        clycody_lsp::LspCommand::Request(req)
+            if matches!(req.kind, clycody_lsp::RequestKind::Completion { .. }) =>
+        {
+            Some(req.clone())
+        }
+        _ => None,
+    });
+    a.io_out.clear();
+    found
+}
+
+#[test]
+fn completion_popup_filters_and_inserts() {
+    use clycody_lsp::{Position, Range, RequestKind};
+    let (mut a, d) = app("complete");
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    completion_ready(&mut a, Some(vec!['.', ':']));
+    key(&mut a, "ctrl+end");
+    a.io_out.clear();
+
+    // The first char of a word asks; later ones only filter.
+    typ(&mut a, "p");
+    let req = completion_request(&mut a).expect("asked on the first char");
+    assert_eq!(req.kind, RequestKind::Completion { trigger: None });
+    assert_eq!((req.line, req.col), (3, 1));
+    typ(&mut a, "r");
+    assert!(completion_request(&mut a).is_none());
+    assert!(a.completion.is_some(), "waiting for the answer");
+
+    let mut println = suggestion("println!", 15, Some("macro"));
+    println.range = Some(Range {
+        start: Position {
+            line: 3,
+            character: 0,
+        },
+        end: Position {
+            line: 3,
+            character: 1,
+        },
+    });
+    println.additional_edits = vec![(Range::default(), "use std::fmt;\n".into())];
+    let items = vec![
+        suggestion("print!", 15, None),
+        println,
+        suggestion("proc_macro", 9, Some("crate proc_macro")),
+        suggestion("Vec", 22, Some("struct Vec<T>")),
+    ];
+    answer(&mut a, req.id, completion_reply(items, false));
+    let c = a.completion.as_ref().unwrap();
+    assert_eq!(c.shown.len(), 3, "Vec does not match \"pr\"");
+    let s = screen(&mut a);
+    let popup: Vec<&String> = s.iter().filter(|l| l.contains("proc_macro")).collect();
+    assert_eq!(popup.len(), 1, "{s:#?}");
+    assert!(
+        popup[0].contains("mod") && popup[0].contains("crate proc_macro"),
+        "{}",
+        popup[0]
+    );
+    // Directly below the word, label aligned with it.
+    let rect = a.completion.as_ref().unwrap().rect;
+    let body = a.frame.panes[0].body;
+    assert_eq!(rect.y, body.y + 4);
+    let gutter = crate::editor::gutter_width(5);
+    let label_x = rect.x + 1 + crate::completion::TAG_WIDTH as u16;
+    assert_eq!(
+        label_x,
+        body.x + gutter,
+        "label column starts where the word does"
+    );
+    assert!(
+        s[(rect.y + 1) as usize]
+            .chars()
+            .skip(label_x as usize)
+            .collect::<String>()
+            .starts_with("print!")
+    );
+
+    // Up/Down wrap; typing re-filters and resets the selection.
+    key(&mut a, "up");
+    assert_eq!(a.completion.as_ref().unwrap().selected, 2);
+    key(&mut a, "down");
+    key(&mut a, "down");
+    assert_eq!(a.completion.as_ref().unwrap().selected, 1);
+    typ(&mut a, "i");
+    let c = a.completion.as_ref().unwrap();
+    assert_eq!((c.shown.len(), c.selected), (2, 0));
+    key(&mut a, "down");
+    key(&mut a, "enter");
+    assert!(a.completion.is_none());
+    assert_eq!(
+        active_text(&a),
+        "use std::fmt;\nfn main() {\n    println!(\"hi\");\n}\nprintln!"
+    );
+    assert_eq!(
+        cursor(&a),
+        active_text(&a).chars().count(),
+        "cursor after the inserted text"
+    );
+    // One undo removes the whole completion.
+    key(&mut a, "ctrl+z");
+    assert_eq!(
+        active_text(&a),
+        "fn main() {\n    println!(\"hi\");\n}\npri"
+    );
+
+    // A trigger character asks with the trigger; a non-word char closes.
+    a.io_out.clear();
+    typ(&mut a, ".");
+    let req = completion_request(&mut a).expect("asked on '.'");
+    assert_eq!(req.kind, RequestKind::Completion { trigger: Some('.') });
+    answer(
+        &mut a,
+        req.id,
+        completion_reply(vec![suggestion("len", 2, None)], false),
+    );
+    assert!(a.completion.is_some());
+    typ(&mut a, "(");
+    assert!(a.completion.is_none(), "'(' is not part of a word");
+
+    // Esc closes; Enter then types a newline as usual.
+    key(&mut a, "ctrl+space");
+    let req = completion_request(&mut a).expect("Ctrl+Space asks");
+    answer(
+        &mut a,
+        req.id,
+        completion_reply(vec![suggestion("abc", 6, None)], false),
+    );
+    assert!(a.completion.is_some(), "empty word shows everything");
+    key(&mut a, "esc");
+    assert!(a.completion.is_none());
+
+    // Mouse: clicking a row inserts it.
+    key(&mut a, "ctrl+space");
+    let req = completion_request(&mut a).unwrap();
+    answer(
+        &mut a,
+        req.id,
+        completion_reply(
+            vec![suggestion("first", 6, None), suggestion("second", 6, None)],
+            false,
+        ),
+    );
+    screen(&mut a);
+    let rect = a.completion.as_ref().unwrap().rect;
+    click(&mut a, rect.x + 8, rect.y + 2);
+    assert!(
+        active_text(&a).ends_with("pri.(second"),
+        "{}",
+        active_text(&a)
+    );
+
+    // Answers for an old session are ignored; empty manual answers say so.
+    key(&mut a, "ctrl+space");
+    let old = completion_request(&mut a).unwrap();
+    key(&mut a, "esc");
+    answer(
+        &mut a,
+        old.id,
+        completion_reply(vec![suggestion("zzz", 6, None)], false),
+    );
+    assert!(a.completion.is_none());
+    key(&mut a, "ctrl+space");
+    let req = completion_request(&mut a).unwrap();
+    answer(&mut a, req.id, completion_reply(vec![], false));
+    assert!(a.completion.is_none());
+    assert!(a.status.as_ref().unwrap().text.contains("No suggestions"));
+}
+
+#[test]
+fn completion_respects_config_and_server() {
+    let (mut a, d) = app("complete-cfg");
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    key(&mut a, "ctrl+end");
+    // Server not ready yet: nothing is asked while typing.
+    typ(&mut a, "a");
+    assert!(completion_request(&mut a).is_none());
+    // A server without completion support.
+    completion_ready(&mut a, None);
+    typ(&mut a, " b");
+    assert!(completion_request(&mut a).is_none());
+    key(&mut a, "ctrl+space");
+    assert!(completion_request(&mut a).is_none());
+    assert!(
+        a.status
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("does not complete")
+    );
+    // Auto-complete off: only Ctrl+Space asks.
+    completion_ready(&mut a, Some(vec!['.']));
+    a.cfg.auto_complete = false;
+    typ(&mut a, " c.");
+    assert!(completion_request(&mut a).is_none());
+    key(&mut a, "ctrl+space");
+    assert!(completion_request(&mut a).is_some());
+    // Incomplete lists are asked again as the word grows.
+    a.cfg.auto_complete = true;
+    typ(&mut a, " x");
+    let req = completion_request(&mut a).unwrap();
+    answer(
+        &mut a,
+        req.id,
+        completion_reply(
+            vec![suggestion("xa", 6, None), suggestion("xyz", 6, None)],
+            true,
+        ),
+    );
+    typ(&mut a, "y");
+    let again = completion_request(&mut a).expect("incomplete list asks again");
+    assert_ne!(again.id, req.id);
+    let c = a.completion.as_ref().unwrap();
+    assert_eq!(c.shown.len(), 1, "the old list stays filtered meanwhile");
+    // Leaving the word closes the popup.
+    key(&mut a, "home");
+    assert!(a.completion.is_none());
 }

@@ -22,8 +22,8 @@ Cargo workspace, crate boundaries, design docs, CI. (#1)
 Suggested order. Earlier items unblock later ones.
 
 1. ✅ **Config layering + hot reload**: see [config.md](config.md). Lives in `clycody-config`.
-2. ✅ **Go to definition, references, hover**: requests in `clycody-lsp/src/requests.rs`, UI in `clycody-tui/src/nav.rs`.
-   - Next: **completion** (popup overlay like the hover one; a new `RequestKind`) and incremental `didChange` (ranges in the negotiated position encoding).
+2. ✅ **Go to definition, references, hover, completion**: requests in `clycody-lsp/src/requests.rs`, UI in `clycody-tui/src/nav.rs` and `clycody-tui/src/completion.rs`.
+   - Next: incremental `didChange` (ranges in the negotiated position encoding), signature help, and documentation for the selected suggestion (`completionItem/resolve`).
 3. **Folding (AST + indent)**: `FoldState` and its projection already exist in `clycody-core/src/fold.rs`.
    - Produce `FoldRegion`s from tree-sitter (block nodes per language) with an indent fallback.
    - Render via `FoldState::visible_lines`, add a fold gutter `HitTarget`, and add fold actions plus the `editor.fold_mode` config.
@@ -35,7 +35,7 @@ Also planned for Phase 2:
 
 - [x] Unified diagnostics panel (#6)
 - [x] Go to definition / references, hover, go back (`Alt+-`)
-- [ ] Completion
+- [x] Completion: popup while typing or with `Ctrl+Space`, fuzzy filtering, server trigger characters, auto-imports (`additionalTextEdits`), `editor.auto_complete`
 - [ ] Folding (AST + indent)
 - [x] Config layering + hot reload, keymap overrides
 - [ ] Full command palette (`>`, `@`, `:`)
@@ -66,6 +66,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 |---|---|---|
 | Undo/redo + tree-sitter | full re-parse after undo/redo (79 ms on a 9k-line file) | expose undo/redo edits from `DocumentBuffer` and feed them to `Syntax::edit` |
 | LSP sync | full text on every debounced change (120 ms) | incremental sync (Phase 2 item 2) |
+| Completion | snippets are inserted as plain text (placeholders dropped, no tab stops); no documentation side panel; commit characters ignored | snippet sessions; `completionItem/resolve` |
 | LSP servers | `[lsp.*]` command changes need a restart | restart the affected server and re-open its documents |
 | Multiple views of one doc | other views' cursors shift with each edit, but their scroll does not | map scroll anchors through edits |
 | Explorer | no file operations, no file watching | Phase 2 + a debounced watcher |

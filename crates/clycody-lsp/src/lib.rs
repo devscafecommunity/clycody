@@ -20,7 +20,9 @@ pub mod transport;
 use std::path::{Path, PathBuf};
 
 pub use manager::LspManager;
-pub use requests::{Location, Reply, Request, RequestKind};
+pub use requests::{
+    CompletionItem, Location, MAX_COMPLETIONS, Reply, Request, RequestKind, completion_kind_tag,
+};
 
 /// How `Position::character` counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -139,6 +141,9 @@ pub enum LspEvent {
         server: String,
         /// Negotiated position encoding.
         encoding: PositionEncoding,
+        /// Characters that should open completion (e.g. `.`), if the
+        /// server completes at all.
+        completion_triggers: Option<Vec<char>>,
     },
     /// Diagnostics for one file (replaces earlier ones).
     Diagnostics {

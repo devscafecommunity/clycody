@@ -55,6 +55,9 @@ pub fn draw(buf: &mut Buffer, app: &App) {
     if let Some(h) = &app.hover {
         draw_hover(buf, h);
     }
+    if let Some(c) = &app.completion {
+        draw_completion(buf, c);
+    }
     if let Some(p) = &app.palette {
         draw_palette(buf, p);
     }
@@ -440,6 +443,65 @@ fn draw_hover(buf: &mut Buffer, h: &Hover) {
     for (more, y, sym) in [
         (h.scroll > 0, rect.y, "▲"),
         (end < h.lines.len(), rect.bottom() - 1, "▼"),
+    ] {
+        if more {
+            put(buf, max_x - 1, y, max_x, sym, theme::border_active());
+        }
+    }
+}
+
+fn draw_completion(buf: &mut Buffer, c: &crate::completion::Completion) {
+    let rect = c.rect;
+    if rect.w < 3 || rect.h < 3 || c.shown.is_empty() {
+        return;
+    }
+    fill(buf, rect, " ", theme::overlay());
+    Block::bordered()
+        .style(theme::overlay())
+        .border_style(theme::border_active())
+        .render(r(rect), buf);
+    let max_x = rect.right() - 1;
+    let rows = rect.h as usize - 2;
+    for (i, row) in (c.scroll..c.shown.len()).take(rows).enumerate() {
+        let y = rect.y + 1 + i as u16;
+        let Some(item) = c.item(row) else { break };
+        let base = if row == c.selected {
+            theme::list_selected(true)
+        } else {
+            theme::overlay()
+        };
+        fill(buf, Rect::new(rect.x + 1, y, rect.w - 2, 1), " ", base);
+        let tag = clycody_lsp::completion_kind_tag(item.kind);
+        put(
+            buf,
+            rect.x + 1,
+            y,
+            max_x,
+            tag,
+            theme::dim().patch(bg_of(base)),
+        );
+        let detail = item.detail.as_deref().map(|d| truncate(d, 40));
+        let detail_w = detail.as_deref().map_or(0, |d| d.width() as u16 + 2);
+        let label_max = max_x.saturating_sub(detail_w).max(rect.x + 1);
+        let mut x = rect.x + 1 + crate::completion::TAG_WIDTH as u16;
+        let positions = &c.shown[row].1;
+        for (j, ch) in item.label.chars().enumerate() {
+            let style = if positions.contains(&j) {
+                theme::matched().bg(base.bg.unwrap_or_default())
+            } else {
+                base
+            };
+            x = put(buf, x, y, label_max, &ch.to_string(), style);
+        }
+        if let Some(d) = detail {
+            let dx = max_x.saturating_sub(d.width() as u16 + 1).max(x + 1);
+            put(buf, dx, y, max_x, &d, theme::dim().patch(bg_of(base)));
+        }
+    }
+    let end = c.scroll + rows;
+    for (more, y, sym) in [
+        (c.scroll > 0, rect.y, "▲"),
+        (end < c.shown.len(), rect.bottom() - 1, "▼"),
     ] {
         if more {
             put(buf, max_x - 1, y, max_x, sym, theme::border_active());

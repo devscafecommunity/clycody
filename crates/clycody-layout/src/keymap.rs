@@ -276,6 +276,7 @@ actions! {
     LspGotoDef => "lsp.goto_def", "Go to Definition";
     LspRefs => "lsp.refs", "Find All References";
     LspHover => "lsp.hover", "Show Type and Documentation";
+    LspComplete => "lsp.complete", "Trigger Suggestions";
     NavBack => "nav.back", "Go Back";
 }
 
@@ -338,6 +339,7 @@ impl Keymap {
             (e, "f12", LspGotoDef),
             (e, "shift+f12", LspRefs),
             (e, "alt+i", LspHover),
+            (e, "ctrl+space", LspComplete),
             (g, "alt+-", NavBack),
             (e, "ctrl+shift+k", EditDeleteLine),
             (Scope::Explorer, "ctrl+e", FocusEditor),

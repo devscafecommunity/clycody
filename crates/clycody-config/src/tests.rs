@@ -70,6 +70,7 @@ fn later_layers_win_field_by_field() {
     assert!(l.errors.is_empty(), "{:?}", l.errors);
     let e = &l.config.editor;
     assert_eq!((e.tab_size, e.scroll_lines, e.scroll_off), (3, 7, 1));
+    assert!(e.auto_complete, "default");
     assert!(!e.insert_spaces);
     assert_eq!(l.config.layout.left_dock_width, 40);
 }

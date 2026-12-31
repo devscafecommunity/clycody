@@ -34,6 +34,8 @@ pub struct EditorSettings {
     pub scroll_off: usize,
     /// Lines scrolled per wheel notch.
     pub scroll_lines: usize,
+    /// Open completion while typing (else only with `Ctrl+Space`).
+    pub auto_complete: bool,
 }
 
 impl Default for EditorSettings {
@@ -43,6 +45,7 @@ impl Default for EditorSettings {
             insert_spaces: true,
             scroll_off: 3,
             scroll_lines: 3,
+            auto_complete: true,
         }
     }
 }

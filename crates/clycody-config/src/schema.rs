@@ -29,6 +29,7 @@ struct PartialEditor {
     insert_spaces: Option<bool>,
     scroll_off: Option<Bounded<0, 100>>,
     scroll_lines: Option<Bounded<1, 100>>,
+    auto_complete: Option<bool>,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -139,6 +140,7 @@ impl PartialEditor {
         set(&mut out.insert_spaces, self.insert_spaces);
         set(&mut out.scroll_off, self.scroll_off);
         set(&mut out.scroll_lines, self.scroll_lines);
+        set(&mut out.auto_complete, self.auto_complete);
     }
 }
 
