@@ -1,6 +1,7 @@
 //! Per-tab editor view state, display-column math and editor key handling.
 
 use clycody_config::EditorSettings;
+use clycody_core::fold::FoldState;
 use clycody_core::ops::{self, Change};
 use clycody_core::{DocumentBuffer, Selection};
 use clycody_layout::Key;
@@ -21,6 +22,8 @@ pub struct EditorConfig {
     pub scroll_lines: usize,
     /// Open completion while typing.
     pub auto_complete: bool,
+    /// Where fold regions come from.
+    pub fold_mode: clycody_config::FoldMode,
 }
 
 impl Default for EditorConfig {
@@ -42,6 +45,7 @@ impl From<&EditorSettings> for EditorConfig {
             scroll_off: s.scroll_off,
             scroll_lines: s.scroll_lines,
             auto_complete: s.auto_complete,
+            fold_mode: s.fold_mode,
         }
     }
 }
@@ -94,17 +98,30 @@ pub fn col_at_display(line: &str, dcol: usize, tab_width: usize) -> usize {
 
 /// Width of the line-number gutter for a document of `lines` lines.
 pub fn gutter_width(lines: usize) -> u16 {
-    (lines.max(1).ilog10() as u16 + 1).max(3) + 2
+    // Digits, diagnostic dot, fold marker, space.
+    (lines.max(1).ilog10() as u16 + 1).max(3) + 3
 }
 
 /// Adjusts the view's scroll so the cursor is visible in a `w`×`h` text area.
-pub fn reveal(view: &mut View, buf: &DocumentBuffer, w: usize, h: usize, cfg: &EditorConfig) {
+/// Rows are counted in visible lines, skipping those hidden by `folds`.
+pub fn reveal(
+    view: &mut View,
+    buf: &DocumentBuffer,
+    w: usize,
+    h: usize,
+    cfg: &EditorConfig,
+    folds: &FoldState,
+) {
     let (line, col) = buf.char_to_line_col(view.sel.head);
+    let total = buf.len_lines();
     let off = cfg.scroll_off.min(h.saturating_sub(1) / 2);
-    if line < view.scroll_line + off {
-        view.scroll_line = line.saturating_sub(off);
-    } else if h > 0 && line + off >= view.scroll_line + h {
-        view.scroll_line = line + off + 1 - h;
+    let top = folds.step(line, -(off as isize), total);
+    if top < view.scroll_line {
+        view.scroll_line = top;
+    } else if h > 0 {
+        // The highest top line that still shows `off` lines below the cursor.
+        let lowest = folds.step(line, -((h - 1 - off) as isize), total);
+        view.scroll_line = view.scroll_line.max(lowest);
     }
     let dcol = display_col(&buf.line_text(line), col, cfg.tab_width);
     if dcol < view.scroll_col {
@@ -204,8 +221,8 @@ mod tests {
         assert_eq!(col_at_display("a\tb", 3, 4), 2);
         assert_eq!(col_at_display("abc", 99, 4), 3);
         assert_eq!(col_at_display("世界", 2, 4), 1);
-        assert_eq!(gutter_width(5), 5);
-        assert_eq!(gutter_width(12345), 7);
+        assert_eq!(gutter_width(5), 6);
+        assert_eq!(gutter_width(12345), 8);
     }
 
     #[test]
@@ -217,20 +234,20 @@ mod tests {
             sel: Selection::point(b.line_to_char(50)),
             ..Default::default()
         };
-        reveal(&mut v, &b, 10, 20, &cfg);
+        reveal(&mut v, &b, 10, 20, &cfg, &FoldState::default());
         assert_eq!(v.scroll_line, 34);
         v.sel = Selection::point(0);
-        reveal(&mut v, &b, 10, 20, &cfg);
+        reveal(&mut v, &b, 10, 20, &cfg, &FoldState::default());
         assert_eq!(v.scroll_line, 0);
         let wide = buf(&"x".repeat(50));
         let mut v = View {
             sel: Selection::point(40),
             ..Default::default()
         };
-        reveal(&mut v, &wide, 10, 5, &cfg);
+        reveal(&mut v, &wide, 10, 5, &cfg, &FoldState::default());
         assert_eq!(v.scroll_col, 31);
         v.sel = Selection::point(2);
-        reveal(&mut v, &wide, 10, 5, &cfg);
+        reveal(&mut v, &wide, 10, 5, &cfg, &FoldState::default());
         assert_eq!(v.scroll_col, 0);
     }
 

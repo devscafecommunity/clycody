@@ -138,7 +138,7 @@ fn render_shows_chrome() {
         s.iter().any(|l| l.contains("▾ src")),
         "explorer reveals the open file"
     );
-    assert!(s[1].contains("1  fn main() {"));
+    assert!(s[1].contains("1 ▾ fn main() {"), "{}", s[1]);
     assert!(s[2].contains("println!"));
     assert!(s[H as usize - 1].contains("src/main.rs"));
 }
@@ -308,7 +308,7 @@ fn mouse_tabs_editor_and_explorer() {
     assert_eq!(a.ws.active_tab().unwrap().id, first.tab);
 
     // Click into the text: line 2, after the gutter.
-    let gutter = 5;
+    let gutter = 6;
     let x = pl.body.x + gutter + 4;
     click(&mut a, x, pl.body.y + 1);
     assert_eq!(
@@ -529,7 +529,7 @@ fn syntax_highlighting_renders_and_follows_edits() {
         t.backend().buffer()[(x, y)].fg
     };
     let body = a.frame.panes[0].body;
-    let x0 = body.x + 5; // gutter for a short file
+    let x0 = body.x + 6; // gutter for a short file
     let row: String = screen(&mut a)[1]
         .chars()
         .skip(x0 as usize)
@@ -647,7 +647,7 @@ fn lsp_sync_and_diagnostics() {
     .unwrap();
     let buf = t.backend().buffer().clone();
     let body = a.frame.panes[0].body;
-    let cell = &buf[(body.x + 5 + 6, body.y)];
+    let cell = &buf[(body.x + 6 + 6, body.y)];
     assert!(cell.modifier.contains(ratatui::style::Modifier::UNDERLINED));
     assert_eq!(
         cell.underline_color,
@@ -1092,7 +1092,7 @@ fn ctrl_click_goes_to_the_definition() {
     a.io_out.clear();
     let body = a.frame.panes[0].body;
     let ctrl = MouseKind::Down(Button::Left);
-    mouse(&mut a, ctrl, body.x + 5 + 5, body.y, Mods::CTRL);
+    mouse(&mut a, ctrl, body.x + 6 + 5, body.y, Mods::CTRL);
     assert!(matches!(
         &a.io_out[..],
         [r] if matches!(&r.cmd, clycody_lsp::LspCommand::Request(q) if q.col == 5)
@@ -1350,4 +1350,228 @@ fn completion_respects_config_and_server() {
     // Leaving the word closes the popup.
     key(&mut a, "home");
     assert!(a.completion.is_none());
+}
+
+const FOLD_SRC: &str = "fn main() {\n    let v = vec![\n        1,\n    ];\n    if v.is_empty() {\n        println!(\"empty\");\n    }\n}\n\nstruct S {\n    a: i32,\n}\n";
+
+fn fold_app(tag: &str) -> (App, PathBuf) {
+    let (mut a, d) = app(tag);
+    fs::write(d.join("src/fold.rs"), FOLD_SRC).unwrap();
+    a.open_path(&d.join("src/fold.rs")).unwrap();
+    a.prepare(Rect::new(0, 0, W, H));
+    (a, d)
+}
+
+fn line_of_cursor(a: &App) -> usize {
+    let (_, _, doc) = a.active_editor().unwrap();
+    a.docs[&doc].char_to_line_col(cursor(a)).0
+}
+
+/// Text rows of the editor (after the gutter), first `n`.
+fn editor_rows(a: &mut App, n: usize) -> Vec<String> {
+    let s = screen(a);
+    let body = a.frame.panes[0].body;
+    (0..n)
+        .map(|r| {
+            s[body.y as usize + r]
+                .chars()
+                .skip(body.x as usize)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
+        .collect()
+}
+
+#[test]
+fn folding_hides_skips_and_follows_edits() {
+    let (mut a, _) = fold_app("fold");
+    let (_, tab, _) = a.active_editor().unwrap();
+    let regions: Vec<(usize, usize)> = a
+        .folds(tab)
+        .unwrap()
+        .regions()
+        .iter()
+        .map(|r| (r.start_line, r.end_line))
+        .collect();
+    assert_eq!(regions, vec![(0, 6), (1, 2), (4, 5), (9, 10)]);
+    let rows = editor_rows(&mut a, 3);
+    assert!(rows[0].starts_with("  1 ▾ fn main() {"), "{rows:?}");
+    assert!(
+        rows[2].starts_with("  3   "),
+        "no marker on plain lines: {rows:?}"
+    );
+
+    // Fold at the cursor; the closing brace stays, the rest moves up.
+    key(&mut a, "alt+z");
+    let rows = editor_rows(&mut a, 3);
+    assert_eq!(rows[0], "  1 ▸ fn main() { ⋯", "{rows:?}");
+    assert!(rows[1].starts_with("  8   }"), "{rows:?}");
+    assert!(rows[2].starts_with("  9"), "{rows:?}");
+
+    // Up/Down skip the hidden lines and keep the column.
+    key(&mut a, "right");
+    key(&mut a, "down");
+    assert_eq!(line_of_cursor(&a), 7);
+    key(&mut a, "up");
+    assert_eq!(
+        (line_of_cursor(&a), cursor(&a)),
+        (0, 1),
+        "back on the header, same column"
+    );
+
+    // A click below the fold lands on the line shown there.
+    let body = a.frame.panes[0].body;
+    click(&mut a, body.x + 7, body.y + 1);
+    assert_eq!(line_of_cursor(&a), 7);
+
+    // Lines added above move the fold with them.
+    key(&mut a, "ctrl+home");
+    key(&mut a, "enter");
+    let rows = editor_rows(&mut a, 3);
+    assert!(rows[1].starts_with("  2 ▸ fn main() { ⋯"), "{rows:?}");
+    assert!(rows[2].starts_with("  9   }"), "{rows:?}");
+    // Undo changes the line count, so folds open (positions are unknown).
+    key(&mut a, "ctrl+z");
+    assert!(!a.folds(tab).unwrap().any_collapsed());
+
+    // Toggling inside a block folds the innermost one and moves to its header.
+    key(&mut a, "ctrl+home");
+    key(&mut a, "down");
+    key(&mut a, "down");
+    key(&mut a, "down");
+    key(&mut a, "down");
+    key(&mut a, "down"); // line 5, inside `if`
+    key(&mut a, "alt+z");
+    assert_eq!(line_of_cursor(&a), 4);
+    assert!(a.folds(tab).unwrap().is_hidden(5));
+    // The gutter marker toggles it back.
+    let marker = body.x + crate::editor::gutter_width(12) - 2;
+    click(&mut a, marker, body.y + 4);
+    assert!(!a.folds(tab).unwrap().any_collapsed());
+    assert_eq!(line_of_cursor(&a), 4, "the click did not move the cursor");
+
+    // Fold all keeps the cursor visible; moving into hidden text unfolds it.
+    key(&mut a, "alt+shift+f");
+    assert_eq!(line_of_cursor(&a), 0, "moved to the outermost header");
+    let rows = editor_rows(&mut a, 4);
+    assert!(
+        rows[1].starts_with("  8   }") && rows[3].starts_with(" 10 ▸ struct S {"),
+        "{rows:?}"
+    );
+    key(&mut a, "ctrl+end");
+    assert!(!a.folds(tab).unwrap().is_hidden(line_of_cursor(&a)));
+    key(&mut a, "alt+shift+u");
+    assert!(!a.folds(tab).unwrap().any_collapsed());
+
+    // The wheel scrolls visible lines.
+    key(&mut a, "ctrl+home");
+    key(&mut a, "alt+z");
+    a.cfg.scroll_lines = 1;
+    mouse(
+        &mut a,
+        MouseKind::ScrollDown,
+        body.x + 10,
+        body.y + 2,
+        Mods::NONE,
+    );
+    assert_eq!(
+        a.views[&tab].scroll_line, 7,
+        "one wheel notch skips the fold"
+    );
+    mouse(
+        &mut a,
+        MouseKind::ScrollUp,
+        body.x + 10,
+        body.y + 2,
+        Mods::NONE,
+    );
+    assert_eq!(a.views[&tab].scroll_line, 0);
+}
+
+#[test]
+fn fold_modes() {
+    use clycody_config::FoldMode;
+    let (mut a, d) = fold_app("fold-modes");
+    let (_, tab, _) = a.active_editor().unwrap();
+    a.cfg.fold_mode = FoldMode::Off;
+    a.prepare(Rect::new(0, 0, W, H));
+    assert!(a.folds(tab).unwrap().regions().is_empty());
+    assert!(!editor_rows(&mut a, 1)[0].contains('▾'));
+    key(&mut a, "alt+z");
+    assert!(a.status.as_ref().unwrap().text.contains("Nothing to fold"));
+    // Indentation: the closing brace has the header's indent, so it stays out.
+    a.cfg.fold_mode = FoldMode::Indent;
+    a.prepare(Rect::new(0, 0, W, H));
+    let regions: Vec<(usize, usize)> = a
+        .folds(tab)
+        .unwrap()
+        .regions()
+        .iter()
+        .map(|r| (r.start_line, r.end_line))
+        .collect();
+    assert_eq!(regions, vec![(0, 6), (1, 2), (4, 5), (9, 10)]);
+    // Plain text falls back to indentation in auto mode.
+    a.cfg.fold_mode = FoldMode::Auto;
+    fs::write(d.join("notes.txt"), "todo:\n  one\n  two\ndone\n").unwrap();
+    a.open_path(&d.join("notes.txt")).unwrap();
+    a.prepare(Rect::new(0, 0, W, H));
+    let (_, tab, _) = a.active_editor().unwrap();
+    let regions: Vec<(usize, usize)> = a
+        .folds(tab)
+        .unwrap()
+        .regions()
+        .iter()
+        .map(|r| (r.start_line, r.end_line))
+        .collect();
+    assert_eq!(regions, vec![(0, 2)]);
+}
+
+#[test]
+fn large_documents_shift_folds_until_typing_pauses() {
+    let (mut a, d) = app("fold-large");
+    let body: String = (0..2500)
+        .map(|i| format!("    let x{i} = {i};\n"))
+        .collect();
+    fs::write(
+        d.join("src/big.rs"),
+        format!("fn main() {{\n{body}}}\n\nfn tail() {{\n    t();\n}}\n"),
+    )
+    .unwrap();
+    a.open_path(&d.join("src/big.rs")).unwrap();
+    a.prepare(Rect::new(0, 0, W, H));
+    let (_, tab, _) = a.active_editor().unwrap();
+    key(&mut a, "ctrl+end");
+    key(&mut a, "up");
+    key(&mut a, "up");
+    key(&mut a, "up");
+    key(&mut a, "alt+z"); // folds `fn tail` (line 2503)
+    let f = a.folds(tab).unwrap();
+    assert!(f.is_hidden(2504));
+    // Two lines added at the top: the regions move without a recomputation.
+    key(&mut a, "ctrl+home");
+    key(&mut a, "enter");
+    key(&mut a, "enter");
+    let f = a.folds(tab).unwrap();
+    assert!(
+        a.folds.get(&tab).unwrap().stale_since.is_some(),
+        "recomputation waits"
+    );
+    assert!(
+        f.is_hidden(2506) && !f.is_hidden(2504),
+        "{:?}",
+        f.regions().last()
+    );
+    assert!(a.next_deadline().is_some());
+    std::thread::sleep(crate::folding::FOLD_DEBOUNCE);
+    assert!(
+        a.tick(std::time::Instant::now()),
+        "the pause asks for a frame"
+    );
+    a.prepare(Rect::new(0, 0, W, H));
+    assert!(a.folds.get(&tab).unwrap().stale_since.is_none());
+    assert!(
+        a.folds(tab).unwrap().is_hidden(2506),
+        "still collapsed after the recomputation"
+    );
 }
