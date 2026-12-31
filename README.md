@@ -100,6 +100,8 @@ with syntax highlighting, quotes and GitHub alerts (`> [!NOTE]`), links and foot
   the editor's scroll.
 - `Alt+Shift+V` swaps the editor for the preview in the same pane, and back.
 - `cly --read README.md` (or `-r`) opens just the rendered document, full width.
+- Select text by dragging (double-click: word, triple-click: line, `Ctrl+A`: all) and copy it with
+  `Ctrl+C`; `Esc` clears the selection.
 - In the preview, `↑`/`↓`, `PgUp`/`PgDn`, `Space`, `Home`/`End` and the wheel scroll. Click a link:
   `#anchors` jump to the heading, relative files open, URLs open in the browser (or are copied).
 

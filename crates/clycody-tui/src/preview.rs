@@ -25,6 +25,77 @@ pub struct Preview {
     pub cache: Option<(DocVersion, u16, Rendered)>,
     /// When the rendering went out of date (large documents only).
     pub(crate) stale_since: Option<Instant>,
+    /// Selected text: anchor and head as `(rendered line, cell)`.
+    pub sel: Option<((usize, usize), (usize, usize))>,
+    /// A press that has not moved yet: a release there follows a link.
+    pub(crate) pressed: Option<(usize, usize)>,
+}
+
+/// Cell ranges of one line covered by a selection, as `(row, first, end)`.
+pub fn selected_cells(sel: ((usize, usize), (usize, usize)), row: usize) -> Option<(usize, usize)> {
+    let (a, b) = if sel.0 <= sel.1 {
+        (sel.0, sel.1)
+    } else {
+        (sel.1, sel.0)
+    };
+    if row < a.0 || row > b.0 || a == b {
+        return None;
+    }
+    let first = if row == a.0 { a.1 } else { 0 };
+    let end = if row == b.0 { b.1 } else { usize::MAX };
+    (first < end).then_some((first, end))
+}
+
+/// Text of `line` between display cells `first..end`.
+fn cells(line: &str, first: usize, end: usize) -> String {
+    let mut out = String::new();
+    let mut col = 0;
+    for c in line.chars() {
+        let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if col >= first && col < end {
+            out.push(c);
+        }
+        col += w;
+    }
+    out
+}
+
+/// Cells `first..end` of the word around cell `col` of `line`.
+fn word_cells(line: &str, col: usize) -> (usize, usize) {
+    let chars: Vec<(usize, char)> = {
+        let mut at = 0;
+        line.chars()
+            .map(|c| {
+                let x = at;
+                at += unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+                (x, c)
+            })
+            .collect()
+    };
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    let Some(i) = chars.iter().rposition(|(x, _)| *x <= col) else {
+        return (col, col);
+    };
+    if !word(chars[i].1) {
+        return (chars[i].0, chars[i].0 + 1);
+    }
+    let mut a = i;
+    while a > 0 && word(chars[a - 1].1) {
+        a -= 1;
+    }
+    let mut b = i;
+    while b + 1 < chars.len() && word(chars[b + 1].1) {
+        b += 1;
+    }
+    let end = chars.get(b + 1).map_or_else(
+        || {
+            line.chars()
+                .map(|c| unicode_width::UnicodeWidthChar::width(c).unwrap_or(0))
+                .sum()
+        },
+        |(x, _)| *x,
+    );
+    (chars[a].0, end)
 }
 
 impl Preview {
@@ -188,6 +259,10 @@ impl App {
                     && matches!(&p.cache, Some((_, w, _)) if *w == width);
                 let since = *p.stale_since.get_or_insert_with(Instant::now);
                 if !wait || since.elapsed() >= RENDER_DEBOUNCE {
+                    // Another width moves every line: the selection would be wrong.
+                    if p.cache.as_ref().is_some_and(|(_, w, _)| *w != width) {
+                        p.sel = None;
+                    }
                     p.cache = Some((
                         version,
                         width,
@@ -239,6 +314,12 @@ impl App {
     /// Keys on a focused preview: scrolling.
     pub(crate) fn preview_key(&mut self, tab: TabId, key: KeyInput, page: usize) {
         let page = page.max(1) as isize;
+        if key.chord.key == Key::Esc {
+            if let Some(p) = self.previews.get_mut(&tab) {
+                p.sel = None;
+            }
+            return;
+        }
         let n = match key.chord.key {
             Key::Up | Key::Char('k') => -1,
             Key::Down | Key::Char('j') => 1,
@@ -249,6 +330,107 @@ impl App {
             _ => return,
         };
         self.scroll_preview(tab, n);
+    }
+
+    /// Button pressed on a preview at body-relative `(col, row)`; `clicks`
+    /// counts quick repeats (2 selects a word, 3 a line).
+    pub(crate) fn press_preview(&mut self, tab: TabId, col: usize, row: usize, clicks: u8) {
+        let Some(p) = self.previews.get_mut(&tab) else {
+            return;
+        };
+        let at = (p.scroll + row, col);
+        let text = p
+            .rendered()
+            .and_then(|r| r.lines.get(at.0))
+            .map(|l| l.text())
+            .unwrap_or_default();
+        p.pressed = None;
+        p.sel = match clicks {
+            2 => {
+                let (a, b) = word_cells(&text, col);
+                Some(((at.0, a), (at.0, b)))
+            }
+            3 => Some(((at.0, 0), (at.0 + 1, 0))),
+            _ => {
+                p.pressed = Some(at);
+                Some((at, at))
+            }
+        };
+    }
+
+    /// Pointer dragged to body-relative `(col, row)` (may be outside the body,
+    /// which scrolls).
+    pub(crate) fn drag_preview(&mut self, tab: TabId, col: usize, row: isize, height: usize) {
+        let Some(p) = self.previews.get_mut(&tab) else {
+            return;
+        };
+        let lines = p.rendered().map_or(0, |r| r.lines.len());
+        if row < 0 {
+            p.scroll = p.scroll.saturating_sub(1);
+        } else if row as usize >= height {
+            p.scroll = (p.scroll + 1).min(lines.saturating_sub(height));
+        }
+        let row = (row.max(0) as usize).min(height.saturating_sub(1));
+        let head = ((p.scroll + row).min(lines), col);
+        if let Some((anchor, _)) = p.sel {
+            if p.pressed != Some(head) {
+                p.pressed = None;
+            }
+            p.sel = Some((anchor, head));
+        }
+    }
+
+    /// Button released: a press that did not move follows the link there.
+    pub(crate) fn release_preview(&mut self, tab: TabId, doc: DocId) {
+        let Some(p) = self.previews.get_mut(&tab) else {
+            return;
+        };
+        if let Some((row, col)) = p.pressed.take() {
+            p.sel = None;
+            let scroll = p.scroll;
+            self.click_preview(tab, doc, col, row - scroll);
+        }
+    }
+
+    /// Selected text of the active preview, lines joined with `\n`.
+    pub fn preview_selection(&self, tab: TabId) -> Option<String> {
+        let p = self.previews.get(&tab)?;
+        let sel = p.sel?;
+        let r = p.rendered()?;
+        let rows: Vec<String> = r
+            .lines
+            .iter()
+            .enumerate()
+            .filter_map(|(i, l)| {
+                let (a, b) = selected_cells(sel, i)?;
+                Some(cells(&l.text(), a, b).trim_end().to_string())
+            })
+            .collect();
+        let text = rows.join("\n");
+        (!text.is_empty()).then_some(text)
+    }
+
+    /// Copies the active preview's selection. Returns false without one.
+    pub(crate) fn copy_preview(&mut self, tab: TabId) -> bool {
+        let Some(text) = self.preview_selection(tab) else {
+            self.info("Select text to copy (drag, double-click, Ctrl+A)");
+            return false;
+        };
+        let lines = text.lines().count();
+        self.copy_text(text);
+        self.info(format!(
+            "Copied {lines} line{}",
+            if lines == 1 { "" } else { "s" }
+        ));
+        true
+    }
+
+    /// Selects the whole rendered document.
+    pub(crate) fn select_all_preview(&mut self, tab: TabId) {
+        if let Some(p) = self.previews.get_mut(&tab) {
+            let lines = p.rendered().map_or(0, |r| r.lines.len());
+            p.sel = Some(((0, 0), (lines, 0)));
+        }
     }
 
     /// Follows the link under the preview cell `(col, row)` (body-relative).

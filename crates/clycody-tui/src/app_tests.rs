@@ -2062,3 +2062,105 @@ fn mouse_drags_tabs_between_groups() {
     assert!(a.frame.dividers[0].rect.y > div.rect.y, "moved down");
     assert_eq!(a.highlighted_border(), None);
 }
+
+#[test]
+fn markdown_preview_text_selection() {
+    let (mut a, d) = app("md-select");
+    fs::write(
+        d.join("S.md"),
+        "# Title\n\nFirst line of text with a [link](#title).\n\nSecond paragraph here.\n",
+    )
+    .unwrap();
+    a.open_path(&d.join("S.md")).unwrap();
+    assert!(a.read_mode());
+    a.prepare(Rect::new(0, 0, W, H));
+    let (pane, ptab, _) = a.active_preview().unwrap();
+    let body = a.frame.pane(pane).unwrap().body;
+    let x0 = body.x + 1;
+    let rows = |a: &App| {
+        a.previews[&ptab]
+            .rendered()
+            .unwrap()
+            .lines
+            .iter()
+            .map(|l| l.text())
+            .collect::<Vec<_>>()
+    };
+    let r = rows(&a);
+    let first = r.iter().position(|l| l.starts_with("First")).unwrap() as u16;
+    let second = r.iter().position(|l| l.starts_with("Second")).unwrap() as u16;
+
+    // Drag from "line" to "Second" (exclusive end cell 6).
+    mouse(
+        &mut a,
+        MouseKind::Down(Button::Left),
+        x0 + 6,
+        body.y + first,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Drag(Button::Left),
+        x0 + 6,
+        body.y + second,
+        Mods::NONE,
+    );
+    mouse(
+        &mut a,
+        MouseKind::Up(Button::Left),
+        x0 + 6,
+        body.y + second,
+        Mods::NONE,
+    );
+    assert_eq!(
+        a.preview_selection(ptab).as_deref(),
+        Some("line of text with a link.\n\nSecond")
+    );
+    // Drawn highlighted.
+    let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
+    t.draw(|f| view::render(f, &a)).unwrap();
+    let buf = t.backend().buffer().clone();
+    let sel_bg = crate::theme::selection().bg;
+    assert_eq!(buf[(x0 + 7, body.y + first)].bg, sel_bg.unwrap());
+    assert_ne!(Some(buf[(x0 + 2, body.y + first)].bg), sel_bg);
+    // Ctrl+C copies via OSC 52 and the internal clipboard.
+    a.outbox.clear();
+    key(&mut a, "ctrl+c");
+    assert_eq!(a.clipboard, "line of text with a link.\n\nSecond");
+    assert!(!a.outbox.is_empty());
+    assert!(a.status.as_ref().unwrap().text.contains("Copied 3 lines"));
+
+    // Double-click selects a word, triple-click a line.
+    click(&mut a, x0 + 2, body.y + second);
+    click(&mut a, x0 + 2, body.y + second);
+    assert_eq!(a.preview_selection(ptab).as_deref(), Some("Second"));
+    click(&mut a, x0 + 2, body.y + second);
+    assert_eq!(
+        a.preview_selection(ptab).as_deref(),
+        Some("Second paragraph here.")
+    );
+
+    // A click without moving still follows a link and clears the selection.
+    a.last_click_reset();
+    let (lrow, lcol) = {
+        let r = a.previews[&ptab].rendered().unwrap();
+        r.lines
+            .iter()
+            .enumerate()
+            .find_map(|(i, l)| l.links.first().map(|x| (i, x.0)))
+            .unwrap()
+    };
+    key(&mut a, "down");
+    let scroll = a.previews[&ptab].scroll;
+    click(&mut a, x0 + lcol as u16, body.y + (lrow - scroll) as u16);
+    assert_eq!(a.previews[&ptab].scroll, 0, "#title link scrolled up");
+    assert!(a.preview_selection(ptab).is_none());
+
+    // Ctrl+A selects everything; Esc clears.
+    key(&mut a, "ctrl+a");
+    assert!(a.preview_selection(ptab).unwrap().starts_with("Title"));
+    key(&mut a, "esc");
+    assert!(a.preview_selection(ptab).is_none());
+    key(&mut a, "ctrl+c");
+    assert!(a.status.as_ref().unwrap().text.contains("Select text"));
+}
