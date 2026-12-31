@@ -27,10 +27,10 @@ pub struct Loaded {
 /// file, `--set` flags.
 #[derive(Debug, Clone)]
 pub struct ConfigSources {
-    user: Option<PathBuf>,
-    project: PathBuf,
+    pub(crate) user: Option<PathBuf>,
+    pub(crate) project: PathBuf,
     /// `--set` assignments as TOML, already validated.
-    flags: String,
+    pub(crate) flags: String,
 }
 
 impl ConfigSources {
@@ -156,7 +156,7 @@ fn layer(label: &str, path: &Path, errors: &mut Vec<String>) -> Option<PartialCo
 }
 
 /// Text of `path`, or `None` if it does not exist.
-fn read(path: &Path) -> Result<Option<String>, String> {
+pub(crate) fn read(path: &Path) -> Result<Option<String>, String> {
     let meta = match fs::metadata(path) {
         Ok(m) => m,
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
@@ -176,7 +176,7 @@ fn read(path: &Path) -> Result<Option<String>, String> {
 }
 
 /// Parses one layer. Errors are `(":line:column", one-line message)`.
-fn parse(text: &str) -> Result<PartialConfig, (String, String)> {
+pub(crate) fn parse(text: &str) -> Result<PartialConfig, (String, String)> {
     toml::from_str(text).map_err(|e: toml::de::Error| {
         let at = e.span().map_or_else(String::new, |s| {
             let before = text.get(..s.start).unwrap_or(text);

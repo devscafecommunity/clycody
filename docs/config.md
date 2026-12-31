@@ -21,6 +21,10 @@ Project configs come from untrusted repos. Until workspace trust exists (Phase 3
 
 ## Settings
 
+The settings window (`Ctrl+,` / `F10`) edits these files for you: it writes only the keys you
+change, keeps your comments and formatting, validates the result before saving, and removes keys
+you reset. Shortcuts changed there become `[[keymap.overrides]]` entries in the user file.
+
 The values below are the defaults, except for the override and `[lsp.*]` examples.
 
 ```toml
@@ -46,7 +50,7 @@ preset = "cua"                 # the only preset so far
 [[keymap.overrides]]
 scope = "global"               # "global" | "editor" | "explorer" | "palette"
 chord = "ctrl+alt+d"
-action = "dock.toggle_bottom"
+action = "dock.toggle_bottom"  # or "none" to remove the keys' binding
 
 [lsp.rust]                     # rust, python, typescript (also JS/JSX/TSX), json, toml, shellscript
 command = "rust-analyzer"

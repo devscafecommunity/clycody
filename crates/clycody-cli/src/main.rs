@@ -149,6 +149,7 @@ fn main() -> ExitCode {
     };
     let mut app = clycody_tui::App::new(&root);
     app.configure(watcher.sources().load());
+    app.set_config_sources(watcher.sources().clone());
     match (file, args.read) {
         (Some(f), read) => {
             if let Err(e) = app.open_path(&f) {

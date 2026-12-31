@@ -73,6 +73,192 @@ pub fn draw(buf: &mut Buffer, app: &App) {
     if let Some(p) = &app.palette {
         draw_palette(buf, p);
     }
+    if app.settings_ui.is_some() {
+        draw_settings(buf, app);
+    }
+}
+
+/// The settings window.
+fn draw_settings(buf: &mut Buffer, app: &App) {
+    use crate::settings_ui::{SECTIONS, layout};
+    let Some(st) = app.settings_ui.as_ref() else {
+        return;
+    };
+    let l = layout(app.frame.area);
+    if l.outer.w < 30 || l.outer.h < 12 {
+        return;
+    }
+    let base = theme::overlay();
+    fill(buf, l.outer, " ", base);
+    Block::bordered()
+        .title(" Settings ")
+        .style(base)
+        .border_style(theme::border_active())
+        .render(r(l.outer), buf);
+    let inner_right = l.outer.right() - 1;
+    // Header: which file is edited.
+    put(
+        buf,
+        l.outer.x + 2,
+        l.outer.y + 1,
+        l.tabs[0].x,
+        "Saved to:",
+        theme::dim().bg(theme::OVERLAY_BG),
+    );
+    for (rect, label, layer) in [
+        (l.tabs[0], " User ", clycody_config::Layer::User),
+        (l.tabs[1], " Workspace ", clycody_config::Layer::Project),
+    ] {
+        let style = if st.layer == layer {
+            theme::list_selected(true).add_modifier(ratatui::style::Modifier::BOLD)
+        } else {
+            base
+        };
+        put(buf, rect.x, rect.y, rect.right(), label, style);
+    }
+    // Search box.
+    let sy = l.search.y;
+    fill(
+        buf,
+        Rect::new(l.search.x, sy, l.search.w, 1),
+        " ",
+        theme::search_box(),
+    );
+    let (text, style) = if st.query.is_empty() {
+        (
+            "🔍 Search settings and shortcuts",
+            theme::search_box().patch(theme::dim()).bg(theme::SEARCH_BG),
+        )
+    } else {
+        (st.query.as_str(), theme::search_box())
+    };
+    put(buf, l.search.x + 1, sy, l.search.right(), text, style);
+    // Sections.
+    for (i, name) in SECTIONS.iter().enumerate() {
+        let y = l.sections.y + i as u16;
+        if y >= l.sections.bottom() {
+            break;
+        }
+        let style = if i == st.section && st.query.is_empty() {
+            theme::list_selected(true)
+        } else {
+            base
+        };
+        fill(buf, Rect::new(l.sections.x, y, l.sections.w, 1), " ", style);
+        put(buf, l.sections.x + 1, y, l.sections.right(), name, style);
+    }
+    fill(
+        buf,
+        Rect::new(l.sections.right(), l.sections.y, 1, l.sections.h),
+        "│",
+        theme::border().bg(theme::OVERLAY_BG),
+    );
+    // Rows.
+    let rows = app.settings_rows();
+    let views = app.settings_row_views(&rows);
+    for (i, v) in views
+        .iter()
+        .enumerate()
+        .skip(st.scroll)
+        .take(l.list.h as usize)
+    {
+        let y = l.list.y + (i - st.scroll) as u16;
+        if v.header {
+            put(
+                buf,
+                l.list.x + 1,
+                y,
+                l.list.right(),
+                &v.title,
+                theme::header().bg(theme::OVERLAY_BG),
+            );
+            continue;
+        }
+        let selected = i == st.selected;
+        let style = if selected {
+            theme::list_selected(true)
+        } else {
+            base
+        };
+        fill(buf, Rect::new(l.list.x, y, l.list.w, 1), " ", style);
+        let mark = if v.modified { "●" } else { " " };
+        put(
+            buf,
+            l.list.x + 1,
+            y,
+            l.list.right(),
+            mark,
+            style.patch(theme::modified_mark()),
+        );
+        put(
+            buf,
+            l.list.x + 3,
+            y,
+            l.value_x.saturating_sub(1),
+            &v.title,
+            style,
+        );
+        let value = if selected && st.capture {
+            "press keys…".to_string()
+        } else if let (true, Some(edit)) = (selected, st.edit.as_ref()) {
+            format!("{edit}▏")
+        } else {
+            v.value.clone()
+        };
+        let vstyle = if v.locked {
+            style.patch(theme::dim())
+        } else {
+            style.patch(theme::setting_value())
+        };
+        put(buf, l.value_x, y, l.list.right(), &value, vstyle);
+    }
+    if views.is_empty() {
+        put(
+            buf,
+            l.list.x + 2,
+            l.list.y,
+            l.list.right(),
+            "No settings match.",
+            theme::dim().bg(theme::OVERLAY_BG),
+        );
+    }
+    // Detail and hints.
+    fill(
+        buf,
+        Rect::new(l.outer.x + 1, l.detail.y - 1, l.outer.w - 2, 1),
+        "─",
+        theme::border().bg(theme::OVERLAY_BG),
+    );
+    for (i, line) in app
+        .settings_detail(&rows)
+        .iter()
+        .enumerate()
+        .take(l.detail.h as usize)
+    {
+        let style = if line.starts_with('⚠') {
+            theme::status_warn()
+        } else if i == 0 {
+            base
+        } else {
+            theme::dim().bg(theme::OVERLAY_BG)
+        };
+        put(
+            buf,
+            l.detail.x,
+            l.detail.y + i as u16,
+            inner_right,
+            line,
+            style,
+        );
+    }
+    put(
+        buf,
+        l.hints.x,
+        l.hints.y,
+        inner_right,
+        app.settings_hints(),
+        theme::dim().bg(theme::OVERLAY_BG),
+    );
 }
 
 fn fill(buf: &mut Buffer, rect: Rect, sym: &str, style: Style) {
@@ -819,6 +1005,14 @@ fn draw_palette(buf: &mut Buffer, p: &PaletteState) {
 
 /// Terminal cursor cell: palette input, or the focused editor's caret.
 pub fn cursor_position(app: &App) -> Option<(u16, u16)> {
+    if let Some(st) = &app.settings_ui {
+        if st.edit.is_some() || st.capture {
+            return None;
+        }
+        let l = crate::settings_ui::layout(app.frame.area);
+        let x = l.search.x + 1 + st.query.width() as u16;
+        return (x < l.search.right()).then_some((x, l.search.y));
+    }
     if let Some(p) = &app.palette {
         let x = p.rect.x + 2 + p.palette.query.width() as u16;
         return (x < p.rect.right().saturating_sub(1)).then_some((x, p.rect.y + 1));

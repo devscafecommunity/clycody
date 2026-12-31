@@ -332,3 +332,136 @@ fn watcher_reports_settled_changes_once() {
     assert_eq!(w.poll(), None);
     assert_eq!(w.poll().unwrap(), Loaded::default());
 }
+
+#[test]
+fn every_setting_has_a_value_and_round_trips() {
+    use crate::{Layer, SettingKind, SettingValue, settings};
+    let d = dirs("registry");
+    let c = Config::default();
+    let all = settings();
+    assert!(all.len() > 20);
+    for s in &all {
+        let v = c
+            .get(&s.key)
+            .unwrap_or_else(|| panic!("no value for {}", s.key));
+        // What is shown parses back to the same value.
+        assert_eq!(s.parse(&v.display()), Ok(v.clone()), "{}", s.key);
+        // Writing the default to the user file and loading gives it back.
+        let layer = Layer::User;
+        d.sources(&[])
+            .set(layer, &s.key, Some(&v))
+            .unwrap_or_else(|e| panic!("{}: {e}", s.key));
+        let l = d.load();
+        assert!(l.errors.is_empty(), "{}: {:?}", s.key, l.errors);
+        assert_eq!(l.config.get(&s.key), Some(v), "{}", s.key);
+        if let SettingKind::Int { min, max } = s.kind {
+            assert!(s.parse(&(min - 1).to_string()).is_err());
+            assert!(s.parse(&(max + 1).to_string()).is_err());
+        }
+    }
+    assert!(matches!(c.get("editor.fold_mode"), Some(SettingValue::Text(t)) if t == "auto"));
+    assert_eq!(c.get("nope.nope"), None);
+}
+
+#[test]
+fn settings_edits_keep_comments_and_prune_empty_tables() {
+    use crate::{Layer, SettingValue};
+    let d = dirs("edit");
+    fs::write(
+        &d.user,
+        "# my settings\n[editor]\n# four is fine\ntab_size = 4 # inline\ninsert_spaces = true\n",
+    )
+    .unwrap();
+    let src = d.sources(&[]);
+    src.set(Layer::User, "editor.tab_size", Some(&SettingValue::Int(2)))
+        .unwrap();
+    src.set(
+        Layer::User,
+        "layout.min_pane_width",
+        Some(&SettingValue::Int(30)),
+    )
+    .unwrap();
+    let text = fs::read_to_string(&d.user).unwrap();
+    assert!(
+        text.starts_with("# my settings\n[editor]\n# four is fine\ntab_size = 2"),
+        "{text}"
+    );
+    assert!(text.contains("[layout]\nmin_pane_width = 30"), "{text}");
+    assert_eq!(
+        src.layer_value(Layer::User, "editor.tab_size"),
+        Some(SettingValue::Int(2))
+    );
+    assert_eq!(src.layer_value(Layer::Project, "editor.tab_size"), None);
+    // Reset removes the key, and the table once empty.
+    src.set(Layer::User, "layout.min_pane_width", None).unwrap();
+    assert!(!fs::read_to_string(&d.user).unwrap().contains("layout"));
+    // Project files cannot set commands; invalid values are refused unwritten.
+    let cmd = SettingValue::Text("evil".into());
+    assert!(
+        src.set(Layer::Project, "lsp.rust.command", Some(&cmd))
+            .unwrap_err()
+            .contains("user settings")
+    );
+    src.set(
+        Layer::Project,
+        "editor.tab_size",
+        Some(&SettingValue::Int(8)),
+    )
+    .unwrap();
+    assert_eq!(d.load().config.editor.tab_size, 8, "project wins over user");
+    assert!(
+        src.set(Layer::User, "editor.tab_size", Some(&SettingValue::Int(0)))
+            .is_err()
+    );
+    assert!(
+        fs::read_to_string(&d.user)
+            .unwrap()
+            .contains("tab_size = 2")
+    );
+    // A file of only comments keeps them on top.
+    fs::write(&d.user, "# just comments\n# here\n").unwrap();
+    src.set(Layer::User, "editor.tab_size", Some(&SettingValue::Int(3)))
+        .unwrap();
+    assert_eq!(
+        fs::read_to_string(&d.user).unwrap(),
+        "# just comments\n# here\n\n[editor]\ntab_size = 3\n"
+    );
+    src.set(Layer::User, "editor.tab_size", None).unwrap();
+    // --set values are reported.
+    let flagged = d.sources(&["editor.tab_size=3"]);
+    assert_eq!(
+        flagged.flag_value("editor.tab_size"),
+        Some(SettingValue::Int(3))
+    );
+}
+
+#[test]
+fn shortcuts_are_bound_and_unbound_in_the_user_file() {
+    let d = dirs("bindings");
+    fs::write(&d.user, "[editor]\ntab_size = 2\n").unwrap();
+    let src = d.sources(&[]);
+    let ctrl_s = Chord::parse("ctrl+s").unwrap();
+    let f12 = Chord::parse("ctrl+alt+k").unwrap();
+    src.set_binding(Scope::Global, f12, Some(Action::FileSave))
+        .unwrap();
+    src.set_binding(Scope::Global, ctrl_s, None).unwrap();
+    let c = d.load().config;
+    assert_eq!(
+        action(&c, Scope::Global, "ctrl+alt+k"),
+        Some(Action::FileSave)
+    );
+    assert_eq!(action(&c, Scope::Global, "ctrl+s"), None, "unbound");
+    assert_eq!(src.user_overrides().len(), 2);
+    // Re-binding the same keys replaces the entry.
+    src.set_binding(Scope::Global, f12, Some(Action::FileSaveAll))
+        .unwrap();
+    assert_eq!(src.user_overrides().len(), 2);
+    // Removing every override drops the [keymap] table.
+    src.remove_overrides(|_| true).unwrap();
+    let text = fs::read_to_string(&d.user).unwrap();
+    assert_eq!(text, "[editor]\ntab_size = 2\n");
+    assert_eq!(
+        action(&d.load().config, Scope::Global, "ctrl+s"),
+        Some(Action::FileSave)
+    );
+}

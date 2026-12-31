@@ -291,6 +291,10 @@ actions! {
     ResizeUp => "layout.resize_up", "Move Border Up";
     ResizeDown => "layout.resize_down", "Move Border Down";
     LayoutEqualize => "layout.equalize", "Equalize Split Sizes";
+    SettingsOpen => "settings.open", "Preferences: Open Settings";
+    SettingsShortcuts => "settings.shortcuts", "Preferences: Keyboard Shortcuts";
+    SettingsUserFile => "settings.user_file", "Preferences: Open User Settings File (TOML)";
+    SettingsWorkspaceFile => "settings.workspace_file", "Preferences: Open Workspace Settings File (TOML)";
     MarkdownPreviewSide => "markdown.preview_side", "Markdown: Open Preview to the Side";
     MarkdownPreview => "markdown.preview", "Markdown: Toggle Preview";
     NavBack => "nav.back", "Go Back";
@@ -361,6 +365,8 @@ impl Keymap {
             (e, "alt+shift+f", FoldAll),
             (e, "alt+shift+u", UnfoldAll),
             (g, "alt+v", MarkdownPreviewSide),
+            (g, "ctrl+,", SettingsOpen),
+            (g, "f10", SettingsOpen),
             (g, "ctrl+alt+left", TabMoveLeft),
             (g, "ctrl+alt+right", TabMoveRight),
             (g, "ctrl+alt+up", TabMoveUp),
@@ -396,6 +402,12 @@ impl Keymap {
             chord,
             action,
         });
+    }
+
+    /// Removes every binding for `(scope, chord)`.
+    pub fn unbind(&mut self, scope: Scope, chord: Chord) {
+        self.bindings
+            .retain(|b| !(b.scope == scope && b.chord == chord));
     }
 
     /// Action for `chord`, trying `scopes` in order.

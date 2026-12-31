@@ -9,6 +9,7 @@
 //!
 //! See `docs/config.md`.
 
+mod registry;
 mod schema;
 mod sources;
 
@@ -21,6 +22,10 @@ use std::time::Duration;
 use clycody_layout::{Keymap, LayoutConfig, Workspace};
 use clycody_lsp::{SERVER_KEYS, ServerConfig, default_server, server_key};
 
+pub use registry::{
+    DEFAULT_LSP_DEBOUNCE_MS, KeyOverride, Layer, SettingInfo, SettingKind, SettingValue,
+    language_name, setting, settings,
+};
 pub use sources::{ConfigSources, Loaded, Watcher, user_config_path};
 
 /// `[editor]` settings.

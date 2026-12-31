@@ -33,6 +33,7 @@ clycody-tui = { path = "crates/clycody-tui" }
 # tracing 0.1.
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
+toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
 ratatui = "0.30"
 crossterm = "0.29"
 ropey = "1.6"

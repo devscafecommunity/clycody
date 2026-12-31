@@ -19,6 +19,7 @@ pub mod input;
 pub mod markdown;
 pub mod nav;
 pub mod preview;
+pub mod settings_ui;
 pub mod terminal;
 pub mod theme;
 pub mod ui_loop;
