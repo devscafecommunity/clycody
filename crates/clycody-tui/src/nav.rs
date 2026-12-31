@@ -12,6 +12,7 @@ use clycody_lsp::{
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, Focus};
+use crate::files::moved;
 use crate::input::KeyInput;
 use crate::view;
 
@@ -298,6 +299,17 @@ impl App {
             self.set_selection(tab, Selection::point(pos));
         }
         true
+    }
+
+    /// Follows a renamed file or folder.
+    pub(crate) fn nav_moved(&mut self, old: &Path, new: &Path) {
+        let history = self.nav.history.iter_mut().map(|h| &mut h.0);
+        let places = self.places.rows.iter_mut().map(|p| &mut p.path);
+        for path in history.chain(places) {
+            if let Some(to) = moved(path, old, new) {
+                *path = to;
+            }
+        }
     }
 
     /// Returns to where the last jump started.

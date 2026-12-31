@@ -248,6 +248,10 @@ actions! {
     PaletteGotoLine => "palette.goto_line", "Go to Line…";
     FileSave => "file.save", "File: Save";
     FileSaveAll => "file.save_all", "File: Save All";
+    FileNew => "file.new", "File: New File…";
+    FolderNew => "file.new_folder", "File: New Folder…";
+    FileRename => "file.rename", "File: Rename or Move…";
+    FileDelete => "file.delete", "File: Move to Trash…";
     AppQuit => "app.quit", "Quit clycody";
     DockToggleLeft => "dock.toggle_left", "View: Toggle Explorer";
     DockToggleBottom => "dock.toggle_bottom", "View: Toggle Bottom Panel";
@@ -331,6 +335,7 @@ impl Keymap {
         use Action::*;
         let g = Scope::Global;
         let e = Scope::Editor;
+        let x = Scope::Explorer;
         let table: &[(Scope, &str, Action)] = &[
             (g, "ctrl+p", PaletteFiles),
             (g, "ctrl+shift+p", PaletteCommands),
@@ -338,6 +343,11 @@ impl Keymap {
             (g, "ctrl+g", PaletteGotoLine),
             (g, "ctrl+s", FileSave),
             (g, "ctrl+alt+s", FileSaveAll),
+            (g, "ctrl+n", FileNew),
+            (g, "f2", FileRename),
+            (x, "n", FileNew),
+            (x, "shift+n", FolderNew),
+            (x, "delete", FileDelete),
             (g, "ctrl+q", AppQuit),
             (g, "ctrl+b", DockToggleLeft),
             (g, "ctrl+j", DockToggleBottom),
@@ -395,7 +405,7 @@ impl Keymap {
             (g, "alt+shift+v", MarkdownPreview),
             (g, "alt+-", NavBack),
             (e, "ctrl+shift+k", EditDeleteLine),
-            (Scope::Explorer, "ctrl+e", FocusEditor),
+            (x, "ctrl+e", FocusEditor),
         ];
         let bindings = table
             .iter()

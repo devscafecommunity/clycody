@@ -30,6 +30,7 @@ use crate::folding::{LineShift, ViewFolds};
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
 use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
 use crate::preview::Preview;
+use crate::prompt::Prompt;
 use crate::sessions::{TermRequest, Terminals};
 use crate::settings_ui::SettingsState;
 use crate::theme;
@@ -215,6 +216,10 @@ pub struct App {
     pub places: Places,
     /// Open hover popup.
     pub hover: Option<Hover>,
+    /// Open question.
+    pub prompt: Option<Prompt>,
+    /// Moves a path to the trash (tests replace it).
+    pub(crate) trash: fn(&Path) -> Result<(), String>,
     /// Open completion popup.
     pub completion: Option<Completion>,
     pub(crate) completion_seq: u64,
@@ -243,7 +248,7 @@ pub struct App {
     /// Border just moved from the keyboard, and when.
     pub(crate) border_flash: Option<(Border, Instant)>,
     pub(crate) nav: Nav,
-    lsp_pending: HashMap<DocId, Instant>,
+    pub(crate) lsp_pending: HashMap<DocId, Instant>,
     armed: Option<Armed>,
     drag: Option<Drag>,
     last_click: Option<(Instant, u16, u16, u8)>,
@@ -285,6 +290,8 @@ impl App {
             panel: PanelState::default(),
             places: Places::default(),
             hover: None,
+            prompt: None,
+            trash: crate::files::trash,
             completion: None,
             completion_seq: 0,
             completion_triggers: HashMap::new(),
@@ -537,21 +544,7 @@ impl App {
                     .map_err(|e| format!("{}: {e}", abs.display()))?;
                 self.next_doc += 1;
                 self.docs.insert(id, buf);
-                if let Some(syntax) = Lang::from_path(&canon).and_then(Syntax::new) {
-                    self.syntax.insert(
-                        id,
-                        DocSyntax {
-                            syntax,
-                            parsed: None,
-                        },
-                    );
-                }
-                self.lsp_request(id, |path, buf| LspCommand::DidOpen {
-                    path,
-                    language_id: String::new(),
-                    version: lsp_version(buf),
-                    text: buf.text(),
-                });
+                self.attach_language(id);
                 id
             }
         };
@@ -567,6 +560,34 @@ impl App {
         self.focus = Focus::Editor;
         self.explorer.reveal(&canon);
         Ok(tab)
+    }
+
+    /// Sets up highlighting and the language server for `doc`'s path.
+    pub(crate) fn attach_language(&mut self, doc: DocId) {
+        let path = self.docs.get(&doc).and_then(|b| b.path());
+        match path.and_then(Lang::from_path).and_then(Syntax::new) {
+            Some(syntax) => {
+                let state = DocSyntax {
+                    syntax,
+                    parsed: None,
+                };
+                self.syntax.insert(doc, state);
+            }
+            None => {
+                self.syntax.remove(&doc);
+            }
+        }
+        self.lsp_request(doc, |path, buf| LspCommand::DidOpen {
+            path,
+            language_id: String::new(),
+            version: lsp_version(buf),
+            text: buf.text(),
+        });
+    }
+
+    /// Makes the next [`close_tab`](Self::close_tab) of `tab` discard changes.
+    pub(crate) fn arm_close(&mut self, tab: TabId) {
+        self.armed = Some(Armed::Close(tab));
     }
 
     fn save(&mut self, doc: DocId) -> bool {
@@ -589,7 +610,7 @@ impl App {
         }
     }
 
-    fn close_tab(&mut self, pane: PaneId, tab: TabId) {
+    pub(crate) fn close_tab(&mut self, pane: PaneId, tab: TabId) {
         if self.preview_doc(tab).is_some() {
             self.ws.close(pane, tab);
             self.previews.remove(&tab);
@@ -754,6 +775,10 @@ impl App {
                 let n = dirty.iter().filter(|d| self.save(**d)).count();
                 self.info(format!("Saved {n} file(s)"));
             }
+            Action::FileNew => self.ask_create(false),
+            Action::FolderNew => self.ask_create(true),
+            Action::FileRename => self.ask_rename(),
+            Action::FileDelete => self.ask_delete(),
             Action::AppQuit => {
                 let dirty = self.dirty_docs().len();
                 if dirty == 0 || self.armed == Some(Armed::Quit) {
@@ -1388,7 +1413,9 @@ impl App {
             InputEvent::Paste(text) => {
                 self.hover = None;
                 self.completion = None;
-                if let Some(p) = self.palette.as_mut() {
+                if self.prompt.is_some() {
+                    self.prompt_paste(&text);
+                } else if let Some(p) = self.palette.as_mut() {
                     p.palette.push(&text.replace(['\n', '\r'], " "));
                     self.refresh_palette();
                 } else if self.terminal_has_keys() {
@@ -1407,6 +1434,9 @@ impl App {
         }
         if self.settings_ui.is_some() {
             return self.settings_key(key);
+        }
+        if self.prompt.is_some() {
+            return self.prompt_key(key);
         }
         if self.palette.is_some() {
             if self.palette_key(key) {
@@ -1562,6 +1592,13 @@ impl App {
                 MouseKind::ScrollUp => self.settings_scroll(-1),
                 MouseKind::ScrollDown => self.settings_scroll(1),
                 _ => {}
+            }
+            return;
+        }
+        if let Some(prompt) = &self.prompt {
+            // A click elsewhere cancels.
+            if matches!(m.kind, MouseKind::Down(_)) && !prompt.rect.contains(m.col, m.row) {
+                self.prompt = None;
             }
             return;
         }
@@ -1945,6 +1982,9 @@ impl App {
         self.prepare_terminals();
         self.prepare_hover(area);
         self.prepare_completion(area);
+        if let Some(p) = self.prompt.as_mut() {
+            p.place(area);
+        }
         if let Some(p) = self.palette.as_mut() {
             let w = area.w.saturating_sub(4).clamp(20.min(area.w), 90);
             let max_rows = (area.h.saturating_sub(5) as usize).min(PALETTE_ROWS);

@@ -87,6 +87,16 @@ impl Explorer {
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
     }
 
+    /// Follows a renamed path, keeping its folders expanded.
+    pub fn path_moved(&mut self, old: &Path, new: &Path) {
+        for row in &mut self.rows {
+            if let Some(path) = crate::files::moved(&row.path, old, new) {
+                row.path = path;
+            }
+        }
+        self.refresh();
+    }
+
     /// Expands the directory at `row`.
     pub fn expand(&mut self, row: usize) {
         let Some(n) = self.rows.get(row) else { return };

@@ -12,8 +12,8 @@ use crate::app::{App, Focus};
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
 use crate::view;
 
-const W: u16 = 100;
-const H: u16 = 30;
+pub(crate) const W: u16 = 100;
+pub(crate) const H: u16 = 30;
 
 fn fixture(tag: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("clycody-app-{tag}-{}", std::process::id()));
@@ -28,7 +28,7 @@ fn fixture(tag: &str) -> PathBuf {
     d
 }
 
-fn app(tag: &str) -> (App, PathBuf) {
+pub(crate) fn app(tag: &str) -> (App, PathBuf) {
     let d = fixture(tag);
     let mut a = App::new(&d);
     a.env_nerd_font = false;
@@ -36,13 +36,13 @@ fn app(tag: &str) -> (App, PathBuf) {
     (a, d)
 }
 
-fn key(a: &mut App, s: &str) {
+pub(crate) fn key(a: &mut App, s: &str) {
     let c = Chord::parse(s).unwrap();
     a.handle(InputEvent::Key(KeyInput::with(c.mods, c.key)));
     a.prepare(Rect::new(0, 0, W, H));
 }
 
-fn typ(a: &mut App, text: &str) {
+pub(crate) fn typ(a: &mut App, text: &str) {
     for c in text.chars() {
         a.handle(InputEvent::Key(KeyInput::with(Mods::NONE, Key::Char(c))));
     }
@@ -59,12 +59,12 @@ fn mouse(a: &mut App, kind: MouseKind, col: u16, row: u16, mods: Mods) {
     a.prepare(Rect::new(0, 0, W, H));
 }
 
-fn click(a: &mut App, col: u16, row: u16) {
+pub(crate) fn click(a: &mut App, col: u16, row: u16) {
     mouse(a, MouseKind::Down(Button::Left), col, row, Mods::NONE);
     mouse(a, MouseKind::Up(Button::Left), col, row, Mods::NONE);
 }
 
-fn screen(a: &mut App) -> Vec<String> {
+pub(crate) fn screen(a: &mut App) -> Vec<String> {
     let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
     t.draw(|f| {
         a.prepare(Rect::new(0, 0, W, H));
@@ -81,7 +81,7 @@ fn screen(a: &mut App) -> Vec<String> {
         .collect()
 }
 
-fn active_text(a: &App) -> String {
+pub(crate) fn active_text(a: &App) -> String {
     let (_, _, doc) = a.active_editor().unwrap();
     a.docs[&doc].text()
 }
@@ -792,7 +792,7 @@ fn load(d: &std::path::Path, user: &str) -> clycody_config::Loaded {
         .load()
 }
 
-fn status(a: &App) -> (String, bool) {
+pub(crate) fn status(a: &App) -> (String, bool) {
     let s = a.status.as_ref().expect("a status message");
     (s.text.clone(), s.warn)
 }

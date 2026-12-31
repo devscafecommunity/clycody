@@ -45,7 +45,7 @@ Also planned for Phase 2:
 - [ ] `vim-lite` preset
 - [x] Markdown preview: beside (`Alt+V`, follows the editor) or in place, `--read` reader mode, clickable links (`clycody-tui/src/markdown.rs`, `preview.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
-- [ ] New file / rename / delete from the explorer and the palette (today only existing files can be opened)
+- [x] New file / folder, rename or move, move to trash, from the explorer and the palette (`clycody-tui/src/files.rs`)
 - [ ] Find / replace in file (`Ctrl+F` / `Ctrl+H`) and workspace search (results in the bottom dock)
 - [x] Integrated terminal tab in the bottom dock (PTY), several sessions, status-bar quick buttons (`clycody-term`, `clycody-tui/src/sessions.rs`)
 - [ ] Multiple cursors (`Ctrl+D`, `Alt+Click`)
@@ -76,7 +76,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Completion | snippets are inserted as plain text (placeholders dropped, no tab stops); no documentation side panel; commit characters ignored | snippet sessions; `completionItem/resolve` |
 | LSP servers | `[lsp.*]` command changes need a restart | restart the affected server and re-open its documents |
 | Multiple views of one doc | other views' cursors shift with each edit, but their scroll does not | map scroll anchors through edits |
-| Explorer | no file operations, no file watching | Phase 2 + a debounced watcher |
+| Explorer | no file watching: files changed by other programs show after the next file operation; language servers are not told about renames (`workspace/willRenameFiles`), so imports are not updated | a debounced watcher; the LSP request |
 | Column math | goal column is counted in chars, not display cells (drifts on up/down across tabs and wide chars) | track the goal in display columns |
 | `Ctrl+Shift+…` chords | need the kitty keyboard protocol | keep non-shift fallbacks (F1, palette) for every action |
 | Async | the event loop uses threads + crossbeam; tokio only lives inside `LspManager` | fine for now; revisit when agents need streaming |
