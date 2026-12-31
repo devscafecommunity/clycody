@@ -183,7 +183,11 @@ install() {
         *) warn "$BIN_DIR is not in your PATH. Add this to your shell profile:
     export PATH=\"$BIN_DIR:\$PATH\"" ;;
     esac
-    say "Update later with: sh $SRC_DIR/scripts/install.sh --update"
+    if [ -f "$SRC_DIR/scripts/install.sh" ]; then
+        say "Update later with: sh $SRC_DIR/scripts/install.sh --update"
+    else
+        say "Update later with: curl -fsSL https://raw.githubusercontent.com/devscafecommunity/clycody/main/scripts/install.sh | sh -s -- --update"
+    fi
 }
 
 case "$ACTION" in
