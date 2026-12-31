@@ -171,6 +171,9 @@ achromatopsia), checked by simulation in the test suite.
 A theme is **one JSON file you can share**. `extends` another theme and change only what you
 want; saved changes show immediately. Format and tokens: [docs/themes.md](docs/themes.md).
 
+**File icons** are part of themes too. With a [Nerd Font](https://www.nerdfonts.com) in your
+terminal, set *Appearance → File Icons* to `nerd`; other fonts get plain symbols.
+
 <img src="docs/assets/themes.png" alt="Nine themes side by side: dark, dracula, cyberpunk, flashbang, hacking, prismarine, midnight, nightsqueeze and colorblind-deuteranopia" width="100%">
 
 ### And the basics, done properly

@@ -245,7 +245,7 @@ fn problems_are_reported_precisely() {
     // Warnings: unknown token, unknown section, bad colour, bad field.
     set.add(
         "odd",
-        r##"{ "name": "Odd", "icons": {}, "styles": {
+        r##"{ "name": "Odd", "sounds": {}, "styles": {
               "sytnax.keyword": "red", "syntax.string": "#12", "syntax.number": { "colour": 1 },
               "syntax.type": "$nope" } }"##,
     )
@@ -254,7 +254,7 @@ fn problems_are_reported_precisely() {
     let all = w.join("\n");
     for needle in [
         "unknown token sytnax.keyword",
-        "\"icons\" is not supported",
+        "\"sounds\" is not supported",
         "\"#12\" is not a colour",
         "unknown field \"colour\"",
         "unknown palette colour $nope",
@@ -336,4 +336,135 @@ fn the_json_schema_and_docs_list_every_token_and_theme() {
             info.id
         );
     }
+    let icons = &schema["properties"]["icons"]["properties"];
+    for field in [
+        "file",
+        "folder",
+        "folderOpen",
+        "extensions",
+        "names",
+        "folders",
+    ] {
+        assert!(icons.get(field).is_some(), "schema lacks icons.{field}");
+        assert!(guide.contains(&format!("| `{field}` |")), "{field}");
+    }
+}
+
+fn icon_theme(json: &str) -> (crate::Theme, Vec<String>) {
+    let mut set = ThemeSet::builtin();
+    set.add("t", json).unwrap();
+    set.resolve("t").unwrap()
+}
+
+#[test]
+fn every_theme_has_icons_in_its_own_colours() {
+    let set = ThemeSet::builtin();
+    for info in set.list() {
+        let (t, _) = set.resolve(&info.id).unwrap();
+        let rust = t.icons.file("main.rs");
+        assert_eq!(rust.nerd, "\u{e7a8}", "{}", info.id);
+        assert_eq!(rust.unicode, "◆");
+        assert_eq!(rust.fg, t.style("syntax.escape").fg, "{}", info.id);
+    }
+}
+
+#[test]
+fn icons_match_names_then_the_longest_extension() {
+    let (t, warnings) = icon_theme(
+        r##"{ "name": "T", "icons": {
+            "extensions": { "test.ts, .spec.ts": "T", "RS": "R" },
+            "names": { "Main.rs": "M" },
+            "folders": { "src": "S" }
+        } }"##,
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let file = |n: &str| t.icons.file(n).nerd.as_str();
+    assert_eq!(file("main.rs"), "M", "names win; case does not matter");
+    assert_eq!(file("lib.rs"), "R");
+    assert_eq!(file("app.spec.ts"), "T");
+    assert_eq!(file("app.ts"), "\u{e628}");
+    assert_eq!(file("Cargo.lock"), "\u{f023}");
+    assert_eq!(file(".gitignore"), "\u{e702}");
+    for plain in ["what", "x.unknown", "", ".", "rs"] {
+        assert_eq!(file(plain), "\u{f016}", "{plain}");
+    }
+    assert_eq!(t.icons.folder("SRC", false).nerd, "S");
+    assert_eq!(t.icons.folder("lib", false).nerd, "\u{f07b}");
+    assert_eq!(t.icons.folder("lib", true).nerd, "\u{f07c}");
+}
+
+#[test]
+fn icons_inherit_field_by_field() {
+    let mut set = ThemeSet::builtin();
+    set.add(
+        "parent",
+        r##"{ "name": "P", "extends": "dracula", "palette": { "hot": "#ff0000" },
+            "icons": { "extensions": { "rs": { "fg": "$hot" }, "foo": { "nerd": "F" } } } }"##,
+    )
+    .unwrap();
+    set.add(
+        "child",
+        r##"{ "name": "C", "extends": "parent", "palette": { "hot": "#00ff00" },
+            "styles": { "editor.dim": "#010203" },
+            "icons": { "file": { "unicode": "-" }, "extensions": { "rs": "🦀" } } }"##,
+    )
+    .unwrap();
+    let (t, warnings) = set.resolve("child").unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let rust = t.icons.file("a.rs");
+    assert_eq!((rust.nerd.as_str(), rust.unicode.as_str()), ("🦀", "🦀"));
+    assert_eq!(rust.fg, Some(Color::Rgb(0, 255, 0)), "the child's palette");
+    // What an entry does not set comes from the generic icon.
+    let foo = t.icons.file("a.foo");
+    assert_eq!((foo.nerd.as_str(), foo.unicode.as_str()), ("F", "-"));
+    assert_eq!(foo.fg, Some(Color::Rgb(1, 2, 3)), "tokens follow the theme");
+}
+
+#[test]
+fn bad_icons_are_warnings_and_keep_the_inherited_one() {
+    let (t, warnings) = icon_theme(
+        r##"{ "name": "T", "icons": {
+            "extensions": {
+                "rs": "abc", "py": "\u001b", "go": { "fg": "$nope" }, "ts": 5,
+                "lua": { "size": 2 }, "md": ""
+            },
+            "sounds": {}
+        } }"##,
+    );
+    let all = warnings.join("\n");
+    for part in [
+        "extensions.rs: \"abc\" is too wide",
+        "extensions.py: ",
+        "extensions.go: unknown palette colour $nope",
+        "extensions.ts: ",
+        "unknown field \"size\"",
+        "icons.sounds",
+    ] {
+        assert!(all.contains(part), "{part} not in:\n{all}");
+    }
+    for (name, glyph) in [
+        ("a.rs", "\u{e7a8}"),
+        ("a.py", "\u{e73c}"),
+        ("a.go", "\u{e627}"),
+    ] {
+        assert_eq!(t.icons.file(name).nerd, glyph);
+    }
+    assert_eq!(t.icons.file("a.md").nerd, "", "an empty icon hides it");
+    let mut set = ThemeSet::builtin();
+    assert!(set.add("x", r#"{ "name": "X", "icons": [] }"#).is_err());
+}
+
+#[test]
+fn the_documented_icon_example_loads() {
+    let docs = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/themes.md");
+    let guide = fs::read_to_string(docs).unwrap();
+    let example = guide
+        .split("```json\n")
+        .filter_map(|part| part.split("```").next())
+        .find(|json| json.contains("\"icons\""))
+        .unwrap();
+    let (t, warnings) = icon_theme(example);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(t.icons.file("a.rs").nerd, "🦀");
+    assert_eq!(t.icons.file("a.test.ts").nerd, "\u{f0c3}");
 }

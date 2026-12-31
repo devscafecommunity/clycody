@@ -284,6 +284,46 @@
         "$ref": "#/$defs/style"
       }
     },
+    "icons": {
+      "type": "object",
+      "description": "File and folder icons. What is absent is inherited.",
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "$ref": "#/$defs/icon",
+          "description": "Files without an icon of their own"
+        },
+        "folder": {
+          "$ref": "#/$defs/icon",
+          "description": "Closed folders"
+        },
+        "folderOpen": {
+          "$ref": "#/$defs/icon",
+          "description": "Open folders"
+        },
+        "extensions": {
+          "type": "object",
+          "description": "Extension → icon. Several at once: \"yaml, yml\". The longest match wins (test.ts before ts).",
+          "additionalProperties": {
+            "$ref": "#/$defs/icon"
+          }
+        },
+        "names": {
+          "type": "object",
+          "description": "Whole file name → icon; wins over extensions",
+          "additionalProperties": {
+            "$ref": "#/$defs/icon"
+          }
+        },
+        "folders": {
+          "type": "object",
+          "description": "Folder name → icon",
+          "additionalProperties": {
+            "$ref": "#/$defs/icon"
+          }
+        }
+      }
+    },
     "terminal": {
       "type": "object",
       "properties": {
@@ -343,6 +383,44 @@
             },
             "reversed": {
               "type": "boolean"
+            }
+          }
+        }
+      ]
+    },
+    "glyph": {
+      "type": "string",
+      "maxLength": 8,
+      "description": "One character, at most two columns wide; empty hides the icon"
+    },
+    "icon": {
+      "description": "A glyph for every font, or an object",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/glyph"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "nerd": {
+              "$ref": "#/$defs/glyph",
+              "description": "Shown with a Nerd Font"
+            },
+            "unicode": {
+              "$ref": "#/$defs/glyph",
+              "description": "Shown with any other font"
+            },
+            "fg": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/color"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A colour, or a token such as syntax.keyword to use its text colour"
             }
           }
         }

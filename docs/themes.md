@@ -58,6 +58,7 @@ language server…) complete token names and check colours as you type.
 | `extends` | Id of another theme (built-in or yours). Everything it sets is inherited. |
 | `palette` | Named colours, used anywhere as `"$name"`. A child theme's palette replaces entries of its parent's, so changing `background` above recolours everything Dracula paints with `$background`. Entries can refer to each other. |
 | `styles` | Token → style. A style is a colour (the text colour) or an object with `fg`, `bg`, `bold`, `dim`, `italic`, `underline`, `reversed`. Fields merge with the inherited style: `{ "bold": true }` keeps the parent's colours. |
+| `icons` | File and folder icons, see [Icons](#icons). |
 | `terminal.ansi` | The 16 colours programs in the integrated terminal ask for (black, red, green, yellow, blue, magenta, cyan, white, then the bright ones). 256-colour and RGB output is shown as is. |
 | `description`, `author`, `version` | Free text, for people. |
 
@@ -73,8 +74,61 @@ colours become the nearest 256-colour when the terminal has no true colour
 Tokens are dotted names, and **a missing token falls back to its parent**:
 `syntax.keyword.control` → `syntax.keyword`. When clycody learns finer tokens, old themes keep
 working, and a theme can already set finer tokens than clycody draws today. Unknown tokens and
-sections are warnings, never errors, so a theme written for a newer clycody still loads. Only
-colours exist today; later sections (icons, layout…) will join the same file.
+sections are warnings, never errors, so a theme written for a newer clycody still loads.
+
+## Icons
+
+The explorer, tabs and file palette show an icon per file type. A terminal can only draw
+characters, so an icon is a character, and which ones exist depends on **your terminal's font**:
+
+```toml
+[appearance]
+icons = "auto"   # "nerd", "unicode" or "off"
+```
+
+- `nerd`: real file-type logos. Needs a [Nerd Font](https://www.nerdfonts.com) selected in your
+  terminal. If you see boxes or question marks, the font is not a Nerd Font.
+- `unicode`: plain symbols (`◆ main.rs`, `¶ README.md`) that most fonts have.
+- `auto`: `nerd` in Ghostty and WezTerm, which include the glyphs, else `unicode`. A program cannot
+  ask the terminal which font it uses, so with a Nerd Font elsewhere, set `nerd`.
+
+A theme changes icons with an `icons` section. Everything it leaves out is inherited, so a theme
+can change one icon, or be only an icon pack on top of another theme:
+
+```json
+{
+  "name": "Dracula with crabs",
+  "extends": "dracula",
+  "icons": {
+    "extensions": {
+      "rs": "🦀",
+      "test.ts, spec.ts": { "nerd": "\uf0c3", "unicode": "✓", "fg": "$green" }
+    },
+    "names": { "Dockerfile": { "fg": "syntax.keyword" } },
+    "folders": { "src": { "nerd": "\uf121" } }
+  }
+}
+```
+
+| Field | Icon of |
+|---|---|
+| `file` | Files without an icon of their own |
+| `folder` | Closed folders |
+| `folderOpen` | Open folders |
+| `extensions` | Files by extension. The longest match wins: `test.ts` before `ts` |
+| `names` | Files by their whole name; wins over `extensions` |
+| `folders` | Folders by name |
+
+An icon is a string (used with every font) or an object with `nerd`, `unicode` and `fg`. `fg` is a
+[colour](#colours) or a token, such as `"syntax.keyword"`, whose text colour it follows. A glyph is
+one character, at most two columns wide; `""` hides the icon. Upper and lower case do not matter,
+and one entry can list several names separated by commas. Find Nerd Font codes in the
+[cheat sheet](https://www.nerdfonts.com/cheat-sheet); in JSON, `f0c3` is written `"\uf0c3"`, and
+codes with five digits are easier to paste as the character itself.
+
+The built-in icons are in
+[`themes/base/icons.json`](../crates/clycody-theme/themes/base/icons.json). Their colours are
+tokens, so they match every theme, including the colour-vision ones.
 
 ## Tokens
 

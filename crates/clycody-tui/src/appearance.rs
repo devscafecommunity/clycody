@@ -4,11 +4,11 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime};
 
-use clycody_config::{Layer, SettingValue, TrueColor};
+use clycody_config::{IconSet, Layer, SettingValue, TrueColor};
 use clycody_theme::{Color, Style, ThemeInfo, ThemeSet};
 
 use crate::app::App;
-use crate::theme;
+use crate::theme::{self, Glyphs};
 
 /// How often the active theme's file is checked for changes.
 const THEME_POLL: Duration = Duration::from_secs(1);
@@ -20,6 +20,8 @@ pub struct AppliedTheme {
     pub id: String,
     /// True colour was used.
     pub truecolor: bool,
+    /// Icon glyphs in use.
+    pub glyphs: Glyphs,
     /// File and its modification time, for user themes.
     pub file: Option<(PathBuf, Option<SystemTime>)>,
 }
@@ -39,6 +41,13 @@ pub(crate) fn env_truecolor() -> bool {
     ["kitty", "alacritty", "foot", "ghostty", "wezterm", "direct"]
         .iter()
         .any(|t| term.contains(t))
+}
+
+/// Whether the terminal draws Nerd Font glyphs with any font, because it
+/// ships them. There is no way to ask which font a terminal uses.
+pub(crate) fn env_nerd_font() -> bool {
+    let program = std::env::var("TERM_PROGRAM").unwrap_or_default();
+    ["ghostty", "wezterm"].contains(&program.to_lowercase().as_str())
 }
 
 fn mtime(path: &PathBuf) -> Option<SystemTime> {
@@ -104,6 +113,15 @@ impl App {
         }
     }
 
+    fn wanted_glyphs(&self) -> Glyphs {
+        match self.settings().appearance.icons {
+            IconSet::Auto if self.env_nerd_font => Glyphs::Nerd,
+            IconSet::Auto | IconSet::Unicode => Glyphs::Unicode,
+            IconSet::Nerd => Glyphs::Nerd,
+            IconSet::Off => Glyphs::Off,
+        }
+    }
+
     /// Scans the themes folder again and re-applies the configured theme.
     pub fn reload_themes(&mut self) {
         self.themes = ThemeSet::load(self.themes_dir().as_deref());
@@ -119,10 +137,11 @@ impl App {
     pub(crate) fn apply_theme(&mut self) {
         let id = self.settings().appearance.theme.clone();
         let truecolor = self.wants_truecolor();
+        let glyphs = self.wanted_glyphs();
         if self
             .applied_theme
             .as_ref()
-            .is_some_and(|t| t.id == id && t.truecolor == truecolor)
+            .is_some_and(|t| t.id == id && t.truecolor == truecolor && t.glyphs == glyphs)
         {
             return;
         }
@@ -136,7 +155,7 @@ impl App {
                 }
             }
         };
-        theme::install(&theme, truecolor);
+        theme::install(&theme, truecolor, glyphs);
         // Renderings with baked-in colours must be redone.
         for p in self.previews.values_mut() {
             p.cache = None;
@@ -157,6 +176,7 @@ impl App {
         self.applied_theme = Some(AppliedTheme {
             id: theme.id,
             truecolor,
+            glyphs,
             file,
         });
     }
@@ -215,6 +235,7 @@ impl App {
             "description": format!("Starts as {}; change any token below (the list is in docs/themes.md). Saved changes show at once.", theme.name),
             "palette": {},
             "styles": styles,
+            "icons": { "extensions": {}, "names": {}, "folders": {} },
         });
         let path = dir.join(format!("{id}.json"));
         let text = serde_json::to_string_pretty(&doc).unwrap_or_default() + "\n";

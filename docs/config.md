@@ -47,6 +47,7 @@ min_pane_height = 4            # 2 to 100
 [appearance]
 theme = "dark"                 # a built-in theme or a file in ~/.config/clycody/themes (docs/themes.md)
 true_color = "auto"            # "auto", "on" or "off" (nearest of the 256 standard colours)
+icons = "auto"                 # "auto", "nerd" (needs a Nerd Font), "unicode" or "off" (docs/themes.md#icons)
 
 [keymap]
 preset = "cua"                 # the only preset so far

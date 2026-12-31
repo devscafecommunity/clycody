@@ -31,6 +31,7 @@ fn fixture(tag: &str) -> PathBuf {
 fn app(tag: &str) -> (App, PathBuf) {
     let d = fixture(tag);
     let mut a = App::new(&d);
+    a.env_nerd_font = false;
     a.prepare(Rect::new(0, 0, W, H));
     (a, d)
 }
@@ -2844,4 +2845,82 @@ fn terminal_colours_follow_the_theme() {
         Color::Indexed(200),
         "the 256-colour cube is unchanged"
     );
+}
+
+#[test]
+fn file_icons_follow_the_setting_and_the_theme() {
+    let (mut a, d, user) = themed_app("icons");
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    let set = |a: &mut App, icons: &str| {
+        fs::write(
+            &user,
+            format!("[appearance]\ntheme = \"mine\"\nicons = \"{icons}\"\n"),
+        )
+        .unwrap();
+        let loaded = a.config_sources.as_ref().unwrap().load();
+        a.reload_config(loaded);
+        screen(a)
+    };
+    let has = |s: &[String], t: &str| s.iter().any(|l| l.contains(t));
+    let theme = |rs: &str| {
+        let json = format!(
+            r##"{{ "name": "Mine", "icons": {{ "extensions": {{ "rs": {rs} }},
+                "names": {{ "notes.txt": "N" }} }} }}"##
+        );
+        fs::write(d.join("cfg/themes/mine.json"), json).unwrap();
+    };
+    theme(r##"{ "fg": "#ff0000" }"##);
+    a.reload_themes();
+
+    // `auto` follows what the terminal ships.
+    let s = set(&mut a, "auto");
+    assert!(
+        has(&s, "▾ src") && has(&s, "◆ main.rs") && has(&s, "N notes.txt"),
+        "{s:?}"
+    );
+    assert!(s[0].contains(" ◆ main.rs × "), "{}", s[0]);
+    a.env_nerd_font = true;
+    a.apply_theme();
+    assert!(has(&screen(&mut a), "\u{e7a8} main.rs"));
+    a.env_nerd_font = false;
+    let s = set(&mut a, "nerd");
+    assert!(
+        has(&s, "▾ \u{f07c} src") && has(&s, "\u{e7a8} main.rs"),
+        "{s:?}"
+    );
+
+    // Coloured in the tab and in the palette; the selected row stays plain.
+    let red = ratatui::style::Color::Rgb(255, 0, 0);
+    let tab = a.frame.panes[0].tabs[0].rect;
+    assert_eq!(rendered(&mut a)[(tab.x + 1, tab.y)].fg, red);
+    a.set_files(vec!["notes.txt".into(), "src/main.rs".into()]);
+    key(&mut a, "ctrl+p");
+    typ(&mut a, "s");
+    let buf = rendered(&mut a);
+    let p = a.palette.as_ref().unwrap();
+    let row = p
+        .items
+        .iter()
+        .position(|i| i.label == "src/main.rs")
+        .unwrap();
+    let cell = &buf[(p.rect.x + 2, p.rect.y + 2 + row as u16)];
+    assert_eq!(cell.symbol(), "\u{e7a8}");
+    assert_eq!(cell.fg == red, row != p.palette.selected);
+    key(&mut a, "esc");
+
+    // A wide icon widens the column for all, so names stay aligned.
+    theme(r#""🦀""#);
+    a.reload_themes();
+    let buf = rendered(&mut a);
+    let col = |name: &str| {
+        (1..H).find_map(|y| {
+            let line: Vec<&str> = (0..27).map(|x| buf[(x, y)].symbol()).collect();
+            (0..27).find(|&x| line[x..].concat().starts_with(name))
+        })
+    };
+    assert_eq!(col("main.rs").unwrap(), col("notes.txt").unwrap() + 2);
+
+    let s = set(&mut a, "off");
+    assert!(has(&s, "▾ src") && s[0].contains(" main.rs × "), "{s:?}");
+    assert!(!has(&s, "🦀") && !has(&s, "N notes.txt"));
 }

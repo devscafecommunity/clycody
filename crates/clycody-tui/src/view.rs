@@ -3,18 +3,18 @@
 use clycody_core::{DocId, DocumentBuffer};
 use clycody_layout::palette::Mode;
 use clycody_layout::tree::Axis;
-use clycody_layout::{DockSide, PaneLayout, Rect};
+use clycody_layout::{DockSide, PaneLayout, Rect, TabSlot};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::style::Style;
 use ratatui::widgets::{Block, Widget};
 use unicode_width::UnicodeWidthStr;
 
-use crate::app::{App, Diag, Focus, PaletteState};
+use crate::app::{App, Diag, Focus, PaletteAction, PaletteState};
 use crate::arrange::Border;
 use crate::editor::{self, View};
 use crate::nav::{Hover, Panel, Place};
-use crate::theme;
+use crate::theme::{self, DrawnIcon};
 
 fn r(rect: Rect) -> ratatui::layout::Rect {
     ratatui::layout::Rect::new(rect.x, rect.y, rect.w, rect.h)
@@ -304,6 +304,7 @@ fn draw_tab_bar(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             &slot.label,
             style,
         );
+        draw_tab_icon(buf, app, slot);
         let marker = if slot.label.contains('●') {
             theme::matched()
         } else {
@@ -313,6 +314,42 @@ fn draw_tab_bar(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             c.set_style(marker.bg(style.bg.unwrap_or_default()));
         }
     }
+}
+
+/// Colours the icon at the start of a tab's label.
+fn draw_tab_icon(buf: &mut Buffer, app: &App, slot: &TabSlot) {
+    if app.preview_doc(slot.tab).is_some() {
+        return;
+    }
+    let path = app
+        .doc_of(slot.tab)
+        .and_then(|d| app.docs.get(&d))
+        .and_then(|b| b.path());
+    let name = path.and_then(|p| p.file_name());
+    let icon = name.and_then(|n| theme::file_icon(&n.to_string_lossy()));
+    if let (Some(fg), true) = (icon.and_then(|i| i.fg), slot.rect.w > 1) {
+        if let Some(c) = buf.cell_mut((slot.rect.x + 1, slot.rect.y)) {
+            c.set_fg(fg);
+        }
+    }
+}
+
+/// Draws an icon and returns where the name goes. Selected rows keep their
+/// own colour, which is the readable one on that background.
+fn put_icon(
+    buf: &mut Buffer,
+    (x, y): (u16, u16),
+    max_x: u16,
+    icon: Option<DrawnIcon>,
+    base: Style,
+    selected: bool,
+) -> u16 {
+    let Some(icon) = icon else { return x };
+    let style = match icon.fg {
+        Some(fg) if !selected => base.fg(fg),
+        _ => base,
+    };
+    put(buf, x, y, max_x, &icon.text, style)
 }
 
 fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
@@ -679,7 +716,7 @@ fn draw_explorer(buf: &mut Buffer, app: &App, dock: Rect) {
         if selected {
             fill(buf, Rect::new(dock.x, y, dock.w, 1), " ", base);
         }
-        let icon = match (n.is_dir, n.expanded) {
+        let arrow = match (n.is_dir, n.expanded) {
             (true, true) => "▾ ",
             (true, false) => "▸ ",
             _ => "  ",
@@ -689,9 +726,15 @@ fn draw_explorer(buf: &mut Buffer, app: &App, dock: Rect) {
             dock.x + 1 + (n.depth as u16 * 2).min(dock.w),
             y,
             dock.right(),
-            icon,
+            arrow,
             base,
         );
+        let icon = if n.is_dir {
+            theme::folder_icon(&n.name, n.expanded)
+        } else {
+            theme::file_icon(&n.name)
+        };
+        let x = put_icon(buf, (x, y), dock.right(), icon, base, selected);
         let style = if n.is_dir && !selected {
             theme::directory()
         } else {
@@ -1132,7 +1175,13 @@ fn draw_palette(buf: &mut Buffer, p: &PaletteState) {
         fill(buf, Rect::new(inner_x, y, max_x - inner_x, 1), " ", base);
         let detail_w = item.detail.width() as u16;
         let label_max = max_x.saturating_sub(detail_w + 2);
-        let mut x = inner_x + 1;
+        let icon = match &item.action {
+            PaletteAction::OpenFile(path) => {
+                theme::file_icon(path.rsplit('/').next().unwrap_or(path))
+            }
+            _ => None,
+        };
+        let mut x = put_icon(buf, (inner_x + 1, y), label_max, icon, base, selected);
         for (i, ch) in item.label.chars().enumerate() {
             let style = if item.positions.contains(&i) {
                 theme::matched().bg(base.bg.unwrap_or_default())

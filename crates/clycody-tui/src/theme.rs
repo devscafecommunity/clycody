@@ -10,8 +10,39 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use clycody_syntax::Highlight;
-use clycody_theme::{Theme, ThemeSet};
+use clycody_theme::{Icon, Icons, Theme, ThemeSet};
 use ratatui::style::{Color, Modifier, Style};
+use unicode_width::UnicodeWidthStr;
+
+/// Which glyph of each icon to draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Glyphs {
+    /// Nerd Font.
+    Nerd,
+    /// Any font.
+    Unicode,
+    /// No icons.
+    Off,
+}
+
+impl Glyphs {
+    fn of(self, icon: &Icon) -> &str {
+        match self {
+            Self::Nerd => &icon.nerd,
+            Self::Unicode => &icon.unicode,
+            Self::Off => "",
+        }
+    }
+}
+
+/// An icon ready to draw before a name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DrawnIcon {
+    /// Glyph plus spacing, equally wide for every icon of the theme.
+    pub text: String,
+    /// Colour; `None` keeps the colour of the text.
+    pub fg: Option<Color>,
+}
 
 /// A theme converted for drawing.
 #[derive(Debug)]
@@ -20,6 +51,11 @@ pub struct Active {
     pub id: String,
     styles: HashMap<String, Style>,
     ansi: [Option<Color>; 16],
+    icons: Icons,
+    glyphs: Glyphs,
+    /// Columns of the widest icon.
+    icon_width: usize,
+    truecolor: bool,
 }
 
 fn convert_color(c: clycody_theme::Color, truecolor: bool) -> Color {
@@ -57,7 +93,7 @@ fn convert(s: clycody_theme::Style, truecolor: bool) -> Style {
 
 impl Active {
     /// Converts `theme` (RGB becomes the nearest 256-colour without `truecolor`).
-    pub fn new(theme: &Theme, truecolor: bool) -> Self {
+    pub fn new(theme: &Theme, truecolor: bool, glyphs: Glyphs) -> Self {
         let styles = clycody_theme::TOKENS
             .iter()
             .map(|(t, _)| ((*t).to_string(), convert(theme.style(t), truecolor)))
@@ -66,7 +102,27 @@ impl Active {
             id: theme.id.clone(),
             styles,
             ansi: theme.ansi.map(|c| c.map(|c| convert_color(c, truecolor))),
+            icon_width: theme
+                .icons
+                .iter()
+                .map(|i| glyphs.of(i).width())
+                .max()
+                .unwrap_or(0),
+            icons: theme.icons.clone(),
+            glyphs,
+            truecolor,
         }
+    }
+
+    fn draw(&self, icon: &Icon) -> Option<DrawnIcon> {
+        let glyph = self.glyphs.of(icon);
+        // Glyphs of non-"Mono" Nerd Fonts spill into the next cell, so there
+        // is always a space.
+        let space = self.icon_width.saturating_sub(glyph.width()) + 1;
+        (!glyph.is_empty()).then(|| DrawnIcon {
+            text: format!("{glyph}{}", " ".repeat(space)),
+            fg: icon.fg.map(|c| convert_color(c, self.truecolor)),
+        })
     }
 
     fn get(&self, token: &str) -> Style {
@@ -79,8 +135,8 @@ thread_local! {
 }
 
 /// Makes `theme` the one this thread draws with.
-pub fn install(theme: &Theme, truecolor: bool) {
-    let active = Rc::new(Active::new(theme, truecolor));
+pub fn install(theme: &Theme, truecolor: bool, glyphs: Glyphs) {
+    let active = Rc::new(Active::new(theme, truecolor, glyphs));
     ACTIVE.with(|a| *a.borrow_mut() = Some(active));
 }
 
@@ -92,7 +148,7 @@ pub fn active() -> Rc<Active> {
                 let (dark, _) = ThemeSet::builtin()
                     .resolve("dark")
                     .expect("the built-in dark theme resolves");
-                Rc::new(Active::new(&dark, true))
+                Rc::new(Active::new(&dark, true, Glyphs::Unicode))
             })
             .clone()
     })
@@ -106,6 +162,18 @@ pub fn token(name: &str) -> Style {
 /// Terminal colour for ANSI index `i` (0–15) when the theme sets one.
 pub fn ansi(i: u8) -> Option<Color> {
     active().ansi.get(usize::from(i)).copied().flatten()
+}
+
+/// Icon of a file, by its name.
+pub fn file_icon(name: &str) -> Option<DrawnIcon> {
+    let a = active();
+    a.draw(a.icons.file(name))
+}
+
+/// Icon of a folder, by its name.
+pub fn folder_icon(name: &str, open: bool) -> Option<DrawnIcon> {
+    let a = active();
+    a.draw(a.icons.folder(name, open))
 }
 
 /// Default text and background.

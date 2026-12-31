@@ -78,6 +78,8 @@ pub struct AppearanceSettings {
     pub theme: String,
     /// Whether to send true colour (24-bit) to the terminal.
     pub true_color: TrueColor,
+    /// Glyphs used for file icons.
+    pub icons: IconSet,
 }
 
 impl Default for AppearanceSettings {
@@ -85,6 +87,7 @@ impl Default for AppearanceSettings {
         Self {
             theme: "dark".into(),
             true_color: TrueColor::Auto,
+            icons: IconSet::Auto,
         }
     }
 }
@@ -99,6 +102,21 @@ pub enum TrueColor {
     /// Always 24-bit colour.
     On,
     /// Nearest 256-colour.
+    Off,
+}
+
+/// `appearance.icons`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum IconSet {
+    /// Nerd Font glyphs in terminals known to include them, else Unicode.
+    #[default]
+    Auto,
+    /// Nerd Font glyphs.
+    Nerd,
+    /// Symbols most fonts have.
+    Unicode,
+    /// No icons.
     Off,
 }
 

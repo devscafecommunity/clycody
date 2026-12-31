@@ -48,6 +48,7 @@ struct PartialLayout {
 struct PartialAppearance {
     theme: Option<ThemeName>,
     true_color: Option<crate::TrueColor>,
+    icons: Option<crate::IconSet>,
 }
 
 /// A theme id: letters, digits, `-` and `_` (file names of the themes folder).
@@ -160,6 +161,7 @@ impl PartialConfig {
             &mut config.appearance.true_color,
             self.appearance.true_color,
         );
+        set(&mut config.appearance.icons, self.appearance.icons);
         for o in self.keymap.overrides {
             match o.action.0.0 {
                 Some(action) => config.keymap.bind(o.scope.0, o.chord.0, action),
