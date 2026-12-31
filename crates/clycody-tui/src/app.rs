@@ -32,6 +32,7 @@ use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
 use crate::preview::Preview;
 use crate::sessions::{TermRequest, Terminals};
 use crate::settings_ui::SettingsState;
+use crate::theme;
 
 /// Which area receives keys (overlays aside).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -235,6 +236,8 @@ pub struct App {
     pub(crate) theme_checked: Instant,
     /// The terminal says it shows 24-bit colour.
     pub(crate) env_truecolor: bool,
+    /// The terminal ships Nerd Font glyphs.
+    pub(crate) env_nerd_font: bool,
     /// Config files, for the settings window to write.
     pub(crate) config_sources: Option<ConfigSources>,
     /// Border just moved from the keyboard, and when.
@@ -293,6 +296,7 @@ impl App {
             applied_theme: None,
             theme_checked: Instant::now(),
             env_truecolor: crate::appearance::env_truecolor(),
+            env_nerd_font: crate::appearance::env_nerd_font(),
             config_sources: None,
             border_flash: None,
             nav: Nav::default(),
@@ -1875,7 +1879,10 @@ impl App {
                 .map_or_else(|| "untitled".into(), |n| n.to_string_lossy().into_owned());
             match t.content {
                 TabContent::Document(_) => TabInfo {
-                    title: name,
+                    title: match theme::file_icon(&name) {
+                        Some(icon) => icon.text + &name,
+                        None => name,
+                    },
                     dirty: buf.is_some_and(DocumentBuffer::is_dirty),
                 },
                 TabContent::Preview(_) => TabInfo {

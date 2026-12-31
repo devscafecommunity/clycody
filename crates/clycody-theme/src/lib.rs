@@ -13,6 +13,7 @@
 //!     "syntax.keyword": { "fg": "$accent", "bold": true },
 //!     "syntax.string": "#f1fa8c"
 //!   },
+//!   "icons": { "extensions": { "rs": { "unicode": "R", "fg": "$accent" } } },
 //!   "terminal": { "ansi": ["#21222c", "#ff5555", "..."] }
 //! }
 //! ```
@@ -32,6 +33,7 @@
 
 mod builtin;
 mod color;
+mod icons;
 mod tokens;
 
 use std::collections::{BTreeMap, HashMap};
@@ -40,6 +42,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value};
 
 pub use color::{Color, rgb_to_256};
+pub use icons::{Icon, Icons};
 pub use tokens::TOKENS;
 
 /// Light or dark: what a theme inherits from when it extends nothing, and
@@ -101,11 +104,21 @@ pub struct Theme {
     pub styles: HashMap<String, Style>,
     /// The terminal's 16 ANSI colours, when the theme sets them.
     pub ansi: [Option<Color>; 16],
+    /// File and folder icons.
+    pub icons: Icons,
     /// File it came from (`None`: built in).
     pub path: Option<PathBuf>,
 }
 
 impl Theme {
+    /// An icon's colour: a colour value or the name of a token.
+    fn color(&self, v: &Value, palette: &Map<String, Value>) -> Result<Color, String> {
+        match v.as_str() {
+            Some(token) if known_token(token) => Ok(self.style(token).fg.unwrap_or(Color::Default)),
+            _ => color::parse(v, palette),
+        }
+    }
+
     /// Style of `token`, falling back to its parents (`a.b.c` → `a.b` → `a`).
     pub fn style(&self, token: &str) -> Style {
         let mut t = token;
@@ -130,6 +143,7 @@ struct Source {
     palette: Map<String, Value>,
     styles: Map<String, Value>,
     ansi: Option<Vec<Value>>,
+    icons: Map<String, Value>,
     path: Option<PathBuf>,
     warnings: Vec<String>,
 }
@@ -149,6 +163,8 @@ pub struct ThemeInfo {
 #[derive(Debug, Clone, Default)]
 pub struct ThemeSet {
     sources: BTreeMap<String, Source>,
+    /// Icons under every theme.
+    base_icons: Map<String, Value>,
     /// Theme files that could not be read or parsed.
     pub errors: Vec<String>,
 }
@@ -170,6 +186,10 @@ impl ThemeSet {
                 }
                 Err(e) => set.errors.push(format!("built-in theme {id}: {e}")),
             }
+        }
+        match parse(builtin::ICONS, None) {
+            Ok(src) => set.base_icons = src.icons,
+            Err(e) => set.errors.push(format!("built-in icons: {e}")),
         }
         set
     }
@@ -287,18 +307,23 @@ impl ThemeSet {
                 }
             }
         }
+        let mut theme = Theme {
+            id,
+            name: top.name.clone(),
+            kind,
+            styles,
+            ansi: colors,
+            icons: Icons::default(),
+            path: top.path.clone(),
+        };
+        let layers = chain.iter().rev().map(|(_, s)| &s.icons);
+        theme.icons = icons::resolve(
+            std::iter::once(&self.base_icons).chain(layers),
+            |v| theme.color(v, &palette),
+            |e| warnings.push(format!("{}: {e}", top.name)),
+        );
         warnings.dedup();
-        Ok((
-            Theme {
-                id,
-                name: top.name.clone(),
-                kind,
-                styles,
-                ansi: colors,
-                path: top.path.clone(),
-            },
-            warnings,
-        ))
+        Ok((theme, warnings))
     }
 }
 
@@ -357,6 +382,8 @@ fn parse(text: &str, path: Option<PathBuf>) -> Result<Source, String> {
         Some(Value::Array(a)) if a.len() == 16 => Some(a),
         Some(_) => return Err("\"terminal.ansi\" must list 16 colours".into()),
     };
+    let icons = object(obj.remove("icons"), "icons")?;
+    warnings.extend(icons::check(&icons)?.iter().map(|w| format!("{name}: {w}")));
     obj.remove("$schema");
     obj.remove("version");
     obj.remove("author");
@@ -373,6 +400,7 @@ fn parse(text: &str, path: Option<PathBuf>) -> Result<Source, String> {
         palette,
         styles,
         ansi,
+        icons,
         path,
         warnings,
     })

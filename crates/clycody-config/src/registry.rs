@@ -186,6 +186,14 @@ pub fn settings() -> Vec<SettingInfo> {
             true,
         ),
         s(
+            "appearance.icons",
+            "Appearance",
+            "File Icons",
+            "Icons in the explorer, tabs and file palette. nerd needs a Nerd Font in your terminal (nerdfonts.com); unicode works with most fonts; auto picks nerd where the terminal includes the glyphs (Ghostty, WezTerm). Themes can change the icons.",
+            SettingKind::Choice(&["auto", "nerd", "unicode", "off"]),
+            true,
+        ),
+        s(
             "editor.tab_size",
             "Editor",
             "Tab Size",
@@ -334,6 +342,15 @@ impl Config {
                     crate::TrueColor::Auto => "auto",
                     crate::TrueColor::On => "on",
                     crate::TrueColor::Off => "off",
+                }
+                .into(),
+            ),
+            "appearance.icons" => Text(
+                match self.appearance.icons {
+                    crate::IconSet::Auto => "auto",
+                    crate::IconSet::Nerd => "nerd",
+                    crate::IconSet::Unicode => "unicode",
+                    crate::IconSet::Off => "off",
                 }
                 .into(),
             ),

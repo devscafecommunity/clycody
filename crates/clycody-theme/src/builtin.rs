@@ -44,3 +44,6 @@ pub(crate) const THEMES: &[(&str, &str)] = &[
     ("nightsqueeze", include_str!("../themes/nightsqueeze.json")),
     ("prismarine", include_str!("../themes/prismarine.json")),
 ];
+
+/// Icons inherited by every theme.
+pub(crate) const ICONS: &str = include_str!("../themes/base/icons.json");
