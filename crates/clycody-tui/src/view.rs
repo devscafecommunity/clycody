@@ -299,6 +299,24 @@ fn draw_preview(buf: &mut Buffer, app: &App, tab: clycody_layout::TabId, body: R
         for (text, style) in &line.spans {
             x = put(buf, x, y, body.right().saturating_sub(1), text, *style);
         }
+        let selected = p
+            .sel
+            .and_then(|s| crate::preview::selected_cells(s, p.scroll + row));
+        if let Some((a, b)) = selected {
+            // Up to the text's end, plus one cell to show a selected line break.
+            let text_end = x.saturating_sub(body.x + 1) as usize + 1;
+            let end = b.min(text_end);
+            let last = body.right().saturating_sub(1);
+            for cx in a..end {
+                let cell_x = body.x as usize + 1 + cx;
+                if cell_x >= last as usize {
+                    break;
+                }
+                if let Some(c) = buf.cell_mut((cell_x as u16, y)) {
+                    c.set_style(theme::selection());
+                }
+            }
+        }
     }
 }
 

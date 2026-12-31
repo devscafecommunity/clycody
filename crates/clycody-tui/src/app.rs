@@ -104,6 +104,7 @@ enum Drag {
     Divider(Divider),
     Dock(DockSide),
     Select { pane: PaneId, tab: TabId },
+    PreviewSelect { pane: PaneId, tab: TabId },
 }
 
 /// Syntax state of one document.
@@ -809,6 +810,14 @@ impl App {
                     }),
                 }
             }
+            Action::EditCopy if self.active_preview().is_some() => {
+                let (_, tab, _) = self.active_preview().expect("checked");
+                self.copy_preview(tab);
+            }
+            Action::EditSelectAll if self.active_preview().is_some() => {
+                let (_, tab, _) = self.active_preview().expect("checked");
+                self.select_all_preview(tab);
+            }
             Action::EditCopy => self.copy(false),
             Action::EditCut => self.copy(true),
             Action::EditPaste => {
@@ -1363,7 +1372,7 @@ impl App {
     }
 
     fn editor_key(&mut self, key: KeyInput) {
-        if key.chord.key == Key::Esc {
+        if key.chord.key == Key::Esc && self.active_preview().is_none() {
             if let Some((_, tab, _)) = self.active_editor() {
                 let head = self.views[&tab].sel.head;
                 self.set_selection(tab, Selection::point(head));
@@ -1448,6 +1457,12 @@ impl App {
         }
     }
 
+    /// Forgets the last click (tests: the next click counts as a first one).
+    #[cfg(test)]
+    pub(crate) fn last_click_reset(&mut self) {
+        self.last_click = None;
+    }
+
     fn click_count(&mut self, col: u16, row: u16) -> u8 {
         let now = Instant::now();
         let n = match self.last_click {
@@ -1466,6 +1481,11 @@ impl App {
             MouseKind::Drag(Button::Left) if self.tab_drag.is_some() => self.drag_tab(m.col, m.row),
             MouseKind::Drag(Button::Left) => self.mouse_drag(m),
             MouseKind::Up(_) => {
+                if let Some(Drag::PreviewSelect { tab, .. }) = self.drag {
+                    if let Some(doc) = self.preview_doc(tab) {
+                        self.release_preview(tab, doc);
+                    }
+                }
                 self.drag = None;
                 self.drop_tab();
             }
@@ -1536,11 +1556,13 @@ impl App {
             (HitTarget::EditorBody { pane }, Button::Left) => {
                 self.ws.focus(pane);
                 self.focus = Focus::Editor;
-                if let Some((_, tab, doc)) = self.active_preview() {
+                if let Some((_, tab, _)) = self.active_preview() {
                     let body = self.frame.pane(pane).map_or_else(Rect::default, |p| p.body);
                     let col = m.col.saturating_sub(body.x + 1) as usize;
                     let row = m.row.saturating_sub(body.y) as usize;
-                    self.click_preview(tab, doc, col, row);
+                    let clicks = self.click_count(m.col, m.row);
+                    self.press_preview(tab, col, row, clicks);
+                    self.drag = Some(Drag::PreviewSelect { pane, tab });
                     return;
                 }
                 let Some((_, tab, doc)) = self.active_editor() else {
@@ -1596,6 +1618,14 @@ impl App {
                     main_h,
                     self.layout_cfg.min_pane_height,
                 );
+            }
+            Some(Drag::PreviewSelect { pane, tab }) => {
+                let Some(body) = self.frame.pane(pane).map(|p| p.body) else {
+                    return;
+                };
+                let col = m.col.saturating_sub(body.x + 1) as usize;
+                let row = m.row as isize - body.y as isize;
+                self.drag_preview(tab, col, row, body.h as usize);
             }
             Some(Drag::Select { pane, tab }) => {
                 let Some(doc) = self.doc_of(tab) else { return };
