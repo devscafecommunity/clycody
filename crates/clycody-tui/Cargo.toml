@@ -11,6 +11,7 @@ authors.workspace = true
 [dependencies]
 clycody-core.workspace = true
 clycody-config.workspace = true
+ropey.workspace = true
 clycody-layout.workspace = true
 clycody-syntax.workspace = true
 clycody-lsp.workspace = true

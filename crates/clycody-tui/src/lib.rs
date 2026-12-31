@@ -13,6 +13,7 @@ pub mod clipboard;
 pub mod completion;
 pub mod editor;
 pub mod explorer;
+pub mod folding;
 pub mod input;
 pub mod nav;
 pub mod terminal;

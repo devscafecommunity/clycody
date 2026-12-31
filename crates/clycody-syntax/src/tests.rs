@@ -221,3 +221,30 @@ fn capture_names_map() {
     }
     assert!(format!("{:?}", Syntax::new(Lang::Json).unwrap()).contains("Json"));
 }
+
+#[test]
+fn fold_ranges_follow_the_tree() {
+    let src = "/// Docs\n/// more\nfn main() {\n    let v = vec![\n        1,\n    ];\n    if true { x(); }\n}\n\nstruct S {\n    a: i32,\n}\n";
+    let rope = Rope::from_str(src);
+    let mut s = Syntax::new(Lang::Rust).unwrap();
+    assert!(
+        s.fold_ranges(&rope).is_empty(),
+        "nothing before the first parse"
+    );
+    s.parse(&rope);
+    let ranges = s.fold_ranges(&rope);
+    // fn body without its `}`, the vec! literal, the struct; not the one-line `if`.
+    assert!(ranges.contains(&(2, 6, false)), "{ranges:?}");
+    assert!(ranges.contains(&(3, 4, false)), "{ranges:?}");
+    assert!(ranges.contains(&(9, 10, false)), "{ranges:?}");
+    assert!(!ranges.iter().any(|r| r.0 == 6));
+    let starts: Vec<usize> = ranges.iter().map(|r| r.0).collect();
+    let mut dedup = starts.clone();
+    dedup.dedup();
+    assert_eq!(starts, dedup, "one range per start line");
+
+    let py = Rope::from_str("def f():\n    if x:\n        pass\n    return 1\n");
+    let mut s = Syntax::new(Lang::Python).unwrap();
+    s.parse(&py);
+    assert_eq!(s.fold_ranges(&py), vec![(0, 3, false), (1, 2, false)]);
+}

@@ -243,6 +243,7 @@ dependencies = [
  "crossterm",
  "ignore",
  "ratatui",
+ "ropey",
  "unicode-width",
 ]
 

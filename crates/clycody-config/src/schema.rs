@@ -30,6 +30,7 @@ struct PartialEditor {
     scroll_off: Option<Bounded<0, 100>>,
     scroll_lines: Option<Bounded<1, 100>>,
     auto_complete: Option<bool>,
+    fold_mode: Option<crate::FoldMode>,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -141,6 +142,7 @@ impl PartialEditor {
         set(&mut out.scroll_off, self.scroll_off);
         set(&mut out.scroll_lines, self.scroll_lines);
         set(&mut out.auto_complete, self.auto_complete);
+        set(&mut out.fold_mode, self.fold_mode);
     }
 }
 

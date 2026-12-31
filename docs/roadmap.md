@@ -24,9 +24,8 @@ Suggested order. Earlier items unblock later ones.
 1. ✅ **Config layering + hot reload**: see [config.md](config.md). Lives in `clycody-config`.
 2. ✅ **Go to definition, references, hover, completion**: requests in `clycody-lsp/src/requests.rs`, UI in `clycody-tui/src/nav.rs` and `clycody-tui/src/completion.rs`.
    - Next: incremental `didChange` (ranges in the negotiated position encoding), signature help, and documentation for the selected suggestion (`completionItem/resolve`).
-3. **Folding (AST + indent)**: `FoldState` and its projection already exist in `clycody-core/src/fold.rs`.
-   - Produce `FoldRegion`s from tree-sitter (block nodes per language) with an indent fallback.
-   - Render via `FoldState::visible_lines`, add a fold gutter `HitTarget`, and add fold actions plus the `editor.fold_mode` config.
+3. ✅ **Folding (AST + indent)**: regions from `Syntax::fold_ranges` or `clycody_core::fold::indent_regions`, per-view state in `clycody-tui/src/folding.rs`.
+   - Next: fold comment and import groups, persist folds with the session (item 5).
 4. **Full command palette**: add `@` document symbols (tree-sitter outline or LSP `documentSymbol`) to `clycody-layout/src/palette.rs::Mode`, with preview-on-highlight (transient tab).
 5. **Session snapshot + WAL recovery**: design in [session-recovery.md](session-recovery.md). Persist layout and tabs to `session.toml`, write the per-doc WAL, and show the restore banner.
 6. **`vim-lite` preset**: Normal/Insert/Visual modes in the editor input handler (`clycody-tui/src/editor.rs`); same layout/agent chords as `cua`.
@@ -36,7 +35,7 @@ Also planned for Phase 2:
 - [x] Unified diagnostics panel (#6)
 - [x] Go to definition / references, hover, go back (`Alt+-`)
 - [x] Completion: popup while typing or with `Ctrl+Space`, fuzzy filtering, server trigger characters, auto-imports (`additionalTextEdits`), `editor.auto_complete`
-- [ ] Folding (AST + indent)
+- [x] Folding: syntax tree (indentation fallback), gutter markers, `Alt+Z`, fold/unfold all, `editor.fold_mode`
 - [x] Config layering + hot reload, keymap overrides
 - [ ] Full command palette (`>`, `@`, `:`)
 - [ ] Session snapshot + WAL recovery
@@ -66,6 +65,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 |---|---|---|
 | Undo/redo + tree-sitter | full re-parse after undo/redo (79 ms on a 9k-line file) | expose undo/redo edits from `DocumentBuffer` and feed them to `Syntax::edit` |
 | LSP sync | full text on every debounced change (120 ms) | incremental sync (Phase 2 item 2) |
+| Folding | undo/redo that changes the line count unfolds the document (undo does not report where lines moved); runs of line comments and imports do not fold | expose undo edits (see the first row) |
 | Completion | snippets are inserted as plain text (placeholders dropped, no tab stops); no documentation side panel; commit characters ignored | snippet sessions; `completionItem/resolve` |
 | LSP servers | `[lsp.*]` command changes need a restart | restart the affected server and re-open its documents |
 | Multiple views of one doc | other views' cursors shift with each edit, but their scroll does not | map scroll anchors through edits |

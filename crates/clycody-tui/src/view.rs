@@ -124,31 +124,39 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     };
     let gutter = editor::gutter_width(text.len_lines());
     let cursor_line = text.char_to_line(view.sel.head);
-    // Highlights for the visible lines only.
-    let first = text.line_to_char(view.scroll_line);
-    let last_line = view.scroll_line + body.h as usize;
-    let last = if last_line < text.len_lines() {
-        text.line_to_char(last_line)
-    } else {
-        text.len_chars()
-    };
-    let hl = match app.syntax.get(&doc) {
-        Some(s) => s.syntax.highlights(text.rope(), first..last),
-        None => Vec::new(),
-    };
-    let diags = app.diagnostics.get(&doc).map_or(&[][..], Vec::as_slice);
-    let hl = Highlights {
-        first,
-        kinds: &hl,
-        diags,
-    };
-    for row in 0..body.h {
-        let line = view.scroll_line + row as usize;
-        if line >= text.len_lines() {
-            break;
+    let folds = app.folds(tab.id);
+    let lines = visible_lines(
+        app,
+        tab.id,
+        view.scroll_line,
+        body.h as usize,
+        text.len_lines(),
+    );
+    // Highlights for the visible lines only, one query per run of
+    // consecutive lines (folds split them).
+    let mut runs: Vec<(usize, Vec<Option<clycody_syntax::Highlight>>)> = Vec::new();
+    if let Some(s) = app.syntax.get(&doc) {
+        let mut i = 0;
+        while i < lines.len() {
+            let mut j = i;
+            while j + 1 < lines.len() && lines[j + 1] == lines[j] + 1 {
+                j += 1;
+            }
+            let first = text.line_to_char(lines[i]);
+            let last = if lines[j] + 1 < text.len_lines() {
+                text.line_to_char(lines[j] + 1)
+            } else {
+                text.len_chars()
+            };
+            runs.push((first, s.syntax.highlights(text.rope(), first..last)));
+            i = j + 1;
         }
-        let y = body.y + row;
-        let nr = format!("{:>w$}  ", line + 1, w = gutter.saturating_sub(2) as usize);
+    }
+    let diags = app.diagnostics.get(&doc).map_or(&[][..], Vec::as_slice);
+    let hl = Highlights { runs: &runs, diags };
+    for (row, &line) in lines.iter().enumerate() {
+        let y = body.y + row as u16;
+        let nr = format!("{:>w$}   ", line + 1, w = gutter.saturating_sub(3) as usize);
         let nr_style = if line == cursor_line {
             theme::line_nr_active()
         } else {
@@ -161,8 +169,20 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             .map(|d| d.severity)
             .min()
         {
-            let x = body.x + gutter.saturating_sub(2);
+            let x = body.x + gutter.saturating_sub(3);
             put(buf, x, y, body.right(), "●", theme::severity(sev));
+        }
+        let region = folds.and_then(|f| f.region_at_line(line).map(|r| f.is_collapsed(r.id)));
+        if let Some(collapsed) = region {
+            let marker = if collapsed { "▸" } else { "▾" };
+            put(
+                buf,
+                body.x + gutter - 2,
+                y,
+                body.right(),
+                marker,
+                theme::dim(),
+            );
         }
         draw_line(
             buf,
@@ -175,21 +195,45 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             y,
             body.right(),
         );
+        if region == Some(true) {
+            // After the text, like VS Code's "⋯".
+            let width = editor::display_col(&text.line_text(line), usize::MAX, app.cfg.tab_width);
+            let x = (body.x + gutter) as usize + (width + 1).saturating_sub(view.scroll_col);
+            if x < body.right() as usize {
+                put(buf, x as u16, y, body.right(), "⋯", theme::fold_marker());
+            }
+        }
     }
 }
 
-/// Highlight kinds for chars starting at `first`, plus diagnostics.
-struct Highlights<'a> {
+/// Document lines shown from `first`, skipping folded ones.
+fn visible_lines(
+    app: &App,
+    tab: clycody_layout::TabId,
     first: usize,
-    kinds: &'a [Option<clycody_syntax::Highlight>],
+    count: usize,
+    total: usize,
+) -> Vec<usize> {
+    match app.folds(tab) {
+        Some(f) => f.visible_lines(first, count, total),
+        None => (first..total).take(count).collect(),
+    }
+}
+
+/// Highlight kinds for runs of chars (`(first char, kinds)`), plus diagnostics.
+struct Highlights<'a> {
+    runs: &'a [(usize, Vec<Option<clycody_syntax::Highlight>>)],
     diags: &'a [crate::app::Diag],
 }
 
 impl Highlights<'_> {
     fn style(&self, pos: usize) -> Style {
-        let base = pos
-            .checked_sub(self.first)
-            .and_then(|i| self.kinds.get(i).copied().flatten())
+        let base = self
+            .runs
+            .iter()
+            .find_map(|(first, kinds)| pos.checked_sub(*first).and_then(|i| kinds.get(i)))
+            .copied()
+            .flatten()
             .map_or_else(theme::text, theme::syntax);
         // Empty ranges still underline the char they start at.
         let sev = self
@@ -678,7 +722,14 @@ pub fn cursor_position(app: &App) -> Option<(u16, u16)> {
     }
     let x = pl.body.x as usize + editor::gutter_width(buf.len_lines()) as usize + dcol
         - view.scroll_col;
-    let y = pl.body.y as usize + line - view.scroll_line;
+    let rows = visible_lines(
+        app,
+        tab,
+        view.scroll_line,
+        pl.body.h as usize,
+        buf.len_lines(),
+    );
+    let y = pl.body.y as usize + rows.iter().position(|l| *l == line)?;
     (x < pl.body.right() as usize && y < pl.body.bottom() as usize).then_some((x as u16, y as u16))
 }
 

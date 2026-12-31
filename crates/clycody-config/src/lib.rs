@@ -36,6 +36,21 @@ pub struct EditorSettings {
     pub scroll_lines: usize,
     /// Open completion while typing (else only with `Ctrl+Space`).
     pub auto_complete: bool,
+    /// Where fold regions come from.
+    pub fold_mode: FoldMode,
+}
+
+/// Source of fold regions (`editor.fold_mode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum FoldMode {
+    /// Syntax tree when the language has a grammar, else indentation.
+    #[default]
+    Auto,
+    /// Indentation only.
+    Indent,
+    /// No folding.
+    Off,
 }
 
 impl Default for EditorSettings {
@@ -46,6 +61,7 @@ impl Default for EditorSettings {
             scroll_off: 3,
             scroll_lines: 3,
             auto_complete: true,
+            fold_mode: FoldMode::Auto,
         }
     }
 }

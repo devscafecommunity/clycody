@@ -125,6 +125,85 @@ impl Syntax {
         self.tree.is_some()
     }
 
+    /// Multi-line syntax nodes as `(start_line, end_line, is_comment)`, at
+    /// most one per start line (the longest). A closing bracket alone at the
+    /// start of the last line stays out, so it remains visible when folded.
+    pub fn fold_ranges(&self, rope: &Rope) -> Vec<(usize, usize, bool)> {
+        let Some(tree) = self.tree.as_ref() else {
+            return Vec::new();
+        };
+        let lines = rope.len_lines();
+        // Per line: leading blanks and the first other char, computed on demand.
+        let mut line_info: std::collections::HashMap<usize, (usize, Option<char>)> =
+            Default::default();
+        let mut info = |line: usize| -> (usize, Option<char>) {
+            *line_info.entry(line).or_insert_with(|| {
+                let mut indent = 0;
+                let mut first = None;
+                for c in rope.line(line).chars() {
+                    if c == ' ' || c == '\t' {
+                        indent += 1;
+                    } else {
+                        first = (c != '\n' && c != '\r').then_some(c);
+                        break;
+                    }
+                }
+                (indent, first)
+            })
+        };
+        let mut best: std::collections::BTreeMap<usize, (usize, bool)> = Default::default();
+        let mut cursor = tree.walk();
+        // (start row, end row) of the ancestors of the current node.
+        let mut ancestors: Vec<(usize, usize)> = Vec::new();
+        loop {
+            let node = cursor.node();
+            let (start, end_pos) = (node.start_position(), node.end_position());
+            let multi_line = end_pos.row > start.row;
+            if multi_line && !ancestors.is_empty() && node.is_named() {
+                let start_line = start.row;
+                let mut end = end_pos.row;
+                // Ends within the indentation of a line (Python blocks end at
+                // the next statement's indent): that line is not part of it.
+                if end < lines && end_pos.column <= info(end).0 {
+                    end -= 1;
+                }
+                if end > start_line + 1
+                    && end < lines
+                    && matches!(info(end).1, Some('}' | ')' | ']'))
+                {
+                    end -= 1;
+                }
+                // A body that begins its own line and ends with its parent
+                // (Python blocks) belongs to the parent's header above.
+                let parent = ancestors.last().copied().unwrap_or_default();
+                let body_of_parent = parent.0 < start_line
+                    && parent.1 == end_pos.row
+                    && start.column <= info(start_line).0;
+                if end > start_line && !body_of_parent {
+                    let comment = node.kind().contains("comment");
+                    let slot = best.entry(start_line).or_insert((end, comment));
+                    if end > slot.0 {
+                        *slot = (end, comment);
+                    }
+                }
+            }
+            // Depth-first walk; single-line nodes have no multi-line children.
+            if multi_line && cursor.goto_first_child() {
+                ancestors.push((start.row, end_pos.row));
+                continue;
+            }
+            loop {
+                if cursor.goto_next_sibling() {
+                    break;
+                }
+                if !cursor.goto_parent() {
+                    return best.into_iter().map(|(s, (e, c))| (s, e, c)).collect();
+                }
+                ancestors.pop();
+            }
+        }
+    }
+
     /// Applies edits to the current tree so the next parse is incremental.
     pub fn edit(&mut self, edits: &[InputEdit]) {
         if let Some(tree) = self.tree.as_mut() {

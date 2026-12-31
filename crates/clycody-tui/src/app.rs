@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use clycody_config::{Config, Loaded};
+use clycody_core::fold::FoldState;
 use clycody_core::ops::Change;
 use clycody_core::{CharRange, DocId, DocVersion, DocumentBuffer, Edit, EditSource, Selection};
 use clycody_layout::frame::{self, LayoutConfig, TabInfo};
@@ -23,6 +24,7 @@ use crate::clipboard;
 use crate::completion::Completion;
 use crate::editor::{self, EditorConfig, EditorKey, View};
 use crate::explorer::Explorer;
+use crate::folding::{LineShift, ViewFolds};
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
 use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
 
@@ -206,6 +208,8 @@ pub struct App {
     pub(crate) completion_seq: u64,
     /// Completion trigger chars per server key; `None` if it cannot complete.
     pub(crate) completion_triggers: HashMap<String, Option<Vec<char>>>,
+    /// Fold state per view.
+    pub(crate) folds: HashMap<TabId, ViewFolds>,
     pub(crate) nav: Nav,
     lsp_pending: HashMap<DocId, Instant>,
     armed: Option<Armed>,
@@ -250,6 +254,7 @@ impl App {
             completion: None,
             completion_seq: 0,
             completion_triggers: HashMap::new(),
+            folds: HashMap::new(),
             nav: Nav::default(),
             lsp_pending: HashMap::new(),
             armed: None,
@@ -335,6 +340,10 @@ impl App {
 
     /// Expires old status messages. Returns true if something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
+        // Large documents' folds recompute on the next frame.
+        if self.fold_deadline().is_some_and(|t| t <= now) {
+            return true;
+        }
         if self
             .status
             .as_ref()
@@ -532,6 +541,7 @@ impl App {
             })
             .collect();
         let before = buf.rope().clone();
+        let shifts = line_shifts(&before, &edits);
         let res = if typing {
             buf.apply_typing(EditSource::User, edits.clone())
         } else {
@@ -545,6 +555,9 @@ impl App {
             s.syntax.edit(&clycody_syntax::input_edits(&before, &edits));
         }
         self.doc_changed(doc);
+        if shifts.iter().any(|s| s.removed != s.added) {
+            self.shift_folds(doc, &shifts);
+        }
         let others: Vec<TabId> = self
             .ws
             .tabs()
@@ -713,11 +726,27 @@ impl App {
                 let Some(buf) = self.docs.get_mut(&doc) else {
                     return;
                 };
+                let lines_before = buf.len_lines();
                 let r = if action == Action::EditUndo {
                     buf.undo()
                 } else {
                     buf.redo()
                 };
+                // Undo does not say where lines moved: keep folds only if
+                // the line count is unchanged.
+                if buf.len_lines() != lines_before {
+                    let tabs: Vec<TabId> = self
+                        .folds
+                        .keys()
+                        .copied()
+                        .filter(|t| self.doc_of(*t) == Some(doc))
+                        .collect();
+                    for t in tabs {
+                        if let Some(f) = self.folds.get_mut(&t) {
+                            f.state.expand_all();
+                        }
+                    }
+                }
                 if let Some(s) = self.syntax.get_mut(&doc) {
                     s.syntax.invalidate();
                     s.parsed = None;
@@ -756,6 +785,9 @@ impl App {
             Action::LspRefs => self.ask(RequestKind::References),
             Action::LspHover => self.ask(RequestKind::Hover),
             Action::LspComplete => self.complete(true, None),
+            Action::FoldToggle => self.toggle_fold(),
+            Action::FoldAll => self.fold_all(true),
+            Action::UnfoldAll => self.fold_all(false),
             Action::NavBack => self.go_back(),
             Action::EditDeleteLine => {
                 if let Some((_, tab, doc)) = editor {
@@ -866,7 +898,11 @@ impl App {
 
     /// Earliest pending debounce deadline.
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.lsp_pending.values().min().copied()
+        let lsp = self.lsp_pending.values().min().copied();
+        match (lsp, self.fold_deadline()) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     pub(crate) fn doc_by_path(&self, path: &Path) -> Option<DocId> {
@@ -1280,6 +1316,7 @@ impl App {
         let sel = self.views.get(&tab).map(|v| v.sel).unwrap_or_default();
         match editor::handle_key(&self.docs[&doc], sel, key, page, &self.cfg) {
             EditorKey::Moved(s) => {
+                let s = self.skip_folded(tab, &self.docs[&doc], sel, s);
                 self.set_selection(tab, s);
                 self.after_editor_key(None);
             }
@@ -1430,6 +1467,15 @@ impl App {
                 let Some(pos) = self.pos_at(pane, tab, doc, m.col, m.row) else {
                     return;
                 };
+                // The gutter's fold marker column.
+                let body_x = self.frame.pane(pane).map_or(0, |p| p.body.x);
+                let marker = body_x + editor::gutter_width(self.docs[&doc].len_lines()) - 2;
+                if m.col == marker {
+                    let line = self.docs[&doc].char_to_line_col(pos).0;
+                    if self.toggle_fold_at(tab, line) {
+                        return;
+                    }
+                }
                 let clicks = self.click_count(m.col, m.row);
                 let buf = &self.docs[&doc];
                 let old = self.views[&tab].sel;
@@ -1475,13 +1521,10 @@ impl App {
                     return;
                 };
                 // Dragging past the edges scrolls.
-                if let Some(v) = self.views.get_mut(&tab) {
-                    if m.row < body.y {
-                        v.scroll_line = v.scroll_line.saturating_sub(1);
-                    } else if m.row >= body.bottom() {
-                        v.scroll_line =
-                            (v.scroll_line + 1).min(self.docs[&doc].len_lines().saturating_sub(1));
-                    }
+                if m.row < body.y {
+                    self.scroll_view(tab, doc, -1);
+                } else if m.row >= body.bottom() {
+                    self.scroll_view(tab, doc, 1);
                 }
                 let row = m.row.clamp(body.y, body.bottom().saturating_sub(1));
                 if let Some(pos) = self.pos_at(pane, tab, doc, m.col, row) {
@@ -1524,9 +1567,8 @@ impl App {
                     return;
                 };
                 let Some(doc) = self.doc_of(tab) else { return };
-                let max = self.docs[&doc].len_lines().saturating_sub(1);
+                self.scroll_view(tab, doc, n);
                 if let Some(v) = self.views.get_mut(&tab) {
-                    v.scroll_line = v.scroll_line.saturating_add_signed(n).min(max);
                     v.reveal = false;
                 }
             }
@@ -1542,14 +1584,51 @@ impl App {
         }
     }
 
+    /// Document line shown `row` rows below `first` (the last line if past the end).
+    pub(crate) fn line_at_row(
+        &self,
+        tab: TabId,
+        buf: &DocumentBuffer,
+        first: usize,
+        row: usize,
+    ) -> usize {
+        let total = buf.len_lines();
+        match self.folds(tab) {
+            Some(f) => f.step(first, row as isize, total),
+            None => (first + row).min(total - 1),
+        }
+    }
+
+    /// Scrolls `tab` by `n` visible lines.
+    fn scroll_view(&mut self, tab: TabId, doc: DocId, n: isize) {
+        let total = self.docs[&doc].len_lines();
+        let Some(v) = self.views.get(&tab).copied() else {
+            return;
+        };
+        let line = match self.folds(tab) {
+            Some(f) => f.step(v.scroll_line, n, total),
+            None => v
+                .scroll_line
+                .saturating_add_signed(n)
+                .min(total.saturating_sub(1)),
+        };
+        if let Some(v) = self.views.get_mut(&tab) {
+            v.scroll_line = line;
+        }
+    }
+
     /// Document position under the cell `(col, row)` of `pane`'s body.
     fn pos_at(&self, pane: PaneId, tab: TabId, doc: DocId, col: u16, row: u16) -> Option<usize> {
         let body = self.frame.pane(pane)?.body;
         let buf = self.docs.get(&doc)?;
         let view = self.views.get(&tab)?;
         let gutter = editor::gutter_width(buf.len_lines());
-        let line =
-            (view.scroll_line + row.saturating_sub(body.y) as usize).min(buf.len_lines() - 1);
+        let line = self.line_at_row(
+            tab,
+            buf,
+            view.scroll_line,
+            row.saturating_sub(body.y) as usize,
+        );
         let text = buf.line_text(line);
         let x0 = body.x + gutter;
         let dcol = view.scroll_col + col.saturating_sub(x0) as usize;
@@ -1596,13 +1675,24 @@ impl App {
                 s.syntax.parse(buf.rope());
                 s.parsed = Some(buf.version());
             }
+            {
+                let view = self.views.entry(tab).or_default();
+                view.sel = view.sel.clamp(buf);
+            }
+            self.sync_folds(tab, doc);
+            let buf = &self.docs[&doc];
+            let empty = FoldState::default();
+            let folds = self.folds.get(&tab).map_or(&empty, |f| &f.state);
             let view = self.views.entry(tab).or_default();
-            view.sel = view.sel.clamp(buf);
-            view.scroll_line = view.scroll_line.min(buf.len_lines().saturating_sub(1));
+            let total = buf.len_lines();
+            view.scroll_line = folds.next_visible(view.scroll_line.min(total.saturating_sub(1)));
+            if view.scroll_line >= total {
+                view.scroll_line = folds.prev_visible(total).unwrap_or(0);
+            }
             if view.reveal {
                 let gutter = editor::gutter_width(buf.len_lines());
                 let w = pl.body.w.saturating_sub(gutter) as usize;
-                editor::reveal(view, buf, w, pl.body.h as usize, &self.cfg);
+                editor::reveal(view, buf, w, pl.body.h as usize, &self.cfg, folds);
                 view.reveal = false;
             }
         }
@@ -1642,6 +1732,30 @@ impl App {
             }
         }
     }
+}
+
+/// Line-count change of each edit, applied one after another to `before`.
+fn line_shifts(before: &ropey::Rope, edits: &[Edit]) -> Vec<LineShift> {
+    let mut rope = before.clone();
+    edits
+        .iter()
+        .map(|e| {
+            let end = e.range.end.min(rope.len_chars());
+            let start = e.range.start.min(end);
+            let line = rope.char_to_line(start);
+            let at_line_start = rope.line_to_char(line) == start;
+            let removed = rope.char_to_line(end) - line;
+            let added = e.text.matches('\n').count();
+            rope.remove(start..end);
+            rope.insert(start, &e.text);
+            LineShift {
+                at_line_start,
+                line,
+                removed,
+                added,
+            }
+        })
+        .collect()
 }
 
 fn lsp_version(buf: &DocumentBuffer) -> i32 {

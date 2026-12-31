@@ -63,7 +63,11 @@ fn later_layers_win_field_by_field() {
         "[editor]\ntab_size = 2\nscroll_lines = 5\nscroll_off = 1\n[layout]\nleft_dock_width = 40",
     )
     .unwrap();
-    fs::write(&d.project, "[editor]\ntab_size = 8\nscroll_lines = 7").unwrap();
+    fs::write(
+        &d.project,
+        "[editor]\ntab_size = 8\nscroll_lines = 7\nfold_mode = \"indent\"",
+    )
+    .unwrap();
     let l = d
         .sources(&["editor.tab_size=3", "editor.insert_spaces=false"])
         .load();
@@ -71,6 +75,7 @@ fn later_layers_win_field_by_field() {
     let e = &l.config.editor;
     assert_eq!((e.tab_size, e.scroll_lines, e.scroll_off), (3, 7, 1));
     assert!(e.auto_complete, "default");
+    assert_eq!(e.fold_mode, crate::FoldMode::Indent);
     assert!(!e.insert_spaces);
     assert_eq!(l.config.layout.left_dock_width, 40);
 }

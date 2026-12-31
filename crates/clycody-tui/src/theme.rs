@@ -79,6 +79,12 @@ pub fn matched() -> Style {
         .fg(Color::Indexed(214))
         .add_modifier(Modifier::BOLD)
 }
+/// The "⋯" after a folded line.
+pub fn fold_marker() -> Style {
+    Style::default()
+        .fg(Color::Indexed(252))
+        .bg(Color::Indexed(238))
+}
 /// Status bar.
 pub fn status() -> Style {
     Style::default()
