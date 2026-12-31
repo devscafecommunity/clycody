@@ -53,7 +53,10 @@ Also planned for Phase 2:
 Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-lifecycle.md).
 
 - [ ] Workspace trust store (needed before project configs can enable agent drivers, set LSP commands or override keys)
-- [ ] Driver trait + stdio JSON-RPC driver (`clycody-agent`)
+- [x] Agent-neutral interface: profiles, commands and events (`clycody-agent/src/driver.rs`)
+- [ ] ACP driver (opencode, Gemini, Copilot, and Claude Code / Codex through adapters)
+- [ ] Terminal driver for any other CLI (needs the PTY tab of Phase 2)
+- [ ] Agent profiles in the config
 - [ ] Context manifest + redaction (deny globs, byte budgets)
 - [ ] Hunk review UI (Ready / Shifted / Conflicted), single undo group per pass (`EditSource::AgentJob` already exists in `clycody-core`)
 - [ ] Command sandbox, approval policies, audit ledger
