@@ -280,6 +280,8 @@ actions! {
     FoldToggle => "fold.toggle", "Fold / Unfold";
     FoldAll => "fold.all", "Fold All";
     UnfoldAll => "fold.unfold_all", "Unfold All";
+    MarkdownPreviewSide => "markdown.preview_side", "Markdown: Open Preview to the Side";
+    MarkdownPreview => "markdown.preview", "Markdown: Toggle Preview";
     NavBack => "nav.back", "Go Back";
 }
 
@@ -347,6 +349,8 @@ impl Keymap {
             (e, "ctrl+shift+[", FoldToggle),
             (e, "alt+shift+f", FoldAll),
             (e, "alt+shift+u", UnfoldAll),
+            (g, "alt+v", MarkdownPreviewSide),
+            (g, "alt+shift+v", MarkdownPreview),
             (g, "alt+-", NavBack),
             (e, "ctrl+shift+k", EditDeleteLine),
             (Scope::Explorer, "ctrl+e", FocusEditor),

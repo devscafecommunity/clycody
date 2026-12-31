@@ -62,6 +62,26 @@ impl Lang {
         }
     }
 
+    /// Language of a Markdown code fence info string (`rust`, `py`, `sh`…).
+    pub fn from_name(name: &str) -> Option<Lang> {
+        // The info string may carry attributes: "rust,ignore", "js title=x".
+        let name = name
+            .split(|c: char| c == ',' || c.is_whitespace() || c == '{')
+            .next()?
+            .to_ascii_lowercase();
+        Some(match name.as_str() {
+            "rust" | "rs" => Lang::Rust,
+            "python" | "py" | "python3" => Lang::Python,
+            "javascript" | "js" | "jsx" | "mjs" | "cjs" | "node" => Lang::JavaScript,
+            "typescript" | "ts" => Lang::TypeScript,
+            "tsx" => Lang::Tsx,
+            "json" | "jsonc" | "json5" => Lang::Json,
+            "toml" => Lang::Toml,
+            "bash" | "sh" | "shell" | "zsh" | "console" | "shellscript" => Lang::Bash,
+            _ => return None,
+        })
+    }
+
     /// Detects the language from a file name / extension.
     pub fn from_path(path: &Path) -> Option<Lang> {
         let name = path.file_name()?.to_str()?;

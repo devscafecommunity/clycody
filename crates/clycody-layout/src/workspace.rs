@@ -20,6 +20,17 @@ pub struct TabId(pub u64);
 pub enum TabContent {
     /// A text document.
     Document(DocId),
+    /// Rendered Markdown preview of a document.
+    Preview(DocId),
+}
+
+impl TabContent {
+    /// The document shown, whatever the presentation.
+    pub fn doc(self) -> DocId {
+        match self {
+            Self::Document(d) | Self::Preview(d) => d,
+        }
+    }
 }
 
 /// A tab inside a pane.

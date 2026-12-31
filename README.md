@@ -17,7 +17,7 @@ and without Vim's modal learning curve on day one.
 
 ## Non-goals (for now)
 
-Graphical debugger, Markdown preview, 3-way merge, git graph, extension marketplace, embedded scripting.
+Graphical debugger, 3-way merge, git graph, extension marketplace, embedded scripting.
 
 ## Workspace
 
@@ -91,6 +91,18 @@ TOML, Bash. Each is a Cargo feature of `clycody-syntax` (`lang-rust`, `lang-pyth
 minimal build can drop them. Parsing is incremental on edits and only the visible lines are
 highlighted each frame.
 
+## Markdown preview
+
+`.md` files render in the terminal: headings, emphasis, lists and task lists, tables, code blocks
+with syntax highlighting, quotes and GitHub alerts (`> [!NOTE]`), links and footnotes.
+
+- `Alt+V` opens the preview beside the editor (again to close it). It updates as you type and follows
+  the editor's scroll.
+- `Alt+Shift+V` swaps the editor for the preview in the same pane, and back.
+- `cly --read README.md` (or `-r`) opens just the rendered document, full width.
+- In the preview, `↑`/`↓`, `PgUp`/`PgDn`, `Space`, `Home`/`End` and the wheel scroll. Click a link:
+  `#anchors` jump to the heading, relative files open, URLs open in the browser (or are copied).
+
 ## Language servers
 
 clycody starts a server the first time you open a file of its language (one per language, JS and
@@ -150,6 +162,7 @@ All settings: [docs/config.md](docs/config.md).
 | `Alt+-` | Go back to where the last jump started |
 | `Alt+Z` (or `Ctrl+Shift+[`), click `▾`/`▸` in the gutter | Fold / unfold the block at the cursor |
 | `Alt+Shift+F` / `Alt+Shift+U` | Fold all / unfold all |
+| `Alt+V` / `Alt+Shift+V` | Markdown preview beside / in place |
 | `Ctrl+Space` | Suggestions (they also open while typing; `↑`/`↓` pick, `Enter`/`Tab` insert, `Esc` closes) |
 | `Ctrl+Shift+M` | Show and focus the problems panel (arrows, `Enter`; `Esc` returns to the editor) |
 | `Ctrl+Q` | Quit (asks again if there are unsaved files) |

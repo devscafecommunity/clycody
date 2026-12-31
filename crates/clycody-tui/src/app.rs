@@ -27,6 +27,7 @@ use crate::explorer::Explorer;
 use crate::folding::{LineShift, ViewFolds};
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
 use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
+use crate::preview::Preview;
 
 /// Which area receives keys (overlays aside).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +211,8 @@ pub struct App {
     pub(crate) completion_triggers: HashMap<String, Option<Vec<char>>>,
     /// Fold state per view.
     pub(crate) folds: HashMap<TabId, ViewFolds>,
+    /// Markdown preview tabs.
+    pub previews: HashMap<TabId, Preview>,
     pub(crate) nav: Nav,
     lsp_pending: HashMap<DocId, Instant>,
     armed: Option<Armed>,
@@ -255,6 +258,7 @@ impl App {
             completion_seq: 0,
             completion_triggers: HashMap::new(),
             folds: HashMap::new(),
+            previews: HashMap::new(),
             nav: Nav::default(),
             lsp_pending: HashMap::new(),
             armed: None,
@@ -270,16 +274,27 @@ impl App {
     pub fn active_editor(&self) -> Option<(PaneId, TabId, DocId)> {
         let pane = self.ws.focused();
         let tab = self.ws.active_tab()?;
-        let TabContent::Document(doc) = tab.content;
-        Some((pane, tab.id, doc))
+        match tab.content {
+            TabContent::Document(doc) => Some((pane, tab.id, doc)),
+            TabContent::Preview(_) => None,
+        }
     }
 
-    /// Document shown by `tab`.
+    /// Document edited in `tab` (`None` for previews).
     pub fn doc_of(&self, tab: TabId) -> Option<DocId> {
-        self.ws.tabs().find(|(_, t)| t.id == tab).map(|(_, t)| {
-            let TabContent::Document(d) = t.content;
-            d
-        })
+        self.ws
+            .tabs()
+            .find(|(_, t)| t.id == tab)
+            .and_then(|(_, t)| match t.content {
+                TabContent::Document(d) => Some(d),
+                TabContent::Preview(_) => None,
+            })
+    }
+
+    /// Puts `text` on the clipboard (OSC 52 and the internal one).
+    pub(crate) fn copy_text(&mut self, text: String) {
+        self.outbox.push(clipboard::osc52(&text));
+        self.clipboard = text;
     }
 
     /// Tab title: file name (or "untitled").
@@ -341,7 +356,8 @@ impl App {
     /// Expires old status messages. Returns true if something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         // Large documents' folds recompute on the next frame.
-        if self.fold_deadline().is_some_and(|t| t <= now) {
+        let due = [self.fold_deadline(), self.preview_deadline()];
+        if due.iter().flatten().any(|t| *t <= now) {
             return true;
         }
         if self
@@ -497,6 +513,11 @@ impl App {
     }
 
     fn close_tab(&mut self, pane: PaneId, tab: TabId) {
+        if self.preview_doc(tab).is_some() {
+            self.ws.close(pane, tab);
+            self.previews.remove(&tab);
+            return;
+        }
         let Some(doc) = self.doc_of(tab) else { return };
         let shared = self
             .ws
@@ -517,6 +538,8 @@ impl App {
         self.ws.close(pane, tab);
         self.views.remove(&tab);
         if !shared {
+            // Previews never outlive the last editor of their document.
+            self.close_previews(doc);
             self.lsp_request(doc, |path, _| LspCommand::DidClose { path });
             self.lsp_pending.remove(&doc);
             self.diagnostics.remove(&doc);
@@ -610,8 +633,7 @@ impl App {
         } else {
             (text, sel)
         };
-        self.outbox.push(clipboard::osc52(&text));
-        self.clipboard = text;
+        self.copy_text(text);
         if cut && !range_sel.is_empty() {
             let change = Change {
                 edits: vec![Edit::delete(range_sel.range())],
@@ -712,7 +734,7 @@ impl App {
                     _ => Focus::Editor,
                 };
             }
-            Action::TabClose => match editor {
+            Action::TabClose => match editor.or(self.active_preview()) {
                 Some((pane, tab, _)) => self.close_tab(pane, tab),
                 None => {
                     let pane = self.ws.focused();
@@ -786,6 +808,8 @@ impl App {
             Action::LspHover => self.ask(RequestKind::Hover),
             Action::LspComplete => self.complete(true, None),
             Action::FoldToggle => self.toggle_fold(),
+            Action::MarkdownPreviewSide => self.toggle_preview(true),
+            Action::MarkdownPreview => self.toggle_preview(false),
             Action::FoldAll => self.fold_all(true),
             Action::UnfoldAll => self.fold_all(false),
             Action::NavBack => self.go_back(),
@@ -898,11 +922,14 @@ impl App {
 
     /// Earliest pending debounce deadline.
     pub fn next_deadline(&self) -> Option<Instant> {
-        let lsp = self.lsp_pending.values().min().copied();
-        match (lsp, self.fold_deadline()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        [
+            self.lsp_pending.values().min().copied(),
+            self.fold_deadline(),
+            self.preview_deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     pub(crate) fn doc_by_path(&self, path: &Path) -> Option<DocId> {
@@ -1305,6 +1332,11 @@ impl App {
             }
             return;
         }
+        if let Some((pane, tab, _)) = self.active_preview() {
+            let page = self.frame.pane(pane).map_or(20, |p| p.body.h as usize);
+            self.preview_key(tab, key, page.saturating_sub(1));
+            return;
+        }
         let Some((pane, tab, doc)) = self.active_editor() else {
             return;
         };
@@ -1461,6 +1493,13 @@ impl App {
             (HitTarget::EditorBody { pane }, Button::Left) => {
                 self.ws.focus(pane);
                 self.focus = Focus::Editor;
+                if let Some((_, tab, doc)) = self.active_preview() {
+                    let body = self.frame.pane(pane).map_or_else(Rect::default, |p| p.body);
+                    let col = m.col.saturating_sub(body.x + 1) as usize;
+                    let row = m.row.saturating_sub(body.y) as usize;
+                    self.click_preview(tab, doc, col, row);
+                    return;
+                }
                 let Some((_, tab, doc)) = self.active_editor() else {
                     return;
                 };
@@ -1566,6 +1605,10 @@ impl App {
                 else {
                     return;
                 };
+                if self.preview_doc(tab).is_some() {
+                    self.scroll_preview(tab, n);
+                    return;
+                }
                 let Some(doc) = self.doc_of(tab) else { return };
                 self.scroll_view(tab, doc, n);
                 if let Some(v) = self.views.get_mut(&tab) {
@@ -1643,14 +1686,20 @@ impl App {
     pub fn prepare(&mut self, area: Rect) {
         let docs = &self.docs;
         let frame = frame::compute(&self.ws, area, self.layout_cfg, |t| {
-            let TabContent::Document(doc) = t.content;
-            let buf = docs.get(&doc);
-            TabInfo {
-                title: buf
-                    .and_then(|b| b.path())
-                    .and_then(|p| p.file_name())
-                    .map_or_else(|| "untitled".into(), |n| n.to_string_lossy().into_owned()),
-                dirty: buf.is_some_and(DocumentBuffer::is_dirty),
+            let buf = docs.get(&t.content.doc());
+            let name = buf
+                .and_then(|b| b.path())
+                .and_then(|p| p.file_name())
+                .map_or_else(|| "untitled".into(), |n| n.to_string_lossy().into_owned());
+            match t.content {
+                TabContent::Document(_) => TabInfo {
+                    title: name,
+                    dirty: buf.is_some_and(DocumentBuffer::is_dirty),
+                },
+                TabContent::Preview(_) => TabInfo {
+                    title: format!("◉ {name}"),
+                    dirty: false,
+                },
             }
         });
         self.frame = frame;
@@ -1700,6 +1749,9 @@ impl App {
             self.explorer
                 .ensure_visible(dock.h.saturating_sub(1) as usize);
         }
+        let bodies: Vec<(PaneId, Rect)> =
+            self.frame.panes.iter().map(|p| (p.pane, p.body)).collect();
+        self.prepare_previews(&bodies);
         self.prepare_panel();
         self.prepare_hover(area);
         self.prepare_completion(area);

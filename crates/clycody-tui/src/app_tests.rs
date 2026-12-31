@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use clycody_layout::{Chord, Key, Mods, Rect};
+use clycody_layout::{Chord, Key, Mods, Rect, TabContent};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
@@ -1574,4 +1574,222 @@ fn large_documents_shift_folds_until_typing_pauses() {
         a.folds(tab).unwrap().is_hidden(2506),
         "still collapsed after the recomputation"
     );
+}
+
+const MD_SRC: &str = "# Guide\n\nRead the [code](src/main.rs) or jump to [usage](#usage).\n\n```rust\nfn main() {}\n```\n\n## Usage\n\n- one\n- two\n";
+
+fn md_app(tag: &str) -> (App, PathBuf) {
+    let (mut a, d) = app(tag);
+    let mut src = MD_SRC.to_string();
+    // Long enough to scroll.
+    for i in 0..60 {
+        src.push_str(&format!("\nParagraph {i}.\n"));
+    }
+    fs::write(d.join("GUIDE.md"), src).unwrap();
+    a.open_path(&d.join("GUIDE.md")).unwrap();
+    a.prepare(Rect::new(0, 0, W, H));
+    (a, d)
+}
+
+#[test]
+fn markdown_preview_beside_follows_and_links() {
+    let (mut a, d) = md_app("md-side");
+    let (pane, editor_tab, doc) = a.active_editor().unwrap();
+    key(&mut a, "alt+v");
+    assert_eq!(a.ws.panes().count(), 2, "split beside");
+    assert_eq!(
+        a.active_editor().map(|e| e.1),
+        Some(editor_tab),
+        "focus stays in the editor"
+    );
+    let (ptab, ppane) =
+        a.ws.tabs()
+            .find(|(_, t)| t.content == TabContent::Preview(doc))
+            .map(|(p, t)| (t.id, p))
+            .unwrap();
+    let s = screen(&mut a);
+    assert!(
+        s.iter().any(|l| l.contains("◉ GUIDE.md")),
+        "preview tab title"
+    );
+    let body = a.frame.pane(ppane).unwrap().body;
+    let in_preview = |s: &[String]| -> Vec<String> {
+        (body.y..body.bottom())
+            .map(|y| {
+                s[y as usize]
+                    .chars()
+                    .skip(body.x as usize)
+                    .take(body.w as usize)
+                    .collect::<String>()
+                    .trim()
+                    .to_string()
+            })
+            .collect()
+    };
+    let p = in_preview(&s);
+    assert_eq!(p[0], "Guide", "{p:#?}");
+    assert!(p[1].starts_with("━━━"));
+    assert!(p.iter().any(|l| l == "• one"), "{p:#?}");
+    assert!(p.iter().any(|l| l == "fn main() {}"), "{p:#?}");
+
+    // Typing updates it.
+    key(&mut a, "ctrl+home");
+    key(&mut a, "right");
+    key(&mut a, "right");
+    typ(&mut a, "Hello ");
+    assert_eq!(in_preview(&screen(&mut a))[0], "Hello Guide");
+
+    // Scrolling the editor scrolls the preview to the same block.
+    key(&mut a, "pagedown");
+    key(&mut a, "pagedown");
+    let top = a.views[&editor_tab].scroll_line;
+    assert!(top > 10);
+    let p = &a.previews[&ptab];
+    let r = p.rendered().unwrap();
+    assert_eq!(p.scroll, r.row_of_source(top));
+    assert!(r.lines[p.scroll].source_line >= top);
+    // At the end the preview stops at its own last page.
+    key(&mut a, "ctrl+end");
+    let p = &a.previews[&ptab];
+    let lines = p.rendered().unwrap().lines.len();
+    assert_eq!(p.scroll, lines - body.h as usize);
+
+    // Focused preview scrolls on its own with keys and the wheel.
+    click(&mut a, body.x + 1, body.y + body.h - 1);
+    key(&mut a, "home");
+    assert_eq!(a.previews[&ptab].scroll, 0);
+    key(&mut a, "down");
+    assert_eq!(a.previews[&ptab].scroll, 1);
+    mouse(
+        &mut a,
+        MouseKind::ScrollDown,
+        body.x + 2,
+        body.y + 2,
+        Mods::NONE,
+    );
+    assert_eq!(a.previews[&ptab].scroll, 1 + a.cfg.scroll_lines);
+    key(&mut a, "home");
+
+    // An anchor link scrolls to its heading; a file link opens the file.
+    let r = a.previews[&ptab].rendered().unwrap().clone();
+    let (row, col) = r
+        .lines
+        .iter()
+        .enumerate()
+        .find_map(|(i, l)| l.links.iter().find(|x| x.2 == "#usage").map(|x| (i, x.0)))
+        .unwrap();
+    click(&mut a, body.x + 1 + col as u16, body.y + row as u16);
+    assert_eq!(a.previews[&ptab].scroll, r.anchor("usage").unwrap());
+    key(&mut a, "home");
+    let (row, col) = r
+        .lines
+        .iter()
+        .enumerate()
+        .find_map(|(i, l)| {
+            l.links
+                .iter()
+                .find(|x| x.2 == "src/main.rs")
+                .map(|x| (i, x.0))
+        })
+        .unwrap();
+    click(&mut a, body.x + 1 + col as u16, body.y + row as u16);
+    let (_, _, opened) = a.active_editor().unwrap();
+    assert!(a.docs[&opened].path().unwrap().ends_with("src/main.rs"));
+
+    // Alt+V again closes the preview; closing the last editor closes it too.
+    a.ws.focus(pane);
+    a.ws.activate(pane, editor_tab);
+    key(&mut a, "alt+v");
+    assert!(
+        a.ws.tabs()
+            .all(|(_, t)| t.content != TabContent::Preview(doc))
+    );
+    key(&mut a, "alt+v");
+    assert!(
+        a.ws.tabs()
+            .any(|(_, t)| t.content == TabContent::Preview(doc))
+    );
+    a.ws.focus(pane);
+    a.ws.activate(pane, editor_tab);
+    key(&mut a, "ctrl+s");
+    key(&mut a, "ctrl+w");
+    assert!(
+        a.ws.tabs()
+            .all(|(_, t)| t.content != TabContent::Preview(doc)),
+        "no orphan preview"
+    );
+    let _ = d;
+}
+
+#[test]
+fn markdown_preview_in_place_and_reader_mode() {
+    let (mut a, d) = md_app("md-place");
+    let (_, editor_tab, doc) = a.active_editor().unwrap();
+    key(&mut a, "alt+shift+v");
+    let (_, ptab, pdoc) = a.active_preview().expect("preview is the active tab");
+    assert_eq!(pdoc, doc);
+    assert!(a.active_editor().is_none());
+    // Editing keys do nothing to the document while the preview is shown.
+    let before = a.docs[&doc].text();
+    typ(&mut a, "x");
+    assert_eq!(a.docs[&doc].text(), before);
+    // Back and forth.
+    key(&mut a, "alt+shift+v");
+    assert_eq!(a.active_editor().map(|e| e.1), Some(editor_tab));
+    key(&mut a, "alt+shift+v");
+    assert_eq!(a.active_preview().map(|p| p.1), Some(ptab));
+    // Ctrl+W closes just the preview.
+    key(&mut a, "ctrl+w");
+    assert_eq!(a.active_editor().map(|e| e.1), Some(editor_tab));
+    // Not Markdown: a message.
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    key(&mut a, "alt+v");
+    assert!(
+        a.status
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("Not a Markdown file")
+    );
+    assert!(!a.read_mode());
+
+    // Reader mode: preview only, full width.
+    let (mut r, d) = app("md-read");
+    fs::write(d.join("R.md"), MD_SRC).unwrap();
+    r.open_path(&d.join("R.md")).unwrap();
+    assert!(r.read_mode());
+    let s = screen(&mut r);
+    assert!(r.frame.left_dock.is_none(), "explorer hidden");
+    assert!(
+        s.iter()
+            .any(|l| l.starts_with("│Guide") || l.contains(" Guide")),
+        "{s:#?}"
+    );
+}
+
+#[test]
+fn large_markdown_previews_wait_for_a_pause() {
+    let (mut a, d) = app("md-large");
+    let body: String = (0..1200).map(|i| format!("line {i}\n\n")).collect();
+    fs::write(d.join("BIG.md"), format!("# Big\n\n{body}")).unwrap();
+    a.open_path(&d.join("BIG.md")).unwrap();
+    key(&mut a, "alt+v");
+    let ptab =
+        a.ws.tabs()
+            .find(|(_, t)| matches!(t.content, TabContent::Preview(_)))
+            .unwrap()
+            .1
+            .id;
+    let first = |a: &App| a.previews[&ptab].rendered().unwrap().lines[0].text();
+    assert_eq!(first(&a), "Big", "the first rendering is immediate");
+    key(&mut a, "ctrl+home");
+    key(&mut a, "right");
+    key(&mut a, "right");
+    typ(&mut a, "So ");
+    assert_eq!(first(&a), "Big", "typing does not re-render yet");
+    assert!(a.next_deadline().is_some());
+    std::thread::sleep(crate::preview::RENDER_DEBOUNCE);
+    assert!(a.tick(std::time::Instant::now()));
+    a.prepare(Rect::new(0, 0, W, H));
+    assert_eq!(first(&a), "So Big");
 }

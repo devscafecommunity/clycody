@@ -248,3 +248,14 @@ fn fold_ranges_follow_the_tree() {
     s.parse(&py);
     assert_eq!(s.fold_ranges(&py), vec![(0, 3, false), (1, 2, false)]);
 }
+
+#[test]
+fn fence_names() {
+    assert_eq!(Lang::from_name("rust"), Some(Lang::Rust));
+    assert_eq!(Lang::from_name("rust,ignore"), Some(Lang::Rust));
+    assert_eq!(Lang::from_name("Py"), Some(Lang::Python));
+    assert_eq!(Lang::from_name("sh title=x"), Some(Lang::Bash));
+    assert_eq!(Lang::from_name("ts{1,3}"), Some(Lang::TypeScript));
+    assert_eq!(Lang::from_name("text"), None);
+    assert_eq!(Lang::from_name(""), None);
+}
