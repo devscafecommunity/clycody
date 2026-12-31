@@ -1101,14 +1101,20 @@ fn draw_status(buf: &mut Buffer, app: &App) {
             } else {
                 theme::status()
             };
-            put(
-                buf,
-                area.x,
-                area.y,
-                left_max,
-                &format!(" {} ", s.text),
-                style,
-            );
+            let text = format!(" {} ", s.text);
+            // A message is temporary and says more than what it covers: a
+            // long one takes the space of the cursor position, then of the
+            // buttons.
+            let bar = app.frame.status;
+            let w = text.width() as u16;
+            let (x, max) = if w <= left_max.saturating_sub(area.x) {
+                (area.x, left_max)
+            } else if w <= area.w {
+                (area.x, bar.right())
+            } else {
+                (bar.x, bar.right())
+            };
+            put(buf, x, area.y, max, &text, style);
         }
         None if app.diag_at_cursor().is_some() => {
             let d = app.diag_at_cursor().expect("checked");

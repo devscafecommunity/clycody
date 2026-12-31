@@ -127,6 +127,22 @@ fn open_type_undo_save() {
 }
 
 #[test]
+fn long_status_messages_cover_the_rest_of_the_bar() {
+    let (mut a, d) = app("status-long");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    let bar = |a: &mut App, len: usize| {
+        a.warn(format!("{}END", "x".repeat(len - 3)));
+        screen(a)[H as usize - 1].clone()
+    };
+    let short = bar(&mut a, 10);
+    assert!(short.contains("END") && short.contains("Ln 1") && short.contains("Terminal"));
+    let long = bar(&mut a, 55);
+    assert!(long.contains("END") && long.contains("Terminal"), "{long}");
+    let longest = bar(&mut a, W as usize - 2);
+    assert!(longest.contains("END"), "{longest}");
+}
+
+#[test]
 fn render_shows_chrome() {
     let (mut a, d) = app("render");
     let s = screen(&mut a);
