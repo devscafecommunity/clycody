@@ -44,7 +44,38 @@ Graphical debugger, 3-way merge, git graph, extension marketplace, embedded scri
 - [Roadmap](docs/roadmap.md) — next steps, known limitations
 - [Development guide](docs/development.md) — workflow, quality gate, testing, pitfalls
 
-## Build & run
+## Install & update
+
+Linux and macOS. Needs `git`, a Rust toolchain ([rustup](https://rustup.rs)) and a C compiler (the
+tree-sitter grammars are C). The script builds from source and installs `clycody` to
+`~/.local/bin`, plus the short alias **`cly`** (`cly .`, `cly src/main.rs`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/devscafecommunity/clycody/main/scripts/install.sh | sh
+```
+
+Running it again updates to the latest `main` (it does nothing if you are up to date):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/devscafecommunity/clycody/main/scripts/install.sh | sh -s -- --update
+# or, without downloading the script again:
+sh ~/.local/share/clycody/src/scripts/install.sh --update
+```
+
+| Option | Effect |
+|---|---|
+| `--check` | Only report whether an update is available |
+| `--ref <branch\|tag\|commit>` | Build a specific version (default `main`) |
+| `--prefix <dir>` | Install into `<dir>/bin` (default `~/.local`) |
+| `--force` | Rebuild even if up to date |
+| `--uninstall` | Remove the binary and the cached sources (keeps `~/.config/clycody`) |
+
+The sources are kept in `~/.local/share/clycody/src`, so updates rebuild incrementally. On Windows,
+use `cargo install --git https://github.com/devscafecommunity/clycody clycody-cli --locked` (add
+`--force` to update); with `cargo install` the alias is up to you (for example
+`ln -s clycody ~/.cargo/bin/cly`).
+
+## Build & run from a checkout
 
 ```sh
 cargo build --release

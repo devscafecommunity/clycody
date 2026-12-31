@@ -18,7 +18,7 @@ clycody — CLI code IDE
 
 Usage:
   clycody [PATH]      Open a folder (default: .) or a file
-  clycody --read FILE Read a Markdown file rendered (Alt+Shift+V shows the source)
+  cly [PATH]          Same, shorter (installed by scripts/install.sh)
 
 Options:
   --config FILE       Use FILE instead of the user config
