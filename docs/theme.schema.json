@@ -1,0 +1,352 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/devscafecommunity/clycody/main/docs/theme.schema.json",
+  "title": "clycody theme",
+  "description": "A clycody colour theme. See docs/themes.md.",
+  "type": "object",
+  "required": [
+    "name"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Display name"
+    },
+    "type": {
+      "enum": [
+        "dark",
+        "light"
+      ],
+      "description": "Inherits the built-in dark or light theme when \"extends\" is absent"
+    },
+    "extends": {
+      "type": "string",
+      "description": "Id of a theme to inherit (built-in or a file in the themes folder)"
+    },
+    "description": {
+      "type": "string"
+    },
+    "author": {
+      "type": "string"
+    },
+    "version": {
+      "type": "integer"
+    },
+    "palette": {
+      "type": "object",
+      "description": "Named colours, used as \"$name\" anywhere",
+      "additionalProperties": {
+        "$ref": "#/$defs/color"
+      }
+    },
+    "styles": {
+      "type": "object",
+      "description": "Token → colour or style. Finer tokens (a.b.c) fall back to their parent (a.b).",
+      "properties": {
+        "editor": {
+          "$ref": "#/$defs/style",
+          "description": "Text and background of editors, the explorer and panels"
+        },
+        "editor.dim": {
+          "$ref": "#/$defs/style",
+          "description": "Line numbers, hints and other secondary text"
+        },
+        "editor.lineNumber.active": {
+          "$ref": "#/$defs/style",
+          "description": "Line number of the cursor line"
+        },
+        "editor.selection": {
+          "$ref": "#/$defs/style",
+          "description": "Selected text (usually only a background)"
+        },
+        "editor.foldMarker": {
+          "$ref": "#/$defs/style",
+          "description": "The … after a folded line"
+        },
+        "tabBar": {
+          "$ref": "#/$defs/style",
+          "description": "Tab strip background and chrome"
+        },
+        "tab.active": {
+          "$ref": "#/$defs/style",
+          "description": "Active tab of an unfocused group"
+        },
+        "tab.active.focused": {
+          "$ref": "#/$defs/style",
+          "description": "Active tab of the focused group"
+        },
+        "tab.inactive": {
+          "$ref": "#/$defs/style",
+          "description": "Other tabs"
+        },
+        "border": {
+          "$ref": "#/$defs/style",
+          "description": "Split dividers and dock borders"
+        },
+        "border.active": {
+          "$ref": "#/$defs/style",
+          "description": "Borders of overlays (palette, settings)"
+        },
+        "border.dragged": {
+          "$ref": "#/$defs/style",
+          "description": "A border being dragged or just resized"
+        },
+        "dropZone": {
+          "$ref": "#/$defs/style",
+          "description": "Area a dragged tab would land in (background)"
+        },
+        "panel.header": {
+          "$ref": "#/$defs/style",
+          "description": "Headers of the explorer and the bottom panel"
+        },
+        "list.selected": {
+          "$ref": "#/$defs/style",
+          "description": "Selected row of a focused list"
+        },
+        "list.selected.inactive": {
+          "$ref": "#/$defs/style",
+          "description": "Selected row of an unfocused list"
+        },
+        "explorer.directory": {
+          "$ref": "#/$defs/style",
+          "description": "Folders in the explorer"
+        },
+        "match": {
+          "$ref": "#/$defs/style",
+          "description": "Characters matched by a search"
+        },
+        "statusBar": {
+          "$ref": "#/$defs/style",
+          "description": "Status bar"
+        },
+        "statusBar.warning": {
+          "$ref": "#/$defs/style",
+          "description": "Warnings in the status bar"
+        },
+        "statusBar.item.active": {
+          "$ref": "#/$defs/style",
+          "description": "Status bar button whose panel is open"
+        },
+        "overlay": {
+          "$ref": "#/$defs/style",
+          "description": "Palette, settings window, hover and completion"
+        },
+        "overlay.search": {
+          "$ref": "#/$defs/style",
+          "description": "Search box of the settings window"
+        },
+        "settings.value": {
+          "$ref": "#/$defs/style",
+          "description": "Values in the settings window"
+        },
+        "settings.modified": {
+          "$ref": "#/$defs/style",
+          "description": "The ● of a changed setting"
+        },
+        "diagnostic.error": {
+          "$ref": "#/$defs/style",
+          "description": "Errors (icons, gutter, underline colour)"
+        },
+        "diagnostic.warning": {
+          "$ref": "#/$defs/style",
+          "description": "Warnings"
+        },
+        "diagnostic.info": {
+          "$ref": "#/$defs/style",
+          "description": "Information"
+        },
+        "diagnostic.hint": {
+          "$ref": "#/$defs/style",
+          "description": "Hints"
+        },
+        "syntax.keyword": {
+          "$ref": "#/$defs/style",
+          "description": "Keywords"
+        },
+        "syntax.function": {
+          "$ref": "#/$defs/style",
+          "description": "Functions and methods"
+        },
+        "syntax.macro": {
+          "$ref": "#/$defs/style",
+          "description": "Macros"
+        },
+        "syntax.type": {
+          "$ref": "#/$defs/style",
+          "description": "Types"
+        },
+        "syntax.string": {
+          "$ref": "#/$defs/style",
+          "description": "Strings"
+        },
+        "syntax.escape": {
+          "$ref": "#/$defs/style",
+          "description": "Escape sequences in strings"
+        },
+        "syntax.number": {
+          "$ref": "#/$defs/style",
+          "description": "Numbers"
+        },
+        "syntax.constant": {
+          "$ref": "#/$defs/style",
+          "description": "Constants and booleans"
+        },
+        "syntax.builtin": {
+          "$ref": "#/$defs/style",
+          "description": "Built-in names"
+        },
+        "syntax.tag": {
+          "$ref": "#/$defs/style",
+          "description": "Tags (HTML/JSX)"
+        },
+        "syntax.comment": {
+          "$ref": "#/$defs/style",
+          "description": "Comments"
+        },
+        "syntax.property": {
+          "$ref": "#/$defs/style",
+          "description": "Fields and properties"
+        },
+        "syntax.label": {
+          "$ref": "#/$defs/style",
+          "description": "Labels and lifetimes"
+        },
+        "syntax.operator": {
+          "$ref": "#/$defs/style",
+          "description": "Operators"
+        },
+        "syntax.punctuation": {
+          "$ref": "#/$defs/style",
+          "description": "Brackets and punctuation"
+        },
+        "syntax.attribute": {
+          "$ref": "#/$defs/style",
+          "description": "Attributes and decorators"
+        },
+        "markdown.heading": {
+          "$ref": "#/$defs/style",
+          "description": "Headings (level 4 and below)"
+        },
+        "markdown.heading1": {
+          "$ref": "#/$defs/style",
+          "description": "Level 1 headings"
+        },
+        "markdown.heading2": {
+          "$ref": "#/$defs/style",
+          "description": "Level 2 headings"
+        },
+        "markdown.heading3": {
+          "$ref": "#/$defs/style",
+          "description": "Level 3 headings"
+        },
+        "markdown.code": {
+          "$ref": "#/$defs/style",
+          "description": "Inline code"
+        },
+        "markdown.codeBlock": {
+          "$ref": "#/$defs/style",
+          "description": "Code block background"
+        },
+        "markdown.link": {
+          "$ref": "#/$defs/style",
+          "description": "Links"
+        },
+        "markdown.marker": {
+          "$ref": "#/$defs/style",
+          "description": "Bullets, quote bars and rules"
+        },
+        "markdown.alert.note": {
+          "$ref": "#/$defs/style",
+          "description": "> [!NOTE]"
+        },
+        "markdown.alert.tip": {
+          "$ref": "#/$defs/style",
+          "description": "> [!TIP]"
+        },
+        "markdown.alert.important": {
+          "$ref": "#/$defs/style",
+          "description": "> [!IMPORTANT]"
+        },
+        "markdown.alert.warning": {
+          "$ref": "#/$defs/style",
+          "description": "> [!WARNING]"
+        },
+        "markdown.alert.caution": {
+          "$ref": "#/$defs/style",
+          "description": "> [!CAUTION]"
+        }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/style"
+      }
+    },
+    "terminal": {
+      "type": "object",
+      "properties": {
+        "ansi": {
+          "type": "array",
+          "minItems": 16,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/color"
+          },
+          "description": "The 16 ANSI colours of the integrated terminal: black, red, green, yellow, blue, magenta, cyan, white, then the bright ones"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "color": {
+      "description": "#rrggbb, #rgb, $palette-name, default, an ANSI name (red, brightBlue…) or a 256-colour index",
+      "oneOf": [
+        {
+          "type": "string",
+          "pattern": "^(#[0-9a-fA-F]{6}|#[0-9a-fA-F]{3}|\\$[A-Za-z0-9_-]+|default|none|black|red|green|yellow|blue|magenta|cyan|white|brightBlack|brightRed|brightGreen|brightYellow|brightBlue|brightMagenta|brightCyan|brightWhite)$"
+        },
+        {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255
+        }
+      ]
+    },
+    "style": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/color"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "fg": {
+              "$ref": "#/$defs/color"
+            },
+            "bg": {
+              "$ref": "#/$defs/color"
+            },
+            "bold": {
+              "type": "boolean"
+            },
+            "dim": {
+              "type": "boolean"
+            },
+            "italic": {
+              "type": "boolean"
+            },
+            "underline": {
+              "type": "boolean"
+            },
+            "reversed": {
+              "type": "boolean"
+            }
+          }
+        }
+      ]
+    }
+  }
+}

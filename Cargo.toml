@@ -8,6 +8,7 @@ members = [
     "crates/clycody-config",
     "crates/clycody-agent",
     "crates/clycody-term",
+    "crates/clycody-theme",
     "crates/clycody-tui",
     "crates/clycody-cli",
 ]
@@ -29,6 +30,7 @@ clycody-lsp = { path = "crates/clycody-lsp" }
 clycody-config = { path = "crates/clycody-config" }
 clycody-agent = { path = "crates/clycody-agent" }
 clycody-term = { path = "crates/clycody-term" }
+clycody-theme = { path = "crates/clycody-theme" }
 clycody-tui = { path = "crates/clycody-tui" }
 
 # External — only what crates already use. Still planned: tokio-util 0.7,

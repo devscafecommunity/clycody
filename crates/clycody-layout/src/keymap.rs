@@ -296,6 +296,9 @@ actions! {
     AgentsToggle => "agents.toggle", "View: Toggle Agents";
     TerminalCopy => "terminal.copy", "Terminal: Copy Selection";
     TerminalPaste => "terminal.paste", "Terminal: Paste";
+    ThemeSelect => "theme.select", "Preferences: Color Theme";
+    ThemeNew => "theme.new", "Preferences: New Color Theme from Current";
+    ThemesReload => "theme.reload", "Preferences: Reload Themes";
     SettingsOpen => "settings.open", "Preferences: Open Settings";
     SettingsShortcuts => "settings.shortcuts", "Preferences: Keyboard Shortcuts";
     SettingsUserFile => "settings.user_file", "Preferences: Open User Settings File (TOML)";

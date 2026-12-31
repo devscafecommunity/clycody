@@ -1924,7 +1924,7 @@ fn mouse_drags_tabs_between_groups() {
     let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
     t.draw(|f| view::render(f, &a)).unwrap();
     let buf = t.backend().buffer().clone();
-    assert_eq!(buf[(zone.x + 1, zone.y + 1)].bg, crate::theme::DROP_ZONE);
+    assert_eq!(buf[(zone.x + 1, zone.y + 1)].bg, crate::theme::drop_zone());
     assert_eq!(
         buf[(body.x + 1, body.y + 1)].bg,
         crate::theme::text()
@@ -2194,7 +2194,7 @@ fn settings_window_search_change_and_reset() {
     assert!(s.iter().any(|l| l.contains("Tab Size")));
     assert_eq!(
         selected_title(&a),
-        "Tab Size",
+        "Color Theme",
         "first row selected, header skipped"
     );
 
@@ -2350,8 +2350,8 @@ fn settings_window_shortcuts_and_mouse() {
     // Mouse: sections, rows, values, outside closes.
     key(&mut a, "esc");
     let l = crate::settings_ui::layout(a.frame.area);
-    click(&mut a, l.sections.x + 1, l.sections.y + 2); // Editor
-    assert_eq!(a.settings_ui.as_ref().unwrap().section, 2);
+    click(&mut a, l.sections.x + 1, l.sections.y + 3); // Editor
+    assert_eq!(a.settings_ui.as_ref().unwrap().section, 3);
     let rows = a.settings_rows();
     let i = rows
         .iter()
@@ -2654,4 +2654,194 @@ fn agents_panel_launches_agent_clis() {
     assert!(a.terminal_has_keys());
     key(&mut a, "alt+a");
     assert!(!a.ws.bottom.open);
+}
+
+fn themed_app(tag: &str) -> (App, PathBuf, PathBuf) {
+    let (mut a, d) = app(tag);
+    let user = d.join("cfg/config.toml");
+    fs::create_dir_all(d.join("cfg/themes")).unwrap();
+    fs::write(&user, "# mine\n").unwrap();
+    let src = clycody_config::ConfigSources::new(Some(user.clone()), &d, &[]).unwrap();
+    a.configure(src.load());
+    a.set_config_sources(src);
+    a.env_truecolor = true;
+    a.prepare(Rect::new(0, 0, W, H));
+    (a, d, user)
+}
+
+fn rendered(a: &mut App) -> ratatui::buffer::Buffer {
+    a.prepare(Rect::new(0, 0, W, H));
+    let mut t = Terminal::new(TestBackend::new(W, H)).unwrap();
+    t.draw(|f| view::render(f, a)).unwrap();
+    t.backend().buffer().clone()
+}
+
+#[test]
+fn themes_switch_from_settings_and_colour_everything() {
+    use ratatui::style::Color;
+    let (mut a, d, user) = themed_app("themes");
+    a.open_path(&d.join("src/main.rs")).unwrap();
+    // The default keeps the terminal's background.
+    let body = a.frame.panes[0].body;
+    assert_eq!(rendered(&mut a)[(body.x + 30, body.y + 5)].bg, Color::Reset);
+    assert!(a.theme_list().len() >= 17);
+
+    // Settings: "color theme", Right previews and saves the next theme.
+    a.run(Action::ThemeSelect);
+    assert_eq!(selected_title(&a), "Color Theme");
+    let s = screen(&mut a);
+    assert!(s.iter().any(|l| l.contains("‹ Dark ›")), "{s:#?}");
+    let next = a.next_theme(1);
+    key(&mut a, "right");
+    assert_eq!(a.settings().appearance.theme, next);
+    assert!(
+        fs::read_to_string(&user)
+            .unwrap()
+            .contains(&format!("theme = \"{next}\""))
+    );
+    // Straight to Dracula through the file, as a user would share it.
+    key(&mut a, "esc");
+    key(&mut a, "esc");
+    fs::write(&user, "[appearance]\ntheme = \"dracula\"\n").unwrap();
+    let loaded = a.config_sources.as_ref().unwrap().load();
+    a.reload_config(loaded);
+    assert_eq!(a.applied_theme.as_ref().unwrap().id, "dracula");
+    let buf = rendered(&mut a);
+    let bg = Color::Rgb(0x28, 0x2a, 0x36);
+    assert_eq!(buf[(body.x + 30, body.y + 5)].bg, bg, "editor background");
+    assert_eq!(
+        buf[(0, H - 1)].bg,
+        Color::Rgb(0x19, 0x1a, 0x21),
+        "status bar"
+    );
+    // `fn` is a keyword: Dracula pink.
+    let row: String = (body.x..body.right())
+        .map(|x| buf[(x, body.y)].symbol().to_string())
+        .collect();
+    let fn_x = body.x + row[..row.find("fn").unwrap()].chars().count() as u16;
+    assert_eq!(buf[(fn_x, body.y)].fg, Color::Rgb(0xff, 0x79, 0xc6));
+
+    // Without true colour the same theme uses the nearest 256 colours.
+    a.env_truecolor = false;
+    a.applied_theme = None;
+    a.apply_theme();
+    let buf = rendered(&mut a);
+    assert_eq!(
+        buf[(body.x + 30, body.y + 5)].bg,
+        Color::Indexed(clycody_theme::rgb_to_256(0x28, 0x2a, 0x36))
+    );
+
+    // An unknown theme falls back to dark and says so.
+    fs::write(&user, "[appearance]\ntheme = \"nope\"\n").unwrap();
+    let loaded = a.config_sources.as_ref().unwrap().load();
+    a.reload_config(loaded);
+    assert!(
+        a.status
+            .as_ref()
+            .unwrap()
+            .text
+            .contains("unknown theme nope")
+    );
+    assert_eq!(a.applied_theme.as_ref().unwrap().id, "dark");
+}
+
+#[test]
+fn user_themes_load_reload_and_start_from_the_current_one() {
+    use ratatui::style::Color;
+    let (mut a, d, user) = themed_app("user-themes");
+    let dir = d.join("cfg/themes");
+    fs::write(
+        dir.join("sunset.json"),
+        r##"{ "name": "Sunset", "extends": "dracula", "palette": { "background": "#301010" } }"##,
+    )
+    .unwrap();
+    a.run(Action::ThemesReload);
+    assert!(
+        a.theme_list()
+            .iter()
+            .any(|t| t.id == "sunset" && !t.builtin)
+    );
+    fs::write(&user, "[appearance]\ntheme = \"sunset\"\n").unwrap();
+    let loaded = a.config_sources.as_ref().unwrap().load();
+    a.reload_config(loaded);
+    let at = (40, 3);
+    assert_eq!(
+        rendered(&mut a)[at].bg,
+        Color::Rgb(0x30, 0x10, 0x10),
+        "parent styles, child palette"
+    );
+
+    // Saving the file shows the change without restarting.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    fs::write(
+        dir.join("sunset.json"),
+        r##"{ "name": "Sunset", "extends": "dracula", "palette": { "background": "#103010" }, "styles": { "bogus.token": "red" } }"##,
+    )
+    .unwrap();
+    a.theme_checked -= std::time::Duration::from_secs(2);
+    assert!(a.tick(std::time::Instant::now()));
+    rendered(&mut a);
+    assert_eq!(rendered(&mut a)[at].bg, Color::Rgb(0x10, 0x30, 0x10));
+    assert!(
+        a.status.as_ref().unwrap().text.contains("bogus.token"),
+        "warnings are shown"
+    );
+
+    // A Markdown preview is re-rendered in the new colours.
+    fs::write(d.join("T.md"), "# Title\n").unwrap();
+    a.open_path(&d.join("T.md")).unwrap();
+    key(&mut a, "alt+shift+v");
+    let (_, ptab, _) = a.active_preview().unwrap();
+    rendered(&mut a);
+    let h1 = |a: &App| a.previews[&ptab].rendered().unwrap().lines[0].spans[0].1.fg;
+    assert_eq!(h1(&a), Some(Color::Rgb(0xbd, 0x93, 0xf9)), "dracula purple");
+    fs::write(&user, "[appearance]\ntheme = \"light\"\n").unwrap();
+    let loaded = a.config_sources.as_ref().unwrap().load();
+    a.reload_config(loaded);
+    rendered(&mut a);
+    assert_eq!(h1(&a), Some(Color::Rgb(0x09, 0x69, 0xda)), "light blue");
+
+    // New theme from the current one: a file that extends it, selected and opened.
+    a.run(Action::ThemeNew);
+    let file = dir.join("my-theme.json");
+    let text = fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"extends\": \"light\""), "{text}");
+    assert_eq!(a.settings().appearance.theme, "my-theme");
+    assert_eq!(a.applied_theme.as_ref().unwrap().id, "my-theme");
+    let (_, _, doc) = a.active_editor().unwrap();
+    assert_eq!(a.docs[&doc].path().unwrap(), file.as_path());
+    assert!(
+        fs::read_to_string(&user)
+            .unwrap()
+            .contains("theme = \"my-theme\"")
+    );
+}
+
+#[test]
+fn terminal_colours_follow_the_theme() {
+    use clycody_term::TermEvent;
+    use ratatui::style::Color;
+    let (mut a, _d, user) = themed_app("term-theme");
+    fs::write(&user, "[appearance]\ntheme = \"dracula\"\n").unwrap();
+    let loaded = a.config_sources.as_ref().unwrap().load();
+    a.reload_config(loaded);
+    key(&mut a, "alt+t");
+    rendered(&mut a);
+    let id = a.terms.shell.unwrap();
+    a.term_event(TermEvent::Output {
+        id,
+        bytes: b"\x1b[31mred\x1b[38;5;200mpink".to_vec(),
+    });
+    let area = a.terms.area;
+    let buf = rendered(&mut a);
+    assert_eq!(
+        buf[(area.x, area.y)].fg,
+        Color::Rgb(0xff, 0x55, 0x55),
+        "ANSI red from the theme"
+    );
+    assert_eq!(
+        buf[(area.x + 3, area.y)].fg,
+        Color::Indexed(200),
+        "the 256-colour cube is unchanged"
+    );
 }

@@ -18,6 +18,7 @@ pub(crate) struct PartialConfig {
     _version: Option<Bounded<1, 1>>,
     editor: PartialEditor,
     layout: PartialLayout,
+    appearance: PartialAppearance,
     keymap: PartialKeymap,
     lsp: BTreeMap<Language, PartialLsp>,
 }
@@ -40,6 +41,33 @@ struct PartialLayout {
     bottom_dock_height: Option<Bounded<3, 200>>,
     min_pane_width: Option<Bounded<5, 200>>,
     min_pane_height: Option<Bounded<2, 100>>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct PartialAppearance {
+    theme: Option<ThemeName>,
+    true_color: Option<crate::TrueColor>,
+}
+
+/// A theme id: letters, digits, `-` and `_` (file names of the themes folder).
+#[derive(Debug, Clone)]
+struct ThemeName(String);
+
+impl<'de> Deserialize<'de> for ThemeName {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        let ok = !s.is_empty()
+            && s.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if ok {
+            Ok(Self(s.to_lowercase()))
+        } else {
+            Err(D::Error::custom(format!(
+                "`{s}` is not a theme name (letters, digits, - and _)"
+            )))
+        }
+    }
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -124,6 +152,14 @@ impl PartialConfig {
     fn apply(self, config: &mut Config) {
         self.editor.apply(&mut config.editor);
         self.layout.apply(&mut config.layout);
+        set(
+            &mut config.appearance.theme,
+            self.appearance.theme.map(|t| t.0),
+        );
+        set(
+            &mut config.appearance.true_color,
+            self.appearance.true_color,
+        );
         for o in self.keymap.overrides {
             match o.action.0.0 {
                 Some(action) => config.keymap.bind(o.scope.0, o.chord.0, action),

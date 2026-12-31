@@ -1,164 +1,257 @@
-//! Colours. Backgrounds use the terminal default so user themes show through;
-//! accents use the 256-colour palette for broad terminal support.
+//! Colours, from the active theme (see `clycody-theme` and `docs/themes.md`).
+//!
+//! The functions below keep the drawing code simple: each one reads a token
+//! of the theme installed on this thread with [`install`]. The UI thread
+//! draws, so the app installs the theme there; tests get the built-in
+//! `dark` theme unless they install another.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use clycody_syntax::Highlight;
+use clycody_theme::{Theme, ThemeSet};
 use ratatui::style::{Color, Modifier, Style};
 
-/// Default text.
+/// A theme converted for drawing.
+#[derive(Debug)]
+pub struct Active {
+    /// Theme id.
+    pub id: String,
+    styles: HashMap<String, Style>,
+    ansi: [Option<Color>; 16],
+}
+
+fn convert_color(c: clycody_theme::Color, truecolor: bool) -> Color {
+    match c {
+        clycody_theme::Color::Default => Color::Reset,
+        clycody_theme::Color::Indexed(i) => Color::Indexed(i),
+        clycody_theme::Color::Rgb(r, g, b) if truecolor => Color::Rgb(r, g, b),
+        clycody_theme::Color::Rgb(r, g, b) => Color::Indexed(clycody_theme::rgb_to_256(r, g, b)),
+    }
+}
+
+fn convert(s: clycody_theme::Style, truecolor: bool) -> Style {
+    let mut out = Style::default();
+    if let Some(c) = s.fg {
+        out = out.fg(convert_color(c, truecolor));
+    }
+    if let Some(c) = s.bg {
+        out = out.bg(convert_color(c, truecolor));
+    }
+    for (flag, m) in [
+        (s.bold, Modifier::BOLD),
+        (s.dim, Modifier::DIM),
+        (s.italic, Modifier::ITALIC),
+        (s.underline, Modifier::UNDERLINED),
+        (s.reversed, Modifier::REVERSED),
+    ] {
+        match flag {
+            Some(true) => out = out.add_modifier(m),
+            Some(false) => out = out.remove_modifier(m),
+            None => {}
+        }
+    }
+    out
+}
+
+impl Active {
+    /// Converts `theme` (RGB becomes the nearest 256-colour without `truecolor`).
+    pub fn new(theme: &Theme, truecolor: bool) -> Self {
+        let styles = clycody_theme::TOKENS
+            .iter()
+            .map(|(t, _)| ((*t).to_string(), convert(theme.style(t), truecolor)))
+            .collect();
+        Self {
+            id: theme.id.clone(),
+            styles,
+            ansi: theme.ansi.map(|c| c.map(|c| convert_color(c, truecolor))),
+        }
+    }
+
+    fn get(&self, token: &str) -> Style {
+        self.styles.get(token).copied().unwrap_or_default()
+    }
+}
+
+thread_local! {
+    static ACTIVE: RefCell<Option<Rc<Active>>> = const { RefCell::new(None) };
+}
+
+/// Makes `theme` the one this thread draws with.
+pub fn install(theme: &Theme, truecolor: bool) {
+    let active = Rc::new(Active::new(theme, truecolor));
+    ACTIVE.with(|a| *a.borrow_mut() = Some(active));
+}
+
+/// The theme this thread draws with.
+pub fn active() -> Rc<Active> {
+    ACTIVE.with(|a| {
+        a.borrow_mut()
+            .get_or_insert_with(|| {
+                let (dark, _) = ThemeSet::builtin()
+                    .resolve("dark")
+                    .expect("the built-in dark theme resolves");
+                Rc::new(Active::new(&dark, true))
+            })
+            .clone()
+    })
+}
+
+/// Style of any theme token.
+pub fn token(name: &str) -> Style {
+    active().get(name)
+}
+
+/// Terminal colour for ANSI index `i` (0–15) when the theme sets one.
+pub fn ansi(i: u8) -> Option<Color> {
+    active().ansi.get(usize::from(i)).copied().flatten()
+}
+
+/// Default text and background.
 pub fn text() -> Style {
-    Style::default()
+    token("editor")
 }
 /// Dimmed text (line numbers, hints).
 pub fn dim() -> Style {
-    Style::default().fg(Color::Indexed(243))
+    token("editor.dim")
 }
 /// Current line number.
 pub fn line_nr_active() -> Style {
-    Style::default().fg(Color::Indexed(252))
+    token("editor.lineNumber.active")
 }
 /// Selected text.
 pub fn selection() -> Style {
-    Style::default().bg(Color::Indexed(24))
+    token("editor.selection")
 }
 /// Pane chrome (tab strip background, borders).
 pub fn chrome() -> Style {
-    Style::default()
-        .fg(Color::Indexed(245))
-        .bg(Color::Indexed(235))
+    token("tabBar")
 }
 /// Active tab in the focused pane.
 pub fn tab_active_focused() -> Style {
-    Style::default()
-        .fg(Color::Indexed(255))
-        .bg(Color::Indexed(238))
-        .add_modifier(Modifier::BOLD)
+    token("tab.active.focused")
 }
 /// Active tab in an unfocused pane.
 pub fn tab_active() -> Style {
-    Style::default()
-        .fg(Color::Indexed(250))
-        .bg(Color::Indexed(237))
+    token("tab.active")
 }
 /// Inactive tab.
 pub fn tab_inactive() -> Style {
-    Style::default()
-        .fg(Color::Indexed(244))
-        .bg(Color::Indexed(235))
+    token("tab.inactive")
 }
 /// Divider / dock border.
 pub fn border() -> Style {
-    Style::default().fg(Color::Indexed(238))
+    token("border")
 }
-/// Border being dragged or of the focused area.
+/// Border of overlays.
 pub fn border_active() -> Style {
-    Style::default().fg(Color::Indexed(39))
+    token("border.active")
 }
 /// Dock headers.
 pub fn header() -> Style {
-    Style::default()
-        .fg(Color::Indexed(248))
-        .add_modifier(Modifier::BOLD)
+    token("panel.header")
 }
 /// Highlighted list row (explorer / palette).
 pub fn list_selected(focused: bool) -> Style {
     if focused {
-        Style::default()
-            .bg(Color::Indexed(24))
-            .fg(Color::Indexed(255))
+        token("list.selected")
     } else {
-        Style::default().bg(Color::Indexed(237))
+        token("list.selected.inactive")
     }
 }
 /// Directories in the explorer.
 pub fn directory() -> Style {
-    Style::default().fg(Color::Indexed(110))
+    token("explorer.directory")
 }
 /// Fuzzy-match highlights.
 pub fn matched() -> Style {
-    Style::default()
-        .fg(Color::Indexed(214))
-        .add_modifier(Modifier::BOLD)
+    token("match")
 }
 /// A border being dragged or just resized.
 pub fn border_dragged() -> Style {
-    Style::default()
-        .fg(Color::Indexed(75))
-        .add_modifier(Modifier::BOLD)
+    token("border.dragged")
 }
 /// Background of the area a dragged tab would drop into.
-pub const DROP_ZONE: Color = Color::Indexed(24);
+pub fn drop_zone() -> Color {
+    token("dropZone").bg.unwrap_or(Color::Indexed(24))
+}
 /// The "⋯" after a folded line.
 pub fn fold_marker() -> Style {
-    Style::default()
-        .fg(Color::Indexed(252))
-        .bg(Color::Indexed(238))
+    token("editor.foldMarker")
 }
 /// Status bar.
 pub fn status() -> Style {
-    Style::default()
-        .fg(Color::Indexed(255))
-        .bg(Color::Indexed(25))
+    token("statusBar")
 }
 /// Status bar warning message.
 pub fn status_warn() -> Style {
-    Style::default()
-        .fg(Color::Indexed(16))
-        .bg(Color::Indexed(214))
+    token("statusBar.warning")
 }
 /// A status-bar button whose panel is open.
 pub fn status_item_active() -> Style {
-    status().add_modifier(Modifier::BOLD).bg(Color::Indexed(31))
+    token("statusBar.item.active")
 }
-/// Background of overlays.
-pub const OVERLAY_BG: Color = Color::Indexed(236);
-/// Background of the settings search box.
-pub const SEARCH_BG: Color = Color::Indexed(238);
 /// Palette box.
 pub fn overlay() -> Style {
-    Style::default().fg(Color::Indexed(252)).bg(OVERLAY_BG)
+    token("overlay")
+}
+/// Background of overlays.
+pub fn overlay_bg() -> Color {
+    overlay().bg.unwrap_or(Color::Reset)
 }
 /// Settings search box.
 pub fn search_box() -> Style {
-    Style::default().fg(Color::Indexed(255)).bg(SEARCH_BG)
+    token("overlay.search")
+}
+/// Background of the settings search box.
+pub fn search_bg() -> Color {
+    search_box().bg.unwrap_or(Color::Reset)
 }
 /// A setting's value.
 pub fn setting_value() -> Style {
-    Style::default().fg(Color::Indexed(117))
+    token("settings.value")
 }
 /// "Changed" dot of a setting.
 pub fn modified_mark() -> Style {
-    Style::default().fg(Color::Indexed(214))
+    token("settings.modified")
 }
 
-/// Syntax colours (256-colour palette, dark-terminal friendly).
-pub fn syntax(h: Highlight) -> Style {
-    let fg = |c| Style::default().fg(Color::Indexed(c));
+/// Token of a syntax highlight.
+pub fn syntax_token(h: Highlight) -> &'static str {
     match h {
-        Highlight::Keyword => fg(176),
-        Highlight::Function => fg(222),
-        Highlight::Macro => fg(80),
-        Highlight::Type => fg(79),
-        Highlight::String => fg(173),
-        Highlight::Escape => fg(215),
-        Highlight::Number => fg(151),
-        Highlight::Constant | Highlight::Builtin | Highlight::Tag => fg(75),
-        Highlight::Comment => fg(65).add_modifier(Modifier::ITALIC),
-        Highlight::Property | Highlight::Label => fg(117),
-        Highlight::Operator => fg(252),
-        Highlight::Punctuation => fg(248),
-        Highlight::Attribute => fg(180),
+        Highlight::Keyword => "syntax.keyword",
+        Highlight::Function => "syntax.function",
+        Highlight::Macro => "syntax.macro",
+        Highlight::Type => "syntax.type",
+        Highlight::String => "syntax.string",
+        Highlight::Escape => "syntax.escape",
+        Highlight::Number => "syntax.number",
+        Highlight::Constant => "syntax.constant",
+        Highlight::Builtin => "syntax.builtin",
+        Highlight::Tag => "syntax.tag",
+        Highlight::Comment => "syntax.comment",
+        Highlight::Property => "syntax.property",
+        Highlight::Label => "syntax.label",
+        Highlight::Operator => "syntax.operator",
+        Highlight::Punctuation => "syntax.punctuation",
+        Highlight::Attribute => "syntax.attribute",
     }
+}
+
+/// Syntax colours.
+pub fn syntax(h: Highlight) -> Style {
+    token(syntax_token(h))
 }
 
 /// Colour of a diagnostic severity (icons, gutter marks).
 pub fn severity(s: clycody_lsp::Severity) -> Style {
-    let c = match s {
-        clycody_lsp::Severity::Error => 203,
-        clycody_lsp::Severity::Warning => 214,
-        clycody_lsp::Severity::Info => 75,
-        clycody_lsp::Severity::Hint => 245,
-    };
-    Style::default().fg(Color::Indexed(c))
+    token(match s {
+        clycody_lsp::Severity::Error => "diagnostic.error",
+        clycody_lsp::Severity::Warning => "diagnostic.warning",
+        clycody_lsp::Severity::Info => "diagnostic.info",
+        clycody_lsp::Severity::Hint => "diagnostic.hint",
+    })
 }
 
 /// Underline for text covered by a diagnostic.

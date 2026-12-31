@@ -254,6 +254,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "clycody-theme"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "clycody-tui"
 version = "0.0.1"
 dependencies = [
@@ -264,12 +271,14 @@ dependencies = [
  "clycody-lsp",
  "clycody-syntax",
  "clycody-term",
+ "clycody-theme",
  "crossbeam-channel",
  "crossterm",
  "ignore",
  "pulldown-cmark",
  "ratatui",
  "ropey",
+ "serde_json",
  "unicode-width",
 ]
 

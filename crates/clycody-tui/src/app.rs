@@ -20,6 +20,7 @@ use clycody_layout::{
 use clycody_lsp::{LspCommand, LspEvent, PositionEncoding, Reply, RequestKind, Severity};
 use clycody_syntax::{Lang, Syntax};
 
+use crate::appearance::AppliedTheme;
 use crate::arrange::{Border, HIGHLIGHT_TTL, TabDrag};
 use crate::clipboard;
 use crate::completion::Completion;
@@ -226,6 +227,14 @@ pub struct App {
     pub tab_drag: Option<TabDrag>,
     /// The settings window, when open.
     pub settings_ui: Option<SettingsState>,
+    /// Available colour themes.
+    pub themes: clycody_theme::ThemeSet,
+    /// Theme on screen.
+    pub applied_theme: Option<AppliedTheme>,
+    /// Last check of the theme file.
+    pub(crate) theme_checked: Instant,
+    /// The terminal says it shows 24-bit colour.
+    pub(crate) env_truecolor: bool,
     /// Config files, for the settings window to write.
     pub(crate) config_sources: Option<ConfigSources>,
     /// Border just moved from the keyboard, and when.
@@ -280,6 +289,10 @@ impl App {
             previews: HashMap::new(),
             tab_drag: None,
             settings_ui: None,
+            themes: clycody_theme::ThemeSet::builtin(),
+            applied_theme: None,
+            theme_checked: Instant::now(),
+            env_truecolor: crate::appearance::env_truecolor(),
             config_sources: None,
             border_flash: None,
             nav: Nav::default(),
@@ -392,6 +405,9 @@ impl App {
         if due.iter().flatten().any(|t| *t <= now) {
             return true;
         }
+        if self.check_theme_file(now) {
+            return true;
+        }
         // A highlighted border fades.
         if self
             .border_flash
@@ -438,6 +454,8 @@ impl App {
     /// Lets the settings window save to these files.
     pub fn set_config_sources(&mut self, sources: ConfigSources) {
         self.config_sources = Some(sources);
+        // User themes live next to the user config.
+        self.reload_themes();
     }
 
     /// Installs reloaded settings, or keeps the current ones if a file is broken.
@@ -454,7 +472,12 @@ impl App {
             return;
         }
         let restart = self.server_settings.servers_differ(&loaded.config);
+        self.status = None;
         self.apply_settings(loaded.config);
+        // A theme problem found while applying stays on screen.
+        if self.status.as_ref().is_some_and(|s| s.warn) {
+            return;
+        }
         if !loaded.notices.is_empty() {
             self.warn(loaded.notices.join(" · "));
         } else if restart {
@@ -476,6 +499,7 @@ impl App {
         self.cfg = EditorConfig::from(&new.editor);
         self.layout_cfg = new.layout.limits;
         self.settings = new;
+        self.apply_theme();
         // The command palette shows key bindings.
         self.refresh_palette();
     }
@@ -881,6 +905,15 @@ impl App {
             Action::AgentsToggle => self.toggle_agents(),
             Action::TerminalCopy => self.terminal_copy(),
             Action::TerminalPaste => self.terminal_paste(),
+            Action::ThemeSelect => self.open_settings_query("color theme"),
+            Action::ThemeNew => self.new_theme_file(),
+            Action::ThemesReload => {
+                self.reload_themes();
+                if self.themes.errors.is_empty() {
+                    let n = self.theme_list().len();
+                    self.info(format!("{n} themes"));
+                }
+            }
             Action::SettingsOpen => self.open_settings(false),
             Action::SettingsShortcuts => self.open_settings(true),
             Action::SettingsUserFile => self.open_settings_file(Layer::User),

@@ -44,6 +44,10 @@ bottom_dock_height = 10        # 3 to 200
 min_pane_width = 20            # 5 to 200
 min_pane_height = 4            # 2 to 100
 
+[appearance]
+theme = "dark"                 # a built-in theme or a file in ~/.config/clycody/themes (docs/themes.md)
+true_color = "auto"            # "auto", "on" or "off" (nearest of the 256 standard colours)
+
 [keymap]
 preset = "cua"                 # the only preset so far
 
