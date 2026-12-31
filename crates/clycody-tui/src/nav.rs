@@ -204,6 +204,7 @@ impl App {
                 locations,
                 encoding,
             }) => self.found(asked.kind, &locations, encoding),
+            Ok(Reply::Completion { .. }) => {}
         }
     }
 

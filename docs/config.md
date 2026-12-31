@@ -31,6 +31,7 @@ tab_size = 4                   # 1 to 16
 insert_spaces = true           # false: Tab inserts a tab character
 scroll_off = 3                 # lines kept visible around the cursor, 0 to 100
 scroll_lines = 3               # lines per wheel notch, 1 to 100
+auto_complete = true           # false: completion only opens with Ctrl+Space
 
 [layout]
 left_dock_width = 28           # 3 to 500

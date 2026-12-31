@@ -19,6 +19,8 @@ pub struct EditorConfig {
     pub scroll_off: usize,
     /// Lines scrolled per wheel notch.
     pub scroll_lines: usize,
+    /// Open completion while typing.
+    pub auto_complete: bool,
 }
 
 impl Default for EditorConfig {
@@ -39,6 +41,7 @@ impl From<&EditorSettings> for EditorConfig {
             indent,
             scroll_off: s.scroll_off,
             scroll_lines: s.scroll_lines,
+            auto_complete: s.auto_complete,
         }
     }
 }

@@ -111,7 +111,7 @@ fn rust_analyzer_answers_navigation_requests() {
     let col = line.chars().take_while(|c| *c != 'd').count() + 1;
     let mut id = 0;
     // The server answers with nothing (or an error) until it has indexed.
-    let mut ask = |kind, accept: &dyn Fn(&Reply) -> bool| -> Reply {
+    let mut ask = |kind, col: usize, accept: &dyn Fn(&Reply) -> bool| -> Reply {
         let deadline = Instant::now() + Duration::from_secs(120);
         while Instant::now() < deadline {
             id += 1;
@@ -139,22 +139,47 @@ fn rust_analyzer_answers_navigation_requests() {
     };
     let at_least = |n: usize| move |r: &Reply| matches!(r, Reply::Locations { locations, .. } if locations.len() >= n);
 
-    let Reply::Locations { locations, .. } = ask(RequestKind::Definition, &at_least(1)) else {
+    let Reply::Locations { locations, .. } = ask(RequestKind::Definition, col, &at_least(1)) else {
         unreachable!()
     };
     assert!(locations[0].path.ends_with("src/util.rs"));
     assert_eq!(locations[0].range.start.line, 1);
 
-    let Reply::Locations { locations, .. } = ask(RequestKind::References, &at_least(2)) else {
+    let Reply::Locations { locations, .. } = ask(RequestKind::References, col, &at_least(2)) else {
         unreachable!()
     };
     let previews: Vec<_> = locations.iter().filter_map(|l| l.preview.clone()).collect();
     assert!(previews.iter().any(|p| p == line), "{previews:?}");
 
-    let hover = ask(RequestKind::Hover, &|r| matches!(r, Reply::Hover(Some(_))));
+    let hover = ask(RequestKind::Hover, col, &|r| {
+        matches!(r, Reply::Hover(Some(_)))
+    });
     let Reply::Hover(Some(text)) = hover else {
         unreachable!()
     };
     assert!(text.contains("Doubles a number"), "{text}");
+
+    // Right after `util::`, as if `:` had just been typed.
+    let kind = RequestKind::Completion { trigger: Some(':') };
+    let has_double = |r: &Reply| matches!(r, Reply::Completion { items, .. } if items.iter().any(|i| i.label.starts_with("double")));
+    let Reply::Completion { items, .. } = ask(kind, col - 1, &has_double) else {
+        unreachable!()
+    };
+    let double = items
+        .iter()
+        .find(|i| i.label.starts_with("double"))
+        .unwrap();
+    eprintln!("completion: {} items, {double:?}", items.len());
+    assert_eq!(clycody_lsp::completion_kind_tag(double.kind), "fn");
+    assert!(
+        double.insert_text.starts_with("double"),
+        "{}",
+        double.insert_text
+    );
+    assert!(
+        !double.insert_text.contains('$'),
+        "no snippet syntax: {}",
+        double.insert_text
+    );
     m.shutdown(Duration::from_secs(2));
 }

@@ -117,6 +117,7 @@ All settings: [docs/config.md](docs/config.md).
 | `F12` (or `Ctrl+click`) / `Shift+F12` | Go to definition / find all references (needs a language server) |
 | `Alt+I` | Type and documentation at the cursor (`PgUp`/`PgDn` scroll, `Esc` closes) |
 | `Alt+-` | Go back to where the last jump started |
+| `Ctrl+Space` | Suggestions (they also open while typing; `↑`/`↓` pick, `Enter`/`Tab` insert, `Esc` closes) |
 | `Ctrl+Shift+M` | Show and focus the problems panel (arrows, `Enter`; `Esc` returns to the editor) |
 | `Ctrl+Q` | Quit (asks again if there are unsaved files) |
 

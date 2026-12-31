@@ -16,10 +16,11 @@ use clycody_layout::{
     TabContent, TabId, Workspace,
 };
 
-use clycody_lsp::{LspCommand, LspEvent, RequestKind, Severity};
+use clycody_lsp::{LspCommand, LspEvent, PositionEncoding, Reply, RequestKind, Severity};
 use clycody_syntax::{Lang, Syntax};
 
 use crate::clipboard;
+use crate::completion::Completion;
 use crate::editor::{self, EditorConfig, EditorKey, View};
 use crate::explorer::Explorer;
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
@@ -200,6 +201,11 @@ pub struct App {
     pub places: Places,
     /// Open hover popup.
     pub hover: Option<Hover>,
+    /// Open completion popup.
+    pub completion: Option<Completion>,
+    pub(crate) completion_seq: u64,
+    /// Completion trigger chars per server key; `None` if it cannot complete.
+    pub(crate) completion_triggers: HashMap<String, Option<Vec<char>>>,
     pub(crate) nav: Nav,
     lsp_pending: HashMap<DocId, Instant>,
     armed: Option<Armed>,
@@ -241,6 +247,9 @@ impl App {
             panel: PanelState::default(),
             places: Places::default(),
             hover: None,
+            completion: None,
+            completion_seq: 0,
+            completion_triggers: HashMap::new(),
             nav: Nav::default(),
             lsp_pending: HashMap::new(),
             armed: None,
@@ -509,7 +518,7 @@ impl App {
 
     // ----- editing -------------------------------------------------------
 
-    fn apply_change(&mut self, tab: TabId, doc: DocId, change: Change, typing: bool) {
+    pub(crate) fn apply_change(&mut self, tab: TabId, doc: DocId, change: Change, typing: bool) {
         let Some(buf) = self.docs.get_mut(&doc) else {
             return;
         };
@@ -746,6 +755,7 @@ impl App {
             Action::LspGotoDef => self.ask(RequestKind::Definition),
             Action::LspRefs => self.ask(RequestKind::References),
             Action::LspHover => self.ask(RequestKind::Hover),
+            Action::LspComplete => self.complete(true, None),
             Action::NavBack => self.go_back(),
             Action::EditDeleteLine => {
                 if let Some((_, tab, doc)) = editor {
@@ -873,10 +883,27 @@ impl App {
     /// Applies an event from a language server.
     pub fn handle_lsp(&mut self, ev: LspEvent) {
         match ev {
-            LspEvent::Ready { server, .. } => {
+            LspEvent::Ready {
+                server,
+                language_id,
+                completion_triggers,
+                ..
+            } => {
+                self.completion_triggers
+                    .insert(language_id, completion_triggers);
                 self.info(format!("{server} ready"));
                 self.lsp_status = Some(server.clone());
                 self.lsp_server = Some(server);
+            }
+            LspEvent::Response { id, result } if self.is_completion_reply(id) => {
+                self.completed(result.map(|r| match r {
+                    Reply::Completion {
+                        items,
+                        incomplete,
+                        encoding,
+                    } => (items, incomplete, encoding),
+                    _ => (Vec::new(), false, PositionEncoding::Utf16),
+                }));
             }
             LspEvent::Response { id, result } => self.answered(id, result),
             LspEvent::Status { message, .. } if message.is_empty() => {
@@ -894,6 +921,8 @@ impl App {
             }
             LspEvent::Exited { language_id, error } => {
                 self.nav.asked = None;
+                self.completion = None;
+                self.completion_triggers.remove(&language_id);
                 self.lsp_status = None;
                 self.lsp_server = None;
                 if let Some(e) = error {
@@ -1181,6 +1210,7 @@ impl App {
             InputEvent::Mouse(m) => self.handle_mouse(m),
             InputEvent::Paste(text) => {
                 self.hover = None;
+                self.completion = None;
                 if let Some(p) = self.palette.as_mut() {
                     p.palette.push(&text.replace(['\n', '\r'], " "));
                     self.refresh_palette();
@@ -1208,12 +1238,18 @@ impl App {
         if self.hover_key(key) {
             return;
         }
+        if self.completion_key(key) {
+            return;
+        }
         let scopes: &[Scope] = match self.focus {
             Focus::Editor => &[Scope::Editor, Scope::Global],
             Focus::Explorer => &[Scope::Explorer, Scope::Global],
             Focus::Panel => &[Scope::Global],
         };
         if let Some(a) = self.keymap.resolve(scopes, key.chord) {
+            if a != Action::LspComplete {
+                self.completion = None;
+            }
             self.run(a);
             return;
         }
@@ -1243,8 +1279,14 @@ impl App {
             .saturating_sub(1);
         let sel = self.views.get(&tab).map(|v| v.sel).unwrap_or_default();
         match editor::handle_key(&self.docs[&doc], sel, key, page, &self.cfg) {
-            EditorKey::Moved(s) => self.set_selection(tab, s),
-            EditorKey::Change { change, typing } => self.apply_change(tab, doc, change, typing),
+            EditorKey::Moved(s) => {
+                self.set_selection(tab, s);
+                self.after_editor_key(None);
+            }
+            EditorKey::Change { change, typing } => {
+                self.apply_change(tab, doc, change, typing);
+                self.after_editor_key(key.text);
+            }
             EditorKey::Ignored => {}
         }
     }
@@ -1334,9 +1376,15 @@ impl App {
         if hit.target != HitTarget::Overlay {
             self.hover = None;
         }
+        if !matches!(hit.target, HitTarget::Overlay | HitTarget::OverlayRow(_)) {
+            self.completion = None;
+        }
         match (hit.target, button) {
             (HitTarget::Backdrop, _) => self.close_palette(),
-            (HitTarget::OverlayRow(i), Button::Left) => self.execute_palette(i),
+            (HitTarget::OverlayRow(i), Button::Left) if self.palette.is_some() => {
+                self.execute_palette(i)
+            }
+            (HitTarget::OverlayRow(i), Button::Left) => self.accept_completion(i),
             (HitTarget::Overlay, _) => {}
             (HitTarget::Tab { pane, tab }, Button::Middle)
             | (HitTarget::TabClose { pane, tab }, Button::Left) => self.close_tab(pane, tab),
@@ -1457,6 +1505,8 @@ impl App {
                 if let Some(p) = self.palette.as_mut() {
                     let len = p.items.len();
                     p.palette.move_selection(delta, len, p.visible);
+                } else if self.completion.is_some() {
+                    self.scroll_completion(delta);
                 } else if let Some(h) = self.hover.as_mut() {
                     h.scroll_by(n);
                 }
@@ -1562,6 +1612,7 @@ impl App {
         }
         self.prepare_panel();
         self.prepare_hover(area);
+        self.prepare_completion(area);
         if let Some(p) = self.palette.as_mut() {
             let w = area.w.saturating_sub(4).clamp(20.min(area.w), 90);
             let max_rows = (area.h.saturating_sub(5) as usize).min(PALETTE_ROWS);
