@@ -141,6 +141,21 @@ impl Lang {
         Self::find(|e| e.exts.contains(&ext.as_str()))
     }
 
+    /// Its keywords, as the grammar spells them.
+    pub fn keywords(self) -> Vec<&'static str> {
+        let Some(config) = self.config() else {
+            return Vec::new();
+        };
+        let l = &config.language;
+        let word = |k: &&str| k.len() > 1 && k.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+        let kinds = (0..l.node_kind_count() as u16).filter(|id| !l.node_kind_is_named(*id));
+        let mut all: Vec<_> = kinds.filter_map(|id| l.node_kind_for_id(id)).collect();
+        all.retain(|k| word(k) && !k.starts_with('_'));
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     /// Grammar and highlight query; `None` if not compiled in or broken.
     pub(crate) fn config(self) -> Option<&'static LangConfig> {
         static CELLS: [OnceLock<Option<LangConfig>>; TABLE.len()] =

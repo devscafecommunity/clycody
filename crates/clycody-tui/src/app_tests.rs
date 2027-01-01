@@ -1413,13 +1413,8 @@ fn completion_respects_config_and_server() {
     assert!(completion_request(&mut a).is_none());
     key(&mut a, "ctrl+space");
     assert!(completion_request(&mut a).is_none());
-    assert!(
-        a.status
-            .as_ref()
-            .unwrap()
-            .text
-            .contains("does not complete")
-    );
+    let c = a.completion.take().expect("words of the file instead");
+    assert!(c.item(0).is_some());
     // Auto-complete off: only Ctrl+Space asks.
     completion_ready(&mut a, Some(vec!['.']));
     a.cfg.auto_complete = false;
