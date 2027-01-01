@@ -6,15 +6,16 @@
 //! swapping and resizing, give the arrows another meaning ([`MagicMode`]).
 
 use clycody_layout::tree::SplitTree;
-use clycody_layout::{Action, Direction, Key, PaneId, Rect, TabId, Workspace};
+use clycody_layout::{Action, Direction, Key, PaneId, Rect, Scope, TabId, Workspace};
 
-use crate::app::App;
+use crate::app::{App, Focus};
 use crate::arrange::{DropTarget, half, opposite};
 use crate::input::KeyInput;
 
 /// Keys that run something else: key, action, and name on the status bar.
 /// They work with Ctrl still held.
 pub(crate) const COMMANDS: &[(char, Action, &str)] = &[
+    (' ', Action::FocusNext, "next"),
     ('x', Action::TabClose, "close"),
     ('z', Action::ZoomToggle, "full"),
     ('s', Action::TabSwap, "swap"),
@@ -152,10 +153,25 @@ impl App {
         });
     }
 
+    /// Focuses the next group, in reading order and around; from a dock, the
+    /// group that had the focus.
+    pub(crate) fn focus_next(&mut self) {
+        if self.focus != Focus::Editor {
+            self.focus = Focus::Editor;
+            return;
+        }
+        let panes = self.ws.tree.panes();
+        if panes.len() == 1 {
+            return self.info("There is only one group");
+        }
+        let at = panes.iter().position(|p| *p == self.ws.focused());
+        self.ws.focus(panes[at.map_or(0, |i| i + 1) % panes.len()]);
+    }
+
     /// Gives the active tab the whole screen, or puts everything back.
     pub(crate) fn toggle_zoom(&mut self) {
         self.ws.toggle_zoom();
-        self.focus = crate::app::Focus::Editor;
+        self.focus = Focus::Editor;
     }
 
     /// Handles a key while the magic key is active. Returns `false`, with the
@@ -164,6 +180,15 @@ impl App {
         let Some(m) = self.magic else {
             return false;
         };
+        let bound = self.keymap.resolve(&[Scope::Global], key.chord);
+        if bound == Some(Action::MagicKey) {
+            self.cancel_magic(m);
+            // Twice: a program gets the keys it could not see otherwise.
+            if self.terminal_has_keys() {
+                self.type_key(key);
+            }
+            return true;
+        }
         let mods = key.chord.mods;
         let plain = !mods.alt && !mods.shift;
         if let Some(dir) = arrow(key.chord.key).filter(|_| plain) {
@@ -237,7 +262,7 @@ impl App {
                 }
             }
             MagicMode::Swap(with) if self.ws.swap_tabs(m.tab, with) => {
-                self.focus = crate::app::Focus::Editor;
+                self.focus = Focus::Editor;
             }
             MagicMode::Swap(_) => self.info("One of the groups already shows that file"),
             MagicMode::Resize | MagicMode::Idle => {}
@@ -449,12 +474,14 @@ impl App {
         if !matches!(self.magic?.mode, MagicMode::Move | MagicMode::Idle) {
             return Some((label, keys.into()));
         }
-        let names = COMMANDS
-            .iter()
-            .map(|(key, _, name)| format!("{} {name}", key.to_ascii_uppercase()));
+        let names = COMMANDS.iter().map(|(key, _, name)| match key {
+            ' ' => format!("Space {name}"),
+            key => format!("{} {name}", key.to_ascii_uppercase()),
+        });
         let commands = names.collect::<Vec<_>>().join("  ");
-        let full = format!("{keys} │ {commands}");
-        let fits = full.chars().count() + label.len() < width;
-        Some((label, if fits { full } else { commands }))
+        // The commands matter most; then as much of the rest as fits.
+        let hints = [keys, "←↑↓→ move  Enter ok"].map(|k| format!("{k} │ {commands}"));
+        let fits = |h: &String| h.chars().count() + label.len() < width;
+        Some((label, hints.into_iter().find(fits).unwrap_or(commands)))
     }
 }

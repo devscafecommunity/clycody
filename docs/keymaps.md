@@ -23,8 +23,8 @@ are optional, never required.
 | Global | `Alt+F` / `Ctrl+Shift+F` | `search.workspace` |
 | Global | `Alt+M` | `view.toggle_minimap` |
 | Global | `Ctrl+B` | `dock.toggle_left` |
-| Global | `Ctrl+J` / `Alt+Shift+J` | `magic.open` (see below) |
-| Global | `Alt+J` | `dock.toggle_bottom` |
+| Global | `Ctrl+T` | `magic.open` (see below) |
+| Global | `Ctrl+J` | `dock.toggle_bottom` |
 | Global | ``Ctrl+` `` / `Alt+T` | `terminal.toggle` |
 | Global | `Alt+Shift+T` | `terminal.new` |
 | Global | `Alt+A` / `Alt+Shift+A` | `agents.toggle` / `agents.new` |
@@ -51,6 +51,7 @@ until `Enter`.
 | Arrows | that side of the group (a new split), then the next group; the opposite arrow goes back |
 | `Tab` / `Shift+Tab` | position among the group's tabs |
 | `Enter` / `Esc` | move / cancel |
+| `Space` | focus the next group; from the explorer or the bottom panel, back to the group |
 | `X` | close the tab (twice if it has unsaved changes) |
 | `Z` | the tab takes the whole screen; again, or going to another group or dock, puts all back |
 | `S` | swap: arrows or `Tab` choose the other tab, in any group; `Enter` swaps |
@@ -59,7 +60,8 @@ until `Enter`.
 | `K` | command center (see below) |
 
 Any other key ends the mode and does what it always does. More commands are rows of `COMMANDS` in
-`clycody-tui/src/magic.rs`. `Ctrl+J` goes to the program in a terminal tab, so use `Alt+Shift+J` there.
+`clycody-tui/src/magic.rs`. It works
+in terminal tabs too: there, `Ctrl+T` twice sends one `Ctrl+T` to the program. Elsewhere, twice cancels.
 
 ## Mouse (SGR 1006)
 
@@ -109,7 +111,7 @@ against cached indices.
 
 ### Command center
 
-`Ctrl+J` `K` (`palette.everything`) opens a window in the middle of the screen with open tabs, every
+`Ctrl+T` `K` (`palette.everything`) opens a window in the middle of the screen with open tabs, every
 command and its shortcut, settings, themes, and, once you type, language settings and files.
 
 - `Tab` / `Shift+Tab` go to the next / previous section.

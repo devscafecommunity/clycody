@@ -261,6 +261,7 @@ actions! {
     FocusEditor => "focus.editor", "View: Focus Editor";
     SplitVertical => "split.vertical", "Split Editor Right";
     SplitHorizontal => "split.horizontal", "Split Editor Down";
+    FocusNext => "focus.next", "Focus Next Group";
     FocusLeft => "focus.left", "Focus Pane Left";
     FocusRight => "focus.right", "Focus Pane Right";
     FocusUp => "focus.up", "Focus Pane Above";
@@ -364,10 +365,8 @@ impl Keymap {
             (x, "delete", FileDelete),
             (g, "ctrl+q", AppQuit),
             (g, "ctrl+b", DockToggleLeft),
-            (g, "ctrl+j", MagicKey),
-            // `Ctrl+J` is a new line for the programs in terminal tabs.
-            (g, "alt+shift+j", MagicKey),
-            (g, "alt+j", DockToggleBottom),
+            (g, "ctrl+j", DockToggleBottom),
+            (g, "ctrl+t", MagicKey),
             (g, "ctrl+shift+e", FocusExplorer),
             (g, "ctrl+\\", SplitVertical),
             (g, "alt+shift+d", SplitVertical),

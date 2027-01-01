@@ -304,7 +304,7 @@ fn explorer_keyboard() {
     assert_eq!(a.focus, Focus::Editor);
     key(&mut a, "ctrl+b");
     assert!(!a.ws.left.open);
-    key(&mut a, "alt+j");
+    key(&mut a, "ctrl+j");
     assert!(screen(&mut a).iter().any(|l| l.contains("PROBLEMS")));
     assert!(a.open_path(&d.join("src")).is_err());
 }
@@ -446,7 +446,7 @@ fn mouse_resize_and_scroll() {
     mouse(&mut a, MouseKind::Up(Button::Left), 15, 3, Mods::NONE);
     assert_eq!(a.ws.left.size, 16);
 
-    key(&mut a, "alt+j");
+    key(&mut a, "ctrl+j");
     let bh = a.frame.bottom_handle.unwrap();
     mouse(
         &mut a,
@@ -626,7 +626,7 @@ fn a_linter_and_a_server_share_a_file() {
     a.handle_lsp(found("ruff", 0, Some("F401")));
     a.handle_lsp(found("ruff", 0, Some("F402")));
     assert_eq!(a.problem_totals(), (0, 2), "each replaces its own");
-    key(&mut a, "alt+j");
+    key(&mut a, "ctrl+j");
     let s = screen(&mut a);
     let row = |t: &str| s.iter().position(|l| l.contains(t));
     assert!(row("a.py:1:1  bad [ruff F402]").unwrap() < row("a.py:2:1  bad [python]").unwrap());
@@ -771,7 +771,7 @@ fn lsp_sync_and_diagnostics() {
     assert_eq!(a.docs[&doc].char_to_line_col(cursor(&a)), (1, 4));
 
     // Problems panel lists both and clicking a row jumps there.
-    key(&mut a, "alt+j");
+    key(&mut a, "ctrl+j");
     let s = screen(&mut a);
     assert!(
         s.iter()
@@ -1116,7 +1116,7 @@ fn references_fill_a_keyboard_driven_panel() {
     key(&mut a, "alt+up");
     assert_eq!(a.focus, Focus::Editor);
     key(&mut a, "alt+down");
-    key(&mut a, "alt+j");
+    key(&mut a, "ctrl+j");
     assert_eq!(a.focus, Focus::Editor);
 }
 
@@ -1946,7 +1946,7 @@ fn keyboard_moves_tabs_between_groups_and_resizes() {
     // No horizontal border: up/down move the bottom dock when it is open.
     key(&mut a, "alt+shift+up");
     assert!(a.status.as_ref().unwrap().text.contains("No border"));
-    key(&mut a, "alt+j");
+    key(&mut a, "ctrl+j");
     let h = a.ws.bottom.size;
     key(&mut a, "alt+shift+up");
     assert_eq!(a.ws.bottom.size, h + 1);

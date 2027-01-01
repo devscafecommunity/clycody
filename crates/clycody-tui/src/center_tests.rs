@@ -11,7 +11,7 @@ use crate::app_tests::{H, W, active_text, app, click, key, screen, typ};
 use crate::center::COMMAND_SECTIONS;
 
 fn open(a: &mut App) {
-    key(a, "ctrl+j");
+    key(a, "ctrl+t");
     key(a, "k");
     assert!(a.in_center());
 }

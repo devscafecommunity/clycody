@@ -204,8 +204,8 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Ctrl+P` / `Ctrl+Shift+P` (`F1`) | Go to file / command palette |
 | `Ctrl+,` (`F10`) | Settings and shortcuts |
 | `Ctrl+S` / `Ctrl+W` / `Ctrl+Q` | Save / close tab / quit |
-| `Ctrl+B` / `Alt+J` | Toggle explorer / bottom panel |
-| `Ctrl+J` (`Alt+Shift+J`) | **Magic key**: move the tab with the arrows, or `X` close, `Z` full screen, `S` swap, `R` resize, `K` command center |
+| `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
+| `Ctrl+T` | **Magic key**: move the tab with the arrows, or `Space` next group, `X` close, `Z` full screen, `S` swap, `R` resize, `K` command center |
 | ``Ctrl+` `` (`Alt+T`) / `Alt+A` | Toggle terminal / agents |
 | `Ctrl+\` / `Alt+Shift+H` | Split right / down |
 | `Alt+Arrows` / `Ctrl+Alt+Arrows` | Move focus / move the tab to the group on that side |
@@ -232,8 +232,9 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Alt+F` (`Ctrl+Shift+F`) | Search in the workspace; results open in the bottom panel |
 | `Alt+M` | Show / hide the minimap (*Minimap* in the settings keeps the choice) |
 | Drag or click a scrollbar or the minimap | Scroll; marks on the bar show matches and problems |
-| `Ctrl+B` / `Alt+J` (or `Ctrl+J` twice) | Toggle explorer / bottom panel |
-| `Ctrl+J`, or `Alt+Shift+J` also in a terminal | Magic key: outlines the active tab. Arrows choose a side of the group or the next group, `Tab` / `Shift+Tab` the position among its tabs, `Enter` moves it, `Esc` cancels |
+| `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
+| `Ctrl+T` | Magic key, also in a terminal (twice sends `Ctrl+T` to the program): outlines the active tab. Arrows choose a side of the group or the next group, `Tab` / `Shift+Tab` the position among its tabs, `Enter` moves it, `Esc` cancels |
+| Magic key, then `Space` | Focus the next group |
 | Magic key, then `X` / `Z` | Close the tab / give it the whole screen and back |
 | Magic key, then `S` | Swap two tabs: arrows or `Tab` choose the other one, in any group, `Enter` swaps |
 | Magic key, then `K` | Command center: open tabs, all commands, settings, themes and files in one window. `Tab` next section, `Enter` runs or changes |
