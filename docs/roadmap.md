@@ -53,7 +53,8 @@ Also planned for Phase 2:
 - [x] Magic key (`Ctrl+T`): move the active tab with the arrows, previewing where it lands; close, full screen, swap, resize (`clycody-tui/src/magic.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
 - [x] New file / folder, rename or move, move to trash, from the explorer and the palette (`clycody-tui/src/files.rs`)
-- [x] Find / replace in file (`Ctrl+F` / `Ctrl+H`, regex, case, whole word) and workspace search in the bottom panel (`clycody-tui/src/find.rs`, `search.rs`)
+- [x] Find / replace in file (`Ctrl+F` / `Ctrl+H`, regex, case, whole word) (`clycody-tui/src/find.rs`)
+- [x] Search tab: the whole workspace as you type, results by file, files to include and leave out (`clycody-tui/src/search.rs`, `search_ui.rs`)
 - [x] Integrated terminals (PTY), each a tab like any other, status-bar quick buttons (`clycody-term`, `clycody-tui/src/sessions.rs`)
 - [ ] Multiple cursors (`Ctrl+D`, `Alt+Click`)
 - [x] Git tab: changed files, diffs, stage / unstage, commit; branch and number of changes on the status bar (`clycody-git`, `clycody-tui/src/git_ui.rs`)
@@ -81,7 +82,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Sliders | none for terminals or the settings window; positions count folded lines; the minimap needs a font with braille | expose the scrollback length; map through folds |
 | LSP sync | full text on every debounced change (120 ms) | incremental sync (Phase 2 item 2) |
 | Folding | undo/redo that changes the line count unfolds the document (undo does not report where lines moved); runs of line comments and imports do not fold | expose undo edits (see the first row) |
-| Search | no replace across files, no include/exclude patterns; the first 5000 results only; files over 4 MB are skipped | replace preview, globs |
+| Search | no replace across files; the first 5000 results only; files over 4 MB are skipped; results do not follow later edits until `Enter` searches again | replace preview |
 | Terminal | no find in the terminal; selection is lost when the program redraws past it; no shell setting (uses `$SHELL`); Windows untested | `terminal.shell` setting, search |
 | Git | no push, pull, branch switching, discarding or staging of single hunks (use a terminal tab); one-line commit messages; diffs are cut at 512 KB; a commit that needs a passphrase typed in the terminal fails | add them to `clycody-git`; prompts through the UI |
 | Markdown preview | re-renders the whole document on each change (fine for docs, slow for huge files); no images, math is shown as code, HTML as raw text; no Markdown highlighting in the editor (no grammar compiled in) | incremental rendering; a markdown tree-sitter grammar |
@@ -90,7 +91,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Linters | only those with a language server; Biome and ESLint are recognised by their configuration in the workspace root, checked once per run; no quick fixes yet | run command-line linters; code actions |
 | LSP servers | `[lsp.*]` and `[lint.*]` changes need a restart | restart the affected server and re-open its documents |
 | Multiple views of one doc | other views' cursors shift with each edit, but their scroll does not | map scroll anchors through edits |
-| Workspace search | also reads dependencies and build output (last), which takes a while in big projects; `files.hide_ignored` skips them | include/exclude patterns |
+| Workspace search | also reads dependencies and build output (last), which takes a while in big projects; `files.hide_ignored` or `!vendor` in *Files* skips them | do not walk folders left out |
 | Explorer | no file watching: files changed by other programs show after the next file operation; language servers are not told about renames (`workspace/willRenameFiles`), so imports are not updated | a debounced watcher; the LSP request |
 | Column math | goal column is counted in chars, not display cells (drifts on up/down across tabs and wide chars) | track the goal in display columns |
 | `Ctrl+Shift+…` chords | need the kitty keyboard protocol | keep non-shift fallbacks (F1, palette) for every action |

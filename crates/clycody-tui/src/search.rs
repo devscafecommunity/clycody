@@ -1,33 +1,38 @@
 //! Search in every file of the workspace. It runs on its own thread; results
-//! arrive in batches in the bottom panel.
+//! arrive in batches in the Search tab (`search_ui`).
 
 use std::collections::HashMap;
 use std::fs;
+use std::io::Read;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
+use ignore::overrides::{Override, OverrideBuilder};
 use regex::Regex;
 
-use crate::app::App;
 use crate::find::matches;
-use crate::input::KeyInput;
-use crate::nav::{Panel, Place, Places};
-use crate::prompt::{LineInput, Purpose};
+use crate::nav::Place;
 use crate::walk::walk_files;
 
 /// The search stops here: nobody reads more.
-const MAX_HITS: usize = 5_000;
+pub(crate) const MAX_HITS: usize = 5_000;
 /// Larger files are skipped (generated or data).
 const MAX_FILE: u64 = 4 << 20;
+/// Bytes looked at to tell text from binary.
+const HEAD: u64 = 8_000;
+/// Files read at once, and the threads that read them.
+const CHUNK: usize = 256;
+const MAX_THREADS: usize = 8;
 /// Longest line text kept for the list, in chars.
 const MAX_TEXT: usize = 200;
 /// Context kept before a match in a line that is cut.
 const LEAD: usize = 40;
 /// Hits collected before they are shown.
 const BATCH: usize = 200;
-
-const TITLE: &str = "SEARCH";
+/// Fewer are shown after this long.
+const BATCH_TIME: Duration = Duration::from_millis(100);
 
 /// A search for the worker thread.
 #[derive(Debug, Clone)]
@@ -38,6 +43,8 @@ pub struct SearchRequest {
     pub root: PathBuf,
     /// What to find.
     pub regex: Regex,
+    /// Files to look in; `None`: all.
+    pub files: Option<Override>,
     /// Text of documents with unsaved changes, which wins over the disk.
     pub unsaved: HashMap<PathBuf, String>,
     /// Leave out what Git ignores.
@@ -63,46 +70,106 @@ pub fn run(req: &SearchRequest, latest: &AtomicU64, mut emit: impl FnMut(SearchB
         hits,
         done,
     };
-    let mut hits = Vec::new();
+    let current = || latest.load(Ordering::Relaxed) == req.id;
+    let filter = req.files.as_ref();
     let mut total = 0;
-    let mut stopped = false;
+    let mut sent = Instant::now();
+    let mut hits = Vec::new();
+    let mut chunk = Vec::with_capacity(CHUNK);
+    // Searches the files collected. Returns whether to go on.
+    let mut search = |chunk: &mut Vec<PathBuf>, last: bool| {
+        hits.extend(search_files(req, chunk, MAX_HITS - total, &current));
+        chunk.clear();
+        let full = total + hits.len() >= MAX_HITS;
+        if !current() {
+            return false;
+        }
+        let waited = !hits.is_empty() && sent.elapsed() >= BATCH_TIME;
+        if last || full || hits.len() >= BATCH || waited {
+            sent = Instant::now();
+            total += hits.len();
+            return emit(batch(std::mem::take(&mut hits), last || full)) && !full;
+        }
+        true
+    };
+    let mut going = true;
     walk_files(&req.root, req.hide_ignored, |path, _| {
-        if latest.load(Ordering::Relaxed) != req.id {
-            stopped = true;
-            return false;
+        if filter.is_some_and(|f| f.matched(&path, false).is_ignore()) {
+            return current();
         }
-        let text = match req.unsaved.get(&path) {
-            Some(text) => Some(text.clone()),
-            None => read(&path),
-        };
-        let before = hits.len();
-        if let Some(text) = text {
-            search_text(&req.regex, &path, &text, MAX_HITS - total, &mut hits);
+        chunk.push(path);
+        if chunk.len() == CHUNK {
+            going = search(&mut chunk, false);
         }
-        total += hits.len() - before;
-        if total >= MAX_HITS {
-            return false;
-        }
-        if hits.len() >= BATCH {
-            stopped = !emit(batch(std::mem::take(&mut hits), false));
-        }
-        !stopped
+        going
     });
-    if stopped {
-        return;
+    if going {
+        search(&mut chunk, true);
     }
-    emit(batch(hits, true));
+}
+
+/// The first `limit` matches in `files`, in their order, read by several
+/// threads.
+fn search_files(
+    req: &SearchRequest,
+    files: &[PathBuf],
+    limit: usize,
+    current: &(impl Fn() -> bool + Sync),
+) -> Vec<Place> {
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut found = Vec::new();
+        while let Some((i, path)) = Some(next.fetch_add(1, Ordering::Relaxed))
+            .and_then(|i| Some((i, files.get(i)?)))
+            .filter(|_| current())
+        {
+            let text = match req.unsaved.get(path) {
+                Some(text) => Some(text.clone()),
+                None => read(path),
+            };
+            let mut hits = Vec::new();
+            if let Some(text) = text {
+                search_text(&req.regex, path, &text, limit, &mut hits);
+            }
+            if !hits.is_empty() {
+                found.push((i, hits));
+            }
+        }
+        found
+    };
+    let mut found: Vec<(usize, Vec<Place>)> = std::thread::scope(|s| {
+        let threads = threads.min(files.len());
+        let jobs: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        let done = jobs.into_iter().map(|j| j.join().unwrap_or_default());
+        done.flatten().collect()
+    });
+    found.sort_by_key(|(i, _)| *i);
+    let hits = found.into_iter().flat_map(|(_, hits)| hits);
+    hits.take(limit).collect()
 }
 
 /// Text of a file, unless it is huge, binary or unreadable.
 fn read(path: &Path) -> Option<String> {
-    if fs::metadata(path).ok()?.len() > MAX_FILE {
+    let mut file = fs::File::open(path).ok()?;
+    let size = file.metadata().ok()?.len();
+    if size > MAX_FILE {
         return None;
     }
-    let bytes = fs::read(path).ok()?;
-    let binary = bytes.iter().take(8000).any(|b| *b == 0);
+    // Build output is mostly binary: its start is enough to tell.
+    let mut bytes = Vec::with_capacity(size as usize);
+    file.by_ref().take(HEAD).read_to_end(&mut bytes).ok()?;
+    if bytes.contains(&0) {
+        return None;
+    }
+    file.read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8(bytes)
+        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
     // Same normalization as an open document, so columns agree.
-    (!binary).then(|| String::from_utf8_lossy(&bytes).replace("\r\n", "\n"))
+    Some(match text.contains('\r') {
+        true => text.replace("\r\n", "\n"),
+        false => text,
+    })
 }
 
 fn search_text(re: &Regex, path: &Path, text: &str, limit: usize, out: &mut Vec<Place>) {
@@ -143,103 +210,39 @@ fn excerpt(line: &str, mark: Range<usize>) -> (String, Range<usize>) {
     (text, at(mark.start)..at(mark.end))
 }
 
-impl App {
-    /// Asks what to search for in the workspace.
-    pub(crate) fn ask_search(&mut self) {
-        let selected = self
-            .selected_text()
-            .map(|(_, _, _, text)| text)
-            .filter(|t| !t.is_empty() && !t.contains('\n'));
-        let text = selected.unwrap_or_else(|| self.last_search.clone());
-        let input = LineInput::new(text.clone(), text.len());
-        let note = self.search_note();
-        self.open_prompt(
-            Purpose::Search,
-            " Search in Workspace ".into(),
-            Some(input),
-            &note,
-        );
+/// Reads a list of files to look in: names and folders separated by commas,
+/// with `*` for anything and `!` before those to leave out. `None`: all.
+pub fn file_filter(root: &Path, text: &str) -> Result<Option<Override>, String> {
+    let parts = text.split(',').map(str::trim);
+    let parts = parts.map(|p| match p.strip_prefix('!') {
+        Some(rest) => ("!", rest),
+        None => ("", p),
+    });
+    let clean = |(not, p): (&'static str, &str)| {
+        let p = p
+            .trim()
+            .trim_start_matches("./")
+            .trim_matches('/')
+            .to_string();
+        (not, p)
+    };
+    let mut parts: Vec<_> = parts.map(clean).filter(|(_, p)| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return Ok(None);
     }
-
-    fn search_note(&self) -> String {
-        let o = self.find.options;
-        let state = |on: bool| if on { "on" } else { "off" };
-        format!(
-            "Alt+C match case: {} · Alt+W whole word: {} · Alt+R regex: {}",
-            state(o.case),
-            state(o.word),
-            state(o.regex)
-        )
+    // The last one that matches wins: what is left out goes last.
+    parts.sort_by_key(|(not, _)| *not);
+    let mut all = OverrideBuilder::new(root);
+    for (not, p) in parts {
+        // A bare name is anywhere, a path starts at the workspace.
+        let anywhere = if p.contains('/') { "" } else { "**/" };
+        for inside in ["", "/**"] {
+            let glob = format!("{not}/{anywhere}{p}{inside}");
+            all.add(&glob)
+                .map_err(|_| format!("\"{p}\" is not a valid file pattern"))?;
+        }
     }
-
-    /// Handles the option keys of the search prompt.
-    pub(crate) fn search_option_key(&mut self, key: KeyInput) -> bool {
-        let searching = self
-            .prompt
-            .as_ref()
-            .is_some_and(|p| p.purpose == Purpose::Search);
-        if !searching || !self.find.options.toggle(key) {
-            return false;
-        }
-        let note = self.search_note();
-        if let Some(p) = self.prompt.as_mut() {
-            p.note = note;
-            p.failed = false;
-        }
-        true
-    }
-
-    /// Queues a workspace search for `text`.
-    pub(crate) fn start_search(&mut self, text: &str) -> Result<(), String> {
-        let regex = self.find.options.compile(text)?;
-        let regex = regex.ok_or("type what to search for")?;
-        self.last_search = text.to_string();
-        self.search_id += 1;
-        self.places = Places {
-            title: TITLE,
-            ..Default::default()
-        };
-        let unsaved = self
-            .docs
-            .values()
-            .filter(|b| b.is_dirty())
-            .filter_map(|b| Some((b.path()?.to_path_buf(), b.text())))
-            .collect();
-        self.search_out = Some(SearchRequest {
-            id: self.search_id,
-            root: self.root.clone(),
-            regex,
-            unsaved,
-            hide_ignored: self.settings().files.hide_ignored,
-        });
-        self.info(format!("Searching for \"{text}\"…"));
-        Ok(())
-    }
-
-    /// Adds results of the running search to the panel.
-    pub fn search_batch(&mut self, batch: SearchBatch) {
-        // Another list may have replaced this one meanwhile.
-        if batch.id != self.search_id || self.places.title != TITLE {
-            return;
-        }
-        let first = self.places.rows.is_empty();
-        self.places.rows.extend(batch.hits);
-        let n = self.places.rows.len();
-        if first && n > 0 {
-            self.show_panel(Panel::Places);
-        }
-        if !batch.done {
-            return;
-        }
-        let q = &self.last_search;
-        let text = match n {
-            0 => format!("No results for \"{q}\""),
-            1 => format!("1 result for \"{q}\""),
-            MAX_HITS.. => format!("First {MAX_HITS} results for \"{q}\""),
-            _ => format!("{n} results for \"{q}\""),
-        };
-        self.info(text);
-    }
+    all.build().map(Some).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -286,6 +289,7 @@ mod tests {
             id: 1,
             root: d.clone(),
             regex: Regex::new("needle").unwrap(),
+            files: None,
             unsaved: HashMap::from([(d.join("a.txt"), "needle needle".into())]),
             hide_ignored: true,
         };
@@ -307,6 +311,11 @@ mod tests {
             .collect();
         let (a, b) = (d.join("a.txt"), d.join("sub/b.txt"));
         assert_eq!(names, [(a.clone(), 0), (a, 0), (b, 1)]);
+        req.files = file_filter(&d, "*.txt, !sub").unwrap();
+        let only = go(&req, 1);
+        assert!(only[0].hits.iter().all(|p| p.path == d.join("a.txt")));
+        assert_eq!(only[0].hits.len(), 2);
+        req.files = None;
         req.hide_ignored = false;
         let last = go(&req, 1)[0].hits.last().unwrap().path.clone();
         assert_eq!(last, d.join("skipped"), "ignored files come last");
@@ -317,5 +326,32 @@ mod tests {
         let total: usize = go(&req, 1).iter().map(|b| b.hits.len()).sum();
         assert_eq!(total, MAX_HITS);
         let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn file_filters() {
+        let root = Path::new("/w");
+        let all = [
+            "a.php",
+            "src/a.php",
+            "src/b.js",
+            "vendor/x/c.php",
+            "web/src/d.js",
+        ];
+        let kept = |text: &str| -> Vec<&str> {
+            let f = file_filter(root, text).unwrap();
+            let keep = |p: &&str| {
+                let hit = f.as_ref().map(|f| f.matched(root.join(p), false));
+                !hit.is_some_and(|m| m.is_ignore())
+            };
+            all.into_iter().filter(keep).collect()
+        };
+        assert_eq!(kept(" , "), all);
+        assert_eq!(kept("*.php"), ["a.php", "src/a.php", "vendor/x/c.php"]);
+        assert_eq!(kept("!vendor/, *.php"), ["a.php", "src/a.php"]);
+        assert_eq!(kept("src"), ["src/a.php", "src/b.js", "web/src/d.js"]);
+        assert_eq!(kept("./web/src"), ["web/src/d.js"]);
+        assert_eq!(kept("!*.js"), ["a.php", "src/a.php", "vendor/x/c.php"]);
+        assert!(file_filter(root, "[a").unwrap_err().contains("[a"));
     }
 }

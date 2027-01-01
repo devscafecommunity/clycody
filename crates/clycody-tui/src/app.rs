@@ -36,6 +36,7 @@ use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
 use crate::preview::Preview;
 use crate::prompt::Prompt;
 use crate::search::SearchRequest;
+use crate::search_ui::SearchState;
 use crate::sessions::{TermRequest, Terminals};
 use crate::settings_ui::SettingsState;
 use crate::theme;
@@ -265,8 +266,8 @@ pub struct App {
     pub find: Find,
     /// Workspace search for the UI loop to start.
     pub search_out: Option<SearchRequest>,
-    pub(crate) search_id: u64,
-    pub(crate) last_search: String,
+    /// Search tab.
+    pub search: SearchState,
     /// Moves a path to the trash (tests replace it).
     pub(crate) trash: fn(&Path) -> Result<(), String>,
     /// Open completion popup.
@@ -353,8 +354,7 @@ impl App {
             bars: Bars::default(),
             find: Find::default(),
             search_out: None,
-            search_id: 0,
-            last_search: String::new(),
+            search: SearchState::default(),
             trash: crate::files::trash,
             completion: None,
             completion_seq: 0,
@@ -521,7 +521,7 @@ impl App {
         if due.iter().flatten().any(|t| *t <= now) {
             return true;
         }
-        if self.check_theme_file(now) {
+        if self.search_tick(now) || self.check_theme_file(now) {
             return true;
         }
         // A highlighted border fades.
@@ -1099,7 +1099,7 @@ impl App {
             Action::FindReplace => self.open_find(true),
             Action::FindNext => self.find_step(true),
             Action::FindPrev => self.find_step(false),
-            Action::SearchWorkspace => self.ask_search(),
+            Action::SearchWorkspace => self.open_search(),
             Action::ProblemNext => self.goto_problem(true),
             Action::ProblemPrev => self.goto_problem(false),
             Action::PanelProblems => self.show_panel(Panel::Problems),
@@ -1266,6 +1266,7 @@ impl App {
             self.lsp_pending.values().min().copied(),
             self.fold_deadline(),
             self.preview_deadline(),
+            self.search_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -1654,6 +1655,8 @@ impl App {
                     self.terminal_paste_text(&text);
                 } else if self.find_has_keys() {
                     self.find_paste(&text);
+                } else if self.search_has_keys() {
+                    self.search_paste(&text);
                 } else if self.focus == Focus::Editor {
                     self.paste_text(&text);
                 }
@@ -1693,6 +1696,9 @@ impl App {
             return self.terminal_key(key);
         }
         if self.find_has_keys() && self.find_key(key) {
+            return;
+        }
+        if self.search_has_keys() && self.search_key(key) {
             return;
         }
         if self.hover_key(key) {
@@ -2073,6 +2079,9 @@ impl App {
             HitTarget::EditorBody { pane } if self.content_in(pane) == Some(TabContent::Git) => {
                 self.git_wheel(pane, col, row, n);
             }
+            HitTarget::EditorBody { pane } if self.content_in(pane) == Some(TabContent::Search) => {
+                self.search_wheel(n);
+            }
             HitTarget::EditorBody { pane } if self.session_in(pane).is_some() => {
                 self.terminal_wheel(pane, col, row, delta < 0);
             }
@@ -2233,6 +2242,7 @@ impl App {
         self.prepare_panel();
         self.prepare_terminals();
         self.prepare_git();
+        self.prepare_search();
         self.prepare_bars();
         self.prepare_hover(area);
         self.prepare_completion(area);

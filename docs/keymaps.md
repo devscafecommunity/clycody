@@ -20,7 +20,7 @@ are optional, never required.
 | Explorer | `N` / `Shift+N` / `Del` | `file.new` / `file.new_folder` / `file.delete` |
 | Global | `Ctrl+F` / `Ctrl+H` | `find.open` / `find.replace` |
 | Global | `F3` / `Shift+F3` | `find.next` / `find.prev` |
-| Global | `Alt+F` / `Ctrl+Shift+F` | `search.workspace` |
+| Global | `Alt+F` / `Ctrl+Shift+F` | `search.workspace` (the Search tab) |
 | Global | `Alt+M` | `view.toggle_minimap` |
 | Global | `Ctrl+B` | `dock.toggle_left` |
 | Global | `Ctrl+T` | `magic.open` (see below) |
