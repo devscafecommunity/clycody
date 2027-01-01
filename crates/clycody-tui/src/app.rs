@@ -524,7 +524,11 @@ impl App {
     /// Expires old status messages. Returns true if something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
         // Large documents' folds recompute on the next frame.
-        let due = [self.fold_deadline(), self.preview_deadline()];
+        let due = [
+            self.fold_deadline(),
+            self.preview_deadline(),
+            self.structure_deadline(),
+        ];
         if due.iter().flatten().any(|t| *t <= now) {
             return true;
         }
@@ -867,6 +871,7 @@ impl App {
         if let Some(s) = self.syntax.get_mut(&doc) {
             s.syntax.edit(&clycody_syntax::input_edits(&before, &edits));
         }
+        self.shift_structure(doc, &edits);
         self.doc_changed(doc);
         if shifts.iter().any(|s| s.removed != s.added) {
             self.shift_folds(doc, &shifts);
@@ -1079,6 +1084,8 @@ impl App {
                     s.syntax.invalidate();
                     s.parsed = None;
                 }
+                // Undo does not say what moved.
+                self.structure.remove(&doc);
                 if r.is_some() {
                     self.doc_changed(doc);
                 }
@@ -1287,6 +1294,7 @@ impl App {
             self.lsp_pending.values().min().copied(),
             self.fold_deadline(),
             self.preview_deadline(),
+            self.structure_deadline(),
             self.search_deadline(),
         ]
         .into_iter()
