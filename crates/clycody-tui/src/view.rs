@@ -1,5 +1,7 @@
 //! Rendering: draws a prepared [`App`] into a ratatui frame.
 
+use clycody_core::bracket::Bracket;
+use clycody_core::indent::Guides;
 use clycody_core::{CharRange, DocId, DocumentBuffer};
 use clycody_layout::palette::Mode;
 use clycody_layout::tree::Axis;
@@ -545,6 +547,8 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     let shown = lines.first().zip(lines.last()).map(|(first, last)| {
         text.line_to_char(*first)..text.line_to_char(*last) + text.line_len(*last)
     });
+    let chars = shown.clone().unwrap_or_default();
+    let pair = app.bracket_pair(doc, view.sel);
     let found = match shown {
         Some(chars) if pl.focused && app.find.open => app.find.visible(chars),
         _ => &[],
@@ -553,7 +557,13 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         runs: &runs,
         diags,
         found,
+        brackets: app.colored_brackets(doc, chars),
+        pair: pair.filter(|_| pl.focused),
     };
+    let guides = app.guides(doc);
+    let visible = lines.first().zip(lines.last());
+    let active = guides.zip(visible).filter(|_| pl.focused);
+    let active = active.and_then(|(g, (a, b))| g.active(cursor_line, *a..*b + 1));
     for (row, &line) in lines.iter().enumerate() {
         let y = body.y + row as u16;
         let nr = format!("{:>w$}   ", line + 1, w = gutter.saturating_sub(3) as usize);
@@ -595,6 +605,11 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             y,
             body.right(),
         );
+        if let Some(g) = guides {
+            let area = Rect::new(body.x + gutter, y, body.w.saturating_sub(gutter), 1);
+            let active = active.as_ref().filter(|(_, l)| l.contains(&line));
+            draw_guides(buf, area, view.scroll_col, &g, line, active.map(|a| a.0));
+        }
         if region == Some(true) {
             // After the text, like VS Code's "⋯".
             let width = editor::display_col(&text.line_text(line), usize::MAX, app.cfg.tab_width);
@@ -736,6 +751,33 @@ fn draw_preview(buf: &mut Buffer, app: &App, tab: clycody_layout::TabId, body: R
     }
 }
 
+/// Indentation guides of `line`, drawn in `row` over its leading blanks.
+fn draw_guides(
+    buf: &mut Buffer,
+    row: Rect,
+    scroll_col: usize,
+    guides: &Guides<'_>,
+    line: usize,
+    active: Option<usize>,
+) {
+    for col in (0..guides.extent(line)).step_by(guides.step) {
+        let Some(x) = col.checked_sub(scroll_col).map(|d| row.x as usize + d) else {
+            continue;
+        };
+        if x >= row.right() as usize {
+            break;
+        }
+        if let Some(c) = buf
+            .cell_mut((x as u16, row.y))
+            .filter(|c| c.symbol() == " ")
+        {
+            // Only the line itself: the background may be a selection.
+            let fg = theme::indent_guide(active == Some(col)).fg;
+            c.set_symbol("│").set_fg(fg.unwrap_or_default());
+        }
+    }
+}
+
 /// Document lines shown from `first`, skipping folded ones.
 fn visible_lines(
     app: &App,
@@ -756,6 +798,10 @@ struct Highlights<'a> {
     diags: &'a [crate::app::Diag],
     /// Find matches on screen.
     found: &'a [CharRange],
+    /// Brackets on screen.
+    brackets: &'a [Bracket],
+    /// The pair at the cursor.
+    pair: Option<[usize; 2]>,
 }
 
 impl Highlights<'_> {
@@ -772,6 +818,17 @@ impl Highlights<'_> {
             .copied()
             .flatten()
             .map_or_else(theme::text, theme::syntax);
+        let base = match self.brackets.binary_search_by_key(&pos, |b| b.pos) {
+            Ok(i) => {
+                let b = self.brackets[i];
+                base.patch(theme::bracket(b.depth, b.partner.is_some()))
+            }
+            Err(_) => base,
+        };
+        let base = match self.pair {
+            Some(pair) if pair.contains(&pos) => base.patch(theme::bracket_match()),
+            _ => base,
+        };
         // Empty ranges still underline the char they start at.
         let sev = self
             .diags

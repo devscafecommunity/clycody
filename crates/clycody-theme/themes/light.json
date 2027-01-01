@@ -61,6 +61,21 @@
       "fg": "$fgBright",
       "bg": "$bg3"
     },
+    "editor.indentGuide": "$bg4",
+    "editor.indentGuide.active": "$dim",
+    "bracket.1": "$accent",
+    "bracket.2": "$match",
+    "bracket.3": "$info",
+    "bracket.match": {
+      "bg": "$bg4",
+      "bold": true,
+      "underline": true
+    },
+    "bracket.unmatched": {
+      "fg": "$error",
+      "bold": true,
+      "underline": true
+    },
     "tabBar": {
       "fg": "$dim",
       "bg": "$bg2"

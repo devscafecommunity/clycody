@@ -71,6 +71,34 @@
           "$ref": "#/$defs/style",
           "description": "The … after a folded line"
         },
+        "editor.indentGuide": {
+          "$ref": "#/$defs/style",
+          "description": "Indentation guides"
+        },
+        "editor.indentGuide.active": {
+          "$ref": "#/$defs/style",
+          "description": "Indentation guide of the block with the cursor"
+        },
+        "bracket.1": {
+          "$ref": "#/$defs/style",
+          "description": "Brackets of the first level, and every third one after it"
+        },
+        "bracket.2": {
+          "$ref": "#/$defs/style",
+          "description": "Brackets of the second level"
+        },
+        "bracket.3": {
+          "$ref": "#/$defs/style",
+          "description": "Brackets of the third level"
+        },
+        "bracket.match": {
+          "$ref": "#/$defs/style",
+          "description": "The pair of brackets at the cursor (on top of their colour)"
+        },
+        "bracket.unmatched": {
+          "$ref": "#/$defs/style",
+          "description": "Brackets without a pair"
+        },
         "tabBar": {
           "$ref": "#/$defs/style",
           "description": "Tab strip background and chrome"

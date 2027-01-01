@@ -39,6 +39,7 @@ use crate::search::SearchRequest;
 use crate::search_ui::SearchState;
 use crate::sessions::{TermRequest, Terminals};
 use crate::settings_ui::SettingsState;
+use crate::structure::Structure;
 use crate::theme;
 use crate::walk::FileIndex;
 
@@ -202,6 +203,8 @@ pub struct App {
     pub views: HashMap<TabId, View>,
     /// Syntax trees per document (languages with a grammar only).
     pub syntax: HashMap<DocId, DocSyntax>,
+    /// Brackets and indentation of the documents on screen.
+    pub structure: HashMap<DocId, Structure>,
     /// Key bindings.
     pub keymap: Keymap,
     /// Editor settings.
@@ -324,6 +327,7 @@ impl App {
             docs: BTreeMap::new(),
             views: HashMap::new(),
             syntax: HashMap::new(),
+            structure: HashMap::new(),
             keymap: Keymap::cua(),
             cfg: EditorConfig::default(),
             layout_cfg: LayoutConfig::default(),
@@ -706,6 +710,7 @@ impl App {
 
     /// Sets up highlighting and the language server for `doc`'s path.
     pub(crate) fn attach_language(&mut self, doc: DocId) {
+        self.structure.remove(&doc);
         let path = self.docs.get(&doc).and_then(|b| b.path());
         match path.and_then(Lang::from_path).and_then(Syntax::new) {
             Some(syntax) => {
@@ -717,6 +722,7 @@ impl App {
             }
             None => {
                 self.syntax.remove(&doc);
+                self.structure.remove(&doc);
             }
         }
         self.lsp_request(doc, |path, buf| LspCommand::DidOpen {
@@ -1111,6 +1117,7 @@ impl App {
             Action::LspRefs => self.ask(RequestKind::References),
             Action::LspHover => self.ask(RequestKind::Hover),
             Action::LspComplete => self.complete(true, None),
+            Action::BracketMatch => self.match_bracket(),
             Action::FoldToggle => self.toggle_fold(),
             Action::MagicKey => self.start_magic(MagicMode::Move),
             Action::TabSwap => self.start_swap(),
@@ -1758,7 +1765,8 @@ impl App {
             .map_or(20, |p| p.body.h as usize)
             .saturating_sub(1);
         let sel = self.views.get(&tab).map(|v| v.sel).unwrap_or_default();
-        match editor::handle_key(&self.docs[&doc], sel, key, page, &self.cfg) {
+        let cfg = self.doc_cfg(doc);
+        match editor::handle_key(&self.docs[&doc], sel, key, page, &cfg) {
             EditorKey::Moved(s) => {
                 let s = self.skip_folded(tab, &self.docs[&doc], sel, s);
                 self.set_selection(tab, s);
@@ -2223,6 +2231,7 @@ impl App {
                 view.sel = view.sel.clamp(buf);
             }
             self.sync_folds(tab, doc);
+            self.sync_structure(doc);
             let buf = &self.docs[&doc];
             let empty = FoldState::default();
             let folds = self.folds.get(&tab).map_or(&empty, |f| &f.state);

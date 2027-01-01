@@ -227,23 +227,9 @@ pub fn indent_regions<'a>(
     lines: impl IntoIterator<Item = &'a str>,
     tab_width: usize,
 ) -> Vec<(usize, usize)> {
-    let tab_width = tab_width.max(1);
     // Indent width, or `None` for blank lines.
-    let indents: Vec<Option<usize>> = lines
-        .into_iter()
-        .map(|l| {
-            let mut w = 0;
-            for c in l.chars() {
-                match c {
-                    ' ' => w += 1,
-                    '\t' => w += tab_width - w % tab_width,
-                    c if c.is_whitespace() => {}
-                    _ => return Some(w),
-                }
-            }
-            None
-        })
-        .collect();
+    let width = |l: &str| crate::indent::indent_width(l.chars(), tab_width);
+    let indents: Vec<Option<usize>> = lines.into_iter().map(width).collect();
     let mut out = Vec::new();
     // Open headers: (line, indent).
     let mut stack: Vec<(usize, usize)> = Vec::new();

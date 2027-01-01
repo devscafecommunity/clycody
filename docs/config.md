@@ -36,6 +36,9 @@ insert_spaces = true           # false: Tab inserts a tab character
 scroll_off = 3                 # lines kept visible around the cursor, 0 to 100
 scroll_lines = 3               # lines per wheel notch, 1 to 100
 auto_complete = true           # false: completion only opens with Ctrl+Space
+detect_indent = true           # indent like the file, or as its language usually does; false: always tab_size
+indent_guides = true           # lines that show the indentation
+bracket_colors = true          # a colour per level of brackets; those without a pair marked
 minimap = true                 # miniature of the file, in panes of 80 columns or more
 fold_mode = "auto"             # "auto" (syntax tree, else indentation), "indent" or "off"
 

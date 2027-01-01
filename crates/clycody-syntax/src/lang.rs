@@ -115,6 +115,18 @@ impl Lang {
         Self::find(|e| e.id == name || e.names.contains(&name.as_str()))
     }
 
+    /// Columns of a step of indentation where nearly everyone agrees on other
+    /// than four spaces; 0 is a tab.
+    pub fn usual_indent(self) -> Option<usize> {
+        Some(match self {
+            Lang::Go => 0,
+            Lang::JavaScript | Lang::TypeScript | Lang::Tsx | Lang::Svelte => 2,
+            Lang::Json | Lang::Yaml | Lang::Ruby => 2,
+            Lang::Html | Lang::Css | Lang::Scss | Lang::Less => 2,
+            _ => return None,
+        })
+    }
+
     /// Detects the language from a file name / extension.
     pub fn from_path(path: &Path) -> Option<Lang> {
         let name = path.file_name()?.to_str()?;

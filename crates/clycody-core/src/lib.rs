@@ -4,10 +4,12 @@
 //! in milliseconds. Positions are **char indices** into the document (ropey's
 //! native unit); line/column pairs are 0-based and also counted in chars.
 
+pub mod bracket;
 pub mod buffer;
 pub mod cursor;
 pub mod edit;
 pub mod fold;
+pub mod indent;
 pub mod ops;
 pub mod patch;
 
