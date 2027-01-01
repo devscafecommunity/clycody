@@ -5,8 +5,10 @@
 //! Enter. [`COMMANDS`] holds the other things the key can do; two of them,
 //! swapping and resizing, give the arrows another meaning ([`MagicMode`]).
 
+use std::time::{Duration, Instant};
+
 use clycody_layout::tree::SplitTree;
-use clycody_layout::{Action, Direction, Key, PaneId, Rect, Scope, TabId, Workspace};
+use clycody_layout::{Action, Chord, Direction, Key, Mods, PaneId, Rect, Scope, TabId, Workspace};
 
 use crate::app::{App, Focus};
 use crate::arrange::{DropTarget, half, opposite};
@@ -23,6 +25,21 @@ pub(crate) const COMMANDS: &[(char, Action, &str)] = &[
     ('j', Action::DockToggleBottom, "panel"),
     ('g', Action::CommandCenter, "all"),
 ];
+
+/// The magic key pressed again within this time was pressed twice; later it is
+/// the keyboard repeating a key held down.
+const TWICE: Duration = Duration::from_millis(300);
+/// How Space arrives while the magic key is held. Terminals do not report T
+/// being down, only Ctrl.
+const NEXT_HELD: Chord = Chord {
+    mods: Mods {
+        ctrl: true,
+        ..Mods::NONE
+    },
+    key: Key::Char(' '),
+};
+/// With the magic key held, Space goes on this long after the last one.
+const CYCLE: Duration = Duration::from_secs(2);
 
 /// What the arrows do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +80,8 @@ pub struct Magic {
     pub tab: TabId,
     /// What the arrows do.
     pub mode: MagicMode,
+    /// When it started, until another key is pressed.
+    pub(crate) fresh: Option<Instant>,
     pane: PaneId,
     spot: Spot,
 }
@@ -102,6 +121,7 @@ impl App {
             from: pane.id,
             tab,
             mode,
+            fresh: Some(Instant::now()),
             pane: pane.id,
             spot: Spot::Strip(pane.active),
         });
@@ -153,19 +173,41 @@ impl App {
         });
     }
 
-    /// Focuses the next group, in reading order and around; from a dock, the
-    /// group that had the focus.
+    /// Focuses the next window, around: the explorer, if it is open, then the
+    /// groups in reading order. From the bottom panel, the group that had the
+    /// focus.
     pub(crate) fn focus_next(&mut self) {
-        if self.focus != Focus::Editor {
-            self.focus = Focus::Editor;
-            return;
+        let here = match self.focus {
+            Focus::Explorer => None,
+            Focus::Editor => Some(self.ws.focused()),
+            Focus::Panel => return self.focus = Focus::Editor,
+        };
+        let explorer = self.ws.left.open.then_some(None);
+        let groups = self.ws.tree.panes().into_iter().map(Some);
+        let windows: Vec<Option<PaneId>> = explorer.into_iter().chain(groups).collect();
+        if windows.len() == 1 {
+            return self.info("There is no other window");
         }
-        let panes = self.ws.tree.panes();
-        if panes.len() == 1 {
-            return self.info("There is only one group");
+        let at = windows.iter().position(|w| *w == here);
+        match windows[at.map_or(0, |i| i + 1) % windows.len()] {
+            Some(pane) => {
+                self.ws.focus(pane);
+                self.focus = Focus::Editor;
+            }
+            None => self.focus = Focus::Explorer,
         }
-        let at = panes.iter().position(|p| *p == self.ws.focused());
-        self.ws.focus(panes[at.map_or(0, |i| i + 1) % panes.len()]);
+    }
+
+    /// Space again with the magic key still held: on to the next window. Only
+    /// the magic key starts this; Ctrl+Space by itself asks for completion.
+    fn cycle_key(&mut self, key: KeyInput) -> bool {
+        let last = self.cycling.take();
+        let held = key.chord == NEXT_HELD && last.is_some_and(|t| t.elapsed() < CYCLE);
+        if held {
+            self.focus_next();
+            self.cycling = Some(Instant::now());
+        }
+        held
     }
 
     /// Gives the active tab the whole screen, or puts everything back.
@@ -177,11 +219,17 @@ impl App {
     /// Handles a key while the magic key is active. Returns `false`, with the
     /// mode over, for keys that mean nothing here: they do what they always do.
     pub(crate) fn magic_key(&mut self, key: KeyInput) -> bool {
+        if self.cycle_key(key) {
+            return true;
+        }
         let Some(m) = self.magic else {
             return false;
         };
         let bound = self.keymap.resolve(&[Scope::Global], key.chord);
         if bound == Some(Action::MagicKey) {
+            if m.fresh.is_some_and(|t| t.elapsed() > TWICE) {
+                return true;
+            }
             self.cancel_magic(m);
             // Twice: a program gets the keys it could not see otherwise.
             if self.terminal_has_keys() {
@@ -189,6 +237,8 @@ impl App {
             }
             return true;
         }
+        let m = Magic { fresh: None, ..m };
+        self.magic = Some(m);
         let mods = key.chord.mods;
         let plain = !mods.alt && !mods.shift;
         if let Some(dir) = arrow(key.chord.key).filter(|_| plain) {
@@ -207,6 +257,7 @@ impl App {
                     return false;
                 };
                 self.run(*action);
+                self.cycling = (key.chord == NEXT_HELD).then(Instant::now);
             }
             _ => {
                 self.magic = None;

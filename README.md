@@ -205,7 +205,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Ctrl+,` (`F10`) | Settings and shortcuts |
 | `Ctrl+S` / `Ctrl+W` / `Ctrl+Q` | Save / close tab / quit |
 | `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
-| `Ctrl+T` | **Magic key**: move the tab with the arrows, or `Space` next group, `X` close, `Z` full screen, `S` swap, `R` resize, `G` command center |
+| `Ctrl+T` | **Magic key**: move the tab with the arrows, or `Space` next window, `X` close, `Z` full screen, `S` swap, `R` resize, `G` command center |
 | ``Ctrl+` `` (`Alt+T`) / `Alt+A` | Toggle terminal / agents |
 | `Ctrl+\` / `Alt+Shift+H` | Split right / down |
 | `Alt+Arrows` / `Ctrl+Alt+Arrows` | Move focus / move the tab to the group on that side |
@@ -235,7 +235,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | Drag or click a scrollbar or the minimap | Scroll; marks on the bar show matches and problems |
 | `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
 | `Ctrl+T` | Magic key, also in a terminal (twice sends `Ctrl+T` to the program): outlines the active tab. Arrows choose a side of the group or the next group, `Tab` / `Shift+Tab` the position among its tabs, `Enter` moves it, `Esc` cancels |
-| Magic key, then `Space` | Focus the next group |
+| Magic key, then `Space` | Focus the next window: the explorer, then each group. Hold `Ctrl+T` and keep pressing `Space` to go on |
 | Magic key, then `X` / `Z` | Close the tab / give it the whole screen and back |
 | Magic key, then `S` | Swap two tabs: arrows or `Tab` choose the other one, in any group, `Enter` swaps |
 | Magic key, then `G` | Command center: open tabs, all commands, settings, themes and files in one window. `Tab` next section, `Enter` runs or changes, `←` / `→` go to the quick actions (search, new terminal, agents) |

@@ -283,6 +283,8 @@ pub struct App {
     pub tab_drag: Option<TabDrag>,
     /// Tab being moved with the magic key.
     pub magic: Option<crate::magic::Magic>,
+    /// When the magic key and Space last went to the next window.
+    pub(crate) cycling: Option<Instant>,
     /// Layout from before the magic key resized it.
     pub(crate) resize_undo: Option<crate::magic::Sizes>,
     /// The settings window, when open.
@@ -363,6 +365,7 @@ impl App {
             previews: HashMap::new(),
             tab_drag: None,
             magic: None,
+            cycling: None,
             resize_undo: None,
             settings_ui: None,
             themes: clycody_theme::ThemeSet::builtin(),
@@ -1800,6 +1803,8 @@ impl App {
                     e.selected = p;
                 }
             }
+            // What is left of holding the magic key and Space opens nothing.
+            Key::Char(' ') if key.chord.mods.ctrl => {}
             Key::Enter | Key::Char(' ') => self.activate_explorer_row(self.explorer.selected),
             Key::Esc => self.focus = Focus::Editor,
             _ => {}
@@ -1856,6 +1861,7 @@ impl App {
         }
         match m.kind {
             MouseKind::Down(button) => {
+                self.cycling = None;
                 self.magic = None;
                 self.mouse_down(m, button);
             }
