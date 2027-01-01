@@ -18,6 +18,7 @@ pub const SECTIONS: &[&str] = &[
     "Appearance",
     "Editor",
     "Layout",
+    "Linting",
     "Languages",
     "Shortcuts",
 ];

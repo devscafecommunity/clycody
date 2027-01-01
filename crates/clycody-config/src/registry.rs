@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clycody_layout::{Action, Chord, Scope};
-use clycody_lsp::SERVERS;
+use clycody_lsp::{LINTERS, SERVERS};
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::sources::{ConfigSources, parse, read};
@@ -277,6 +277,26 @@ pub fn settings() -> Vec<SettingInfo> {
             true,
         ),
     ];
+    for l in LINTERS {
+        out.push(s(
+            &format!("lint.{}.enabled", l.name),
+            "Linting",
+            l.title,
+            &format!("{} Only your user settings can change this.", l.about),
+            SettingKind::Bool,
+            false,
+        ));
+        if l.command.is_some() {
+            out.push(s(
+                &format!("lint.{}.command", l.name),
+                "Linting",
+                &format!("{}: Command", l.title),
+                "Program to run, by name or path (the one in a project you trust, for example). Another program than the built-in one gets no arguments unless lint.*.args sets them.",
+                SettingKind::Text,
+                false,
+            ));
+        }
+    }
     for server in SERVERS {
         let (k, name) = (server.key, server.title);
         let key = |field: &str| format!("lsp.{k}.{field}");
@@ -350,6 +370,14 @@ impl Config {
                 }
                 .into(),
             ),
+            _ if key.starts_with("lint.") => {
+                let (name, field) = key["lint.".len()..].split_once('.')?;
+                match field {
+                    "enabled" => Bool(self.lint_enabled(name)),
+                    "command" => Text(self.linter(name)?.command),
+                    _ => return None,
+                }
+            }
             _ => {
                 let rest = key.strip_prefix("lsp.")?;
                 let (lang, field) = rest.split_once('.')?;

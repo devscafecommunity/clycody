@@ -202,7 +202,7 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
             let _ = tx.send(AppEvent::Lsp(ev));
         };
         clycody_lsp::LspManager::with_resolver(app.root.clone(), emit, move |id| {
-            settings.server(id)
+            settings.servers(id)
         })
         .ok()
     };

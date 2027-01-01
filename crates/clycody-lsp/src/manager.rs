@@ -7,6 +7,7 @@ use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::runtime::Runtime;
@@ -14,13 +15,15 @@ use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 
 use crate::client::{self, ClientMsg, Emit, Inbox, Target};
-use crate::{LspCommand, LspEvent, ServerCommand, ServerConfig, default_server, server_key};
+use crate::{LspCommand, LspEvent, ServerCommand, ServerConfig, default_server};
 
-/// Maps a language id to the server that handles it.
-pub type Resolver = Box<dyn Fn(&str) -> Option<ServerConfig> + Send>;
+/// Servers for a language id: the main one, if there is one, and linters.
+pub type Resolver = Box<dyn Fn(&str) -> Vec<ServerConfig> + Send>;
 
 /// Stderr lines kept to explain a failed start.
 const STDERR_TAIL: usize = 5;
+/// Limit for the check of [`ServerConfig::options_need`].
+const CHECK_TIME: Duration = Duration::from_secs(20);
 
 enum Slot {
     Running(mpsc::Sender<ClientMsg>, tokio::task::JoinHandle<()>),
@@ -47,6 +50,30 @@ fn spawn_next(commands: &mut Commands, root: &Path) -> Option<(String, io::Resul
             result => Some((server.command, result)),
         }
     })
+}
+
+/// Hands `cmd` to a server, or says why it cannot.
+fn deliver(slot: Option<&Slot>, cmd: LspCommand) -> Result<(), &'static str> {
+    let Some(Slot::Running(tx, _)) = slot else {
+        return Err("no language server is running for this file");
+    };
+    tx.try_send(ClientMsg::Command(cmd)).map_err(|e| match e {
+        TrySendError::Full(_) => "language server is not keeping up",
+        TrySendError::Closed(_) => "language server is not running",
+    })
+}
+
+/// Whether `command` runs and succeeds in `root`.
+async fn succeeds(command: &ServerCommand, root: &Path) -> bool {
+    let mut cmd = Command::new(&command.command);
+    cmd.args(&command.args)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(CHECK_TIME, cmd.status()).await;
+    matches!(status, Ok(Ok(s)) if s.success())
 }
 
 /// Talks to `child` until it ends. Fails if it never got ready.
@@ -105,7 +132,10 @@ pub struct LspManager {
     rt: Runtime,
     root: PathBuf,
     emit: Emit,
+    /// By server id.
     servers: HashMap<String, Slot>,
+    /// Server ids of each language seen, and whether each is a linter.
+    routes: HashMap<String, Vec<(String, bool)>>,
     resolve: Resolver,
 }
 
@@ -115,14 +145,14 @@ impl LspManager {
         root: impl Into<PathBuf>,
         emit: impl Fn(LspEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        Self::with_resolver(root, emit, default_server)
+        Self::with_resolver(root, emit, |id| default_server(id).into_iter().collect())
     }
 
-    /// Manager with a custom language-id → server table.
+    /// Manager with a custom language-id → servers table.
     pub fn with_resolver(
         root: impl Into<PathBuf>,
         emit: impl Fn(LspEvent) + Send + Sync + 'static,
-        resolve: impl Fn(&str) -> Option<ServerConfig> + Send + 'static,
+        resolve: impl Fn(&str) -> Vec<ServerConfig> + Send + 'static,
     ) -> io::Result<Self> {
         let rt = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -134,48 +164,58 @@ impl LspManager {
             root: root.into(),
             emit: Arc::new(emit),
             servers: HashMap::new(),
+            routes: HashMap::new(),
             resolve: Box::new(resolve),
         })
     }
 
-    /// Sends `cmd` to the server for `language_id`, starting it on first use.
-    /// Languages without a server (or whose binary is missing) are ignored.
+    /// Sends `cmd` to the servers for `language_id`, starting them on first
+    /// use: documents go to all, questions to the main one. Languages without
+    /// a server (or whose binary is missing) are ignored.
     pub fn send(&mut self, language_id: &str, cmd: LspCommand) {
-        let key = server_key(language_id).to_string();
-        if !self.servers.contains_key(&key) {
-            let slot = self.start(&key, language_id);
-            self.servers.insert(key.clone(), slot);
+        if !self.routes.contains_key(language_id) {
+            let mut route = Vec::new();
+            for cfg in (self.resolve)(language_id) {
+                route.push((cfg.id.clone(), cfg.linter));
+                if !self.servers.contains_key(&cfg.id) {
+                    let slot = self.start(cfg);
+                    self.servers.insert(route[route.len() - 1].0.clone(), slot);
+                }
+            }
+            self.routes.insert(language_id.to_string(), route);
         }
-        let request = match &cmd {
-            LspCommand::Request(r) => Some(r.id),
-            _ => None,
-        };
-        let problem = match self.servers.get(&key) {
-            Some(Slot::Running(tx, _)) => match tx.try_send(ClientMsg::Command(cmd)) {
-                Ok(()) => return,
-                Err(TrySendError::Full(_)) => "language server is not keeping up",
-                Err(TrySendError::Closed(_)) => "language server is not running",
-            },
-            _ => "no language server is running for this file",
-        };
-        match request {
-            Some(id) => (self.emit)(LspEvent::Response {
-                id,
-                result: Err(problem.into()),
-            }),
-            // Without a server, document updates have nowhere to go.
-            None if matches!(self.servers.get(&key), Some(Slot::Unavailable)) => {}
-            None => (self.emit)(LspEvent::Status {
-                language_id: key,
-                message: problem.into(),
-            }),
+        let route = &self.routes[language_id];
+        if let LspCommand::Request(r) = &cmd {
+            let id = r.id;
+            let main = route.iter().find(|(_, linter)| !linter);
+            let slot = main.and_then(|(server, _)| self.servers.get(server));
+            if let Err(problem) = deliver(slot, cmd) {
+                (self.emit)(LspEvent::Response {
+                    id,
+                    result: Err(problem.into()),
+                });
+            }
+            return;
+        }
+        for (server, linter) in route {
+            let slot = self.servers.get(server);
+            let running = matches!(slot, Some(Slot::Running(..)));
+            match deliver(slot, cmd.clone()) {
+                // Without a server, document updates have nowhere to go.
+                Err(problem) if running && !linter => (self.emit)(LspEvent::Status {
+                    server_id: server.clone(),
+                    message: problem.into(),
+                }),
+                _ => {}
+            }
         }
     }
 
-    fn start(&self, key: &str, language_id: &str) -> Slot {
-        let Some(cfg) = (self.resolve)(language_id) else {
+    fn start(&self, cfg: ServerConfig) -> Slot {
+        let wanted = |m: &String| self.root.join(m).is_file();
+        if !cfg.markers.is_empty() && !cfg.markers.iter().any(wanted) {
             return Slot::Unavailable;
-        };
+        }
         let _guard = self.rt.enter();
         let first = ServerCommand {
             command: cfg.command.clone(),
@@ -191,7 +231,7 @@ impl LspManager {
                 };
                 if cfg.expected {
                     (self.emit)(LspEvent::Unavailable {
-                        language_id: key.into(),
+                        server_id: cfg.id,
                         command,
                         error,
                     });
@@ -205,10 +245,17 @@ impl LspManager {
         let emit = self.emit.clone();
         let mut target = Target {
             root: self.root.clone(),
-            id: key.to_string(),
+            id: cfg.id,
             name: command,
+            options: cfg.options,
         };
+        let need = cfg.options_need;
         let task = self.rt.spawn(async move {
+            if let Some(need) = need {
+                if !succeeds(&need, &target.root).await {
+                    target.options = Value::Null;
+                }
+            }
             let mut inbox = Inbox::from(rx);
             let mut running = Some(child);
             let mut error = None;
@@ -230,13 +277,13 @@ impl LspManager {
             // say): what the user needs is the preferred one.
             if let Some(error) = error.take_if(|_| stand_in && expected) {
                 return emit(LspEvent::Unavailable {
-                    language_id: target.id,
+                    server_id: target.id,
                     command: preferred,
                     error,
                 });
             }
             emit(LspEvent::Exited {
-                language_id: target.id,
+                server_id: target.id,
                 error,
             });
         });
@@ -287,10 +334,8 @@ mod tests {
 
     fn one(command: &str, args: &[&str]) -> ServerConfig {
         ServerConfig {
-            command: command.into(),
             args: args.iter().map(|a| a.to_string()).collect(),
-            fallbacks: Vec::new(),
-            expected: true,
+            ..ServerConfig::new("rust", command)
         }
     }
 
@@ -312,7 +357,8 @@ mod tests {
                     args: vec!["30".into()],
                 });
             }
-            Some(c)
+            c.id = id.into();
+            vec![c]
         })
         .unwrap();
         for id in ["python", "markdown", "go"] {
@@ -322,11 +368,64 @@ mod tests {
         let ev = events.lock().unwrap().clone();
         // Once, naming the preferred one; nothing about Markdown.
         assert!(
-            matches!(&ev[..], [LspEvent::Unavailable { language_id, command, .. }]
-                if language_id == "go" && command == "clycody-no-such-server"),
+            matches!(&ev[..], [LspEvent::Unavailable { server_id, command, .. }]
+                if server_id == "go" && command == "clycody-no-such-server"),
             "{ev:?}"
         );
         m.shutdown(Duration::from_millis(200));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linters_run_beside_the_main_server() {
+        let (events, emit) = collector();
+        let root = std::env::temp_dir().join(format!("clycody-linters-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("here.json"), "").unwrap();
+        let sleeper = |name: &str, marker: &str| ServerConfig {
+            args: vec!["30".into()],
+            markers: vec![marker.into()],
+            ..ServerConfig::linter(name, "sleep")
+        };
+        let mut m = LspManager::with_resolver(&root, emit, move |id| {
+            let missing = ServerConfig::linter("missing", "clycody-no-such-linter");
+            let mut v = vec![sleeper("shared", "here.json"), sleeper("other", "no.json")];
+            v.push(missing);
+            if id == "css" {
+                v.insert(0, one("sleep", &["30"]));
+            }
+            v
+        })
+        .unwrap();
+        let ask = |id| {
+            LspCommand::Request(crate::Request {
+                id,
+                kind: crate::RequestKind::Hover,
+                path: "/x".into(),
+                line: 0,
+                col: 0,
+                line_text: String::new(),
+            })
+        };
+        m.send("json", LspCommand::DidClose { path: "/x".into() });
+        assert_eq!(m.running(), ["shared"], "its file is there");
+        // Linters are not asked, and a missing one is not news.
+        m.send("json", ask(1));
+        m.send("css", ask(2));
+        assert_eq!(m.running(), ["rust", "shared"], "one process for both");
+        let ev = events.lock().unwrap().clone();
+        assert!(
+            matches!(
+                &ev[..],
+                [LspEvent::Response {
+                    id: 1,
+                    result: Err(_)
+                }]
+            ),
+            "{ev:?}"
+        );
+        m.shutdown(Duration::from_millis(200));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(unix)]
@@ -339,7 +438,7 @@ mod tests {
                 command: "false".into(),
                 args: Vec::new(),
             });
-            Some(c)
+            vec![c]
         })
         .unwrap();
         m.send("typescript", LspCommand::DidClose { path: "/x".into() });
@@ -368,9 +467,10 @@ mod tests {
     #[test]
     fn missing_binary_is_reported_once() {
         let (events, emit) = collector();
-        let mut m =
-            LspManager::with_resolver("/", emit, |_| Some(one("clycody-no-such-server", &[])))
-                .unwrap();
+        let mut m = LspManager::with_resolver("/", emit, |id| {
+            vec![ServerConfig::new(id, "clycody-no-such-server")]
+        })
+        .unwrap();
         let cmd = LspCommand::DidClose {
             path: "/x.rs".into(),
         };
@@ -415,13 +515,13 @@ mod tests {
     fn early_exit_reports_stderr() {
         let (events, emit) = collector();
         let mut m = LspManager::with_resolver("/", emit, |_| {
-            Some(one(
+            vec![one(
                 "sh",
                 &[
                     "-c",
                     "echo 'error: Unknown binary rust-analyzer' >&2; exit 1",
                 ],
-            ))
+            )]
         })
         .unwrap();
         m.send(
@@ -471,7 +571,7 @@ mod tests {
     #[test]
     fn unresponsive_server_shutdown_is_bounded() {
         let (_events, emit) = collector();
-        let mut m = LspManager::with_resolver("/", emit, |_| Some(one("sleep", &["30"]))).unwrap();
+        let mut m = LspManager::with_resolver("/", emit, |_| vec![one("sleep", &["30"])]).unwrap();
         m.send(
             "rust",
             LspCommand::DidClose {

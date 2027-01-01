@@ -17,10 +17,14 @@ mod sources;
 mod tests;
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Duration;
 
 use clycody_layout::{Keymap, LayoutConfig, Workspace};
-use clycody_lsp::{SERVERS, ServerConfig, default_server, server_key};
+use clycody_lsp::{
+    LINTERS, SERVERS, ServerConfig, add_builtin_linter, default_linter, default_server,
+    linter_info, server_key,
+};
 
 pub use registry::{
     DEFAULT_LSP_DEBOUNCE_MS, KeyOverride, Layer, SettingInfo, SettingKind, SettingValue, setting,
@@ -153,6 +157,16 @@ struct LspSettings {
     debounce: Option<Duration>,
 }
 
+/// `[lint.<name>]` settings; `None` keeps the built-in value.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+struct LintSettings {
+    enabled: Option<bool>,
+    command: Option<String>,
+    args: Option<Vec<String>>,
+    /// Language ids, or `*` for all.
+    languages: Option<Vec<String>>,
+}
+
 /// Effective settings: every layer merged and validated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
@@ -165,6 +179,7 @@ pub struct Config {
     /// Preset plus overrides.
     pub keymap: Keymap,
     lsp: BTreeMap<String, LspSettings>,
+    lint: BTreeMap<String, LintSettings>,
 }
 
 impl Default for Config {
@@ -175,6 +190,7 @@ impl Default for Config {
             appearance: AppearanceSettings::default(),
             keymap: Keymap::cua(),
             lsp: BTreeMap::new(),
+            lint: BTreeMap::new(),
         }
     }
 }
@@ -202,15 +218,83 @@ impl Config {
         Some(server)
     }
 
+    /// Whether the linter `name` may run.
+    pub fn lint_enabled(&self, name: &str) -> bool {
+        let chosen = self.lint.get(name).and_then(|l| l.enabled);
+        chosen.unwrap_or_else(|| linter_info(name).is_none_or(|l| l.enabled))
+    }
+
+    /// Linter `name` as configured; `None` if it is not a program.
+    fn linter(&self, name: &str) -> Option<ServerConfig> {
+        let builtin = default_linter(name);
+        let Some(custom) = self.lint.get(name) else {
+            return builtin;
+        };
+        let mut server = match (&custom.command, builtin) {
+            // The same program somewhere else.
+            (Some(command), Some(builtin))
+                if Path::new(command).file_stem() == Some(builtin.command.as_ref()) =>
+            {
+                ServerConfig {
+                    command: command.clone(),
+                    ..builtin
+                }
+            }
+            // The project files it looks for stay the same.
+            (Some(command), builtin) => ServerConfig {
+                markers: builtin.map(|b| b.markers).unwrap_or_default(),
+                ..ServerConfig::linter(name, command)
+            },
+            (None, builtin) => builtin?,
+        };
+        if let Some(args) = &custom.args {
+            server.args = args.clone();
+        }
+        // Asked for by name: say so if it is missing.
+        server.expected = custom.enabled == Some(true) || custom.command.is_some();
+        Some(server)
+    }
+
+    fn lints(&self, name: &str, language_id: &str) -> bool {
+        let custom = self.lint.get(name).and_then(|l| l.languages.as_ref());
+        match (custom, linter_info(name)) {
+            (Some(ids), _) => ids
+                .iter()
+                .any(|id| id == "*" || id == language_id || id == server_key(language_id)),
+            (None, Some(info)) => info.languages.contains(&language_id),
+            (None, None) => false,
+        }
+    }
+
+    /// Everything to run for an LSP language id: its server, then linters.
+    pub fn servers(&self, language_id: &str) -> Vec<ServerConfig> {
+        let mut main = self.server(language_id);
+        let mut names: Vec<&str> = LINTERS.iter().map(|l| l.name).collect();
+        names.extend(self.lint.keys().map(String::as_str));
+        names.retain(|n| self.lints(n, language_id) && self.lint_enabled(n));
+        let mut linters: Vec<ServerConfig> = Vec::new();
+        for name in names {
+            if linters.iter().any(|l| l.id == name) {
+                continue;
+            }
+            match (self.linter(name), &mut main) {
+                (Some(server), _) => linters.push(server),
+                (None, Some(main)) => add_builtin_linter(main, name),
+                (None, None) => {}
+            }
+        }
+        main.into_iter().chain(linters).collect()
+    }
+
     /// Configured delay between an edit and `didChange`.
     pub fn lsp_debounce(&self, language_id: &str) -> Option<Duration> {
         self.lsp.get(server_key(language_id))?.debounce
     }
 
-    /// Would `other` start any language server differently?
+    /// Would `other` start any language server or linter differently?
     pub fn servers_differ(&self, other: &Config) -> bool {
-        SERVERS
-            .iter()
-            .any(|s| self.server(s.key) != other.server(s.key))
+        let commands =
+            |c: &Config| -> Vec<_> { SERVERS.iter().filter_map(|s| c.server(s.key)).collect() };
+        self.lint != other.lint || commands(self) != commands(other)
     }
 }

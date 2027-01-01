@@ -4,10 +4,10 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use clycody_layout::{Action, Chord, Keymap, LayoutConfig, Scope};
-use clycody_lsp::SERVERS;
+use clycody_lsp::{LINTERS, SERVERS, linter_info, server_info};
 use serde::de::{Deserialize, Deserializer, Error};
 
-use crate::{Config, EditorSettings, LayoutSettings, LspSettings};
+use crate::{Config, EditorSettings, LayoutSettings, LintSettings, LspSettings};
 
 /// One layer. Absent fields fall through to the layer below.
 #[derive(Debug, Default, serde::Deserialize)]
@@ -21,6 +21,7 @@ pub(crate) struct PartialConfig {
     appearance: PartialAppearance,
     keymap: PartialKeymap,
     lsp: BTreeMap<Language, PartialLsp>,
+    lint: BTreeMap<LinterName, PartialLint>,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -114,6 +115,17 @@ struct PartialLsp {
     debounce_ms: Option<Bounded<0, 5000>>,
 }
 
+/// `enabled = true` alone is enough for a built-in linter; another one needs
+/// a command and its languages.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct PartialLint {
+    enabled: Option<bool>,
+    command: Option<Command>,
+    args: Option<Vec<String>>,
+    languages: Option<Vec<String>>,
+}
+
 impl PartialConfig {
     /// Removes what an untrusted repository must not decide: programs to run
     /// and key bindings. Returns the names of the settings dropped.
@@ -129,7 +141,24 @@ impl PartialConfig {
                 dropped.push(format!("lsp.{}", language.0));
             }
         }
+        let lint = std::mem::take(&mut self.lint);
+        dropped.extend(lint.into_keys().map(|name| format!("lint.{}", name.0)));
         dropped
+    }
+
+    /// A mistake that involves more than one field.
+    pub(crate) fn mistake(&self) -> Option<String> {
+        let known = |n: &LinterName| linter_info(&n.0).is_some();
+        let own = self.lint.iter().filter(|(n, _)| !known(n));
+        let (name, _) = own
+            .into_iter()
+            .find(|(_, l)| l.command.is_none() || l.languages.is_none())?;
+        let known: Vec<&str> = LINTERS.iter().map(|l| l.name).collect();
+        Some(format!(
+            "lint.{}: not a built-in linter ({}), so it needs command and languages",
+            name.0,
+            known.join(", ")
+        ))
     }
 
     /// Merges `layers`, lowest precedence first, over the defaults.
@@ -171,6 +200,9 @@ impl PartialConfig {
         }
         for (language, lsp) in self.lsp {
             lsp.apply(config.lsp.entry(language.0).or_default());
+        }
+        for (name, lint) in self.lint {
+            lint.apply(config.lint.entry(name.0).or_default());
         }
     }
 }
@@ -215,6 +247,15 @@ impl PartialLsp {
             .debounce_ms
             .map(|ms| Duration::from_millis(ms.0.into()))
             .or(out.debounce);
+    }
+}
+
+impl PartialLint {
+    fn apply(self, out: &mut LintSettings) {
+        out.enabled = self.enabled.or(out.enabled);
+        out.command = self.command.map(|c| c.0).or(out.command.take());
+        out.args = self.args.or(out.args.take());
+        out.languages = self.languages.or(out.languages.take());
     }
 }
 
@@ -312,6 +353,23 @@ impl<'de> Deserialize<'de> for Language {
             let known = known.join(", ");
             return Err(D::Error::custom(format!(
                 "unknown language `{s}` (expected {known})"
+            )));
+        }
+        Ok(Self(s))
+    }
+}
+
+/// Name of a `[lint.<name>]` table.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct LinterName(String);
+
+impl<'de> Deserialize<'de> for LinterName {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let s = String::deserialize(d)?;
+        // Servers and linters share their names.
+        if server_info(&s).is_some() {
+            return Err(D::Error::custom(format!(
+                "`{s}` is a language, not a linter"
             )));
         }
         Ok(Self(s))

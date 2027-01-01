@@ -4,6 +4,8 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use crate::linters::eslint_settings;
+
 /// A program and its arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerCommand {
@@ -16,6 +18,10 @@ pub struct ServerCommand {
 /// How to start a server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerConfig {
+    /// Key of the server group, or name of the linter. One process runs per id.
+    pub id: String,
+    /// Only reports problems; questions go to the main server.
+    pub linter: bool,
     /// Executable.
     pub command: String,
     /// Arguments.
@@ -24,6 +30,38 @@ pub struct ServerConfig {
     pub fallbacks: Vec<ServerCommand>,
     /// Say so when nothing is installed.
     pub expected: bool,
+    /// Runs only if the workspace has one of these files. Empty: always.
+    pub markers: Vec<String>,
+    /// `initializationOptions`.
+    pub options: Value,
+    /// `options` are left out if this command fails.
+    pub options_need: Option<ServerCommand>,
+}
+
+impl ServerConfig {
+    /// A server called `id` that runs `command`.
+    pub fn new(id: &str, command: &str) -> Self {
+        Self {
+            id: id.into(),
+            linter: false,
+            command: command.into(),
+            args: Vec::new(),
+            fallbacks: Vec::new(),
+            expected: true,
+            markers: Vec::new(),
+            options: Value::Null,
+            options_need: None,
+        }
+    }
+
+    /// A linter called `name` that runs `command`.
+    pub fn linter(name: &str, command: &str) -> Self {
+        Self {
+            linter: true,
+            expected: false,
+            ..Self::new(name, command)
+        }
+    }
 }
 
 /// A group of languages served by one process.
@@ -142,22 +180,24 @@ pub fn default_server(language_id: &str) -> Option<ServerConfig> {
     });
     let ServerCommand { command, args } = commands.next()?;
     Some(ServerConfig {
-        command,
         args,
         fallbacks: commands.collect(),
         expected: !info.optional,
+        ..ServerConfig::new(info.key, &command)
     })
 }
 
 /// Whether a server only gives diagnostics when asked. Others that could be
 /// asked also send them, and are better at knowing when.
 pub(crate) fn needs_pull(command: &str) -> bool {
-    Path::new(command).file_stem().is_some_and(|s| s == "tsc")
+    let name = Path::new(command).file_stem();
+    name.is_some_and(|s| s == "tsc" || s == "vscode-eslint-language-server")
 }
 
 /// Answers to a server's `workspace/configuration`, by section.
-pub(crate) fn server_settings(key: &str) -> Value {
-    match key {
+pub(crate) fn server_settings(id: &str, root_uri: &str) -> Value {
+    match id {
+        "eslint" => eslint_settings(root_uri),
         // It fails on a missing section.
         "css" => json!({ "css": {}, "scss": {}, "less": {} }),
         _ => Value::Null,

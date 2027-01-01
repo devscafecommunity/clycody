@@ -587,6 +587,64 @@ fn languages_without_a_grammar_still_get_a_server() {
 }
 
 #[test]
+fn a_linter_and_a_server_share_a_file() {
+    use clycody_lsp::{Diagnostic, LspEvent, Position, PositionEncoding, Range, Severity};
+    let (mut a, d) = app("lint");
+    let path = d.join("a.py");
+    fs::write(&path, "import os\nx: int = ''\n").unwrap();
+    a.open_path(&path).unwrap();
+    let ready = |id: &str, server: &str| LspEvent::Ready {
+        server_id: id.into(),
+        server: server.into(),
+        encoding: PositionEncoding::Utf16,
+        completion_triggers: None,
+    };
+    let found = |id: &str, line, code: Option<&str>| {
+        let at = |character| Position { line, character };
+        LspEvent::Diagnostics {
+            server_id: id.into(),
+            path: path.clone(),
+            version: None,
+            diagnostics: vec![Diagnostic {
+                range: Range {
+                    start: at(0),
+                    end: at(4),
+                },
+                severity: Severity::Warning,
+                message: "bad".into(),
+                source: Some(id.into()),
+                code: code.map(str::to_string),
+            }],
+            encoding: PositionEncoding::Utf16,
+        }
+    };
+    a.handle_lsp(ready("python", "pyright"));
+    a.handle_lsp(ready("ruff", "Ruff LSP 1.2"));
+    assert!(status(&a).0.contains("pyright ready"), "linters are quiet");
+    assert_eq!(a.lsp_status().as_deref(), Some("pyright, ruff"));
+    a.handle_lsp(found("python", 1, None));
+    a.handle_lsp(found("ruff", 0, Some("F401")));
+    a.handle_lsp(found("ruff", 0, Some("F402")));
+    assert_eq!(a.problem_totals(), (0, 2), "each replaces its own");
+    key(&mut a, "ctrl+j");
+    let s = screen(&mut a);
+    let row = |t: &str| s.iter().position(|l| l.contains(t));
+    assert!(row("a.py:1:1  bad [ruff F402]").unwrap() < row("a.py:2:1  bad [python]").unwrap());
+
+    // A linter that stops takes its problems along, and nothing else.
+    a.handle_lsp(LspEvent::Exited {
+        server_id: "ruff".into(),
+        error: Some("boom".into()),
+    });
+    assert!(status(&a).0.starts_with("ruff stopped"));
+    assert_eq!(a.problem_totals(), (0, 1));
+    assert_eq!(a.lsp_status().as_deref(), Some("pyright"));
+    // Other files do not show this one's servers.
+    a.open_path(&d.join("notes.txt")).unwrap();
+    assert_eq!(a.lsp_status(), None);
+}
+
+#[test]
 fn lsp_sync_and_diagnostics() {
     use crate::app::LSP_DEBOUNCE;
     use crate::theme;
@@ -650,12 +708,13 @@ fn lsp_sync_and_diagnostics() {
         code: None,
     };
     a.handle_lsp(LspEvent::Ready {
-        language_id: "rust".into(),
+        server_id: "rust".into(),
         server: "fake-analyzer".into(),
         encoding: PositionEncoding::Utf16,
         completion_triggers: None,
     });
     a.handle_lsp(LspEvent::Diagnostics {
+        server_id: "rust".into(),
         path: path.clone(),
         version: Some(3),
         diagnostics: vec![
@@ -730,36 +789,38 @@ fn lsp_sync_and_diagnostics() {
 
     // Other events and clearing.
     a.handle_lsp(LspEvent::Status {
-        language_id: "rust".into(),
+        server_id: "rust".into(),
         message: "Indexing".into(),
     });
-    assert_eq!(a.lsp_status.as_deref(), Some("Indexing"));
+    assert_eq!(a.lsp_status().as_deref(), Some("Indexing"));
     a.handle_lsp(LspEvent::Status {
-        language_id: "rust".into(),
+        server_id: "rust".into(),
         message: String::new(),
     });
     assert_eq!(
-        a.lsp_status.as_deref(),
+        a.lsp_status().as_deref(),
         Some("fake-analyzer"),
         "idle shows the server"
     );
     a.handle_lsp(LspEvent::Status {
-        language_id: "rust".into(),
+        server_id: "rust".into(),
         message: "Indexing".into(),
     });
     a.handle_lsp(LspEvent::Unavailable {
-        language_id: "toml".into(),
+        server_id: "toml".into(),
         command: "taplo".into(),
         error: "nf".into(),
     });
     assert!(a.status.as_ref().unwrap().text.contains("taplo not found"));
     a.handle_lsp(LspEvent::Diagnostics {
+        server_id: "rust".into(),
         path: d.join("elsewhere.rs"),
         version: None,
         diagnostics: vec![],
         encoding: PositionEncoding::Utf16,
     });
     a.handle_lsp(LspEvent::Diagnostics {
+        server_id: "rust".into(),
         path,
         version: Some(4),
         diagnostics: vec![],
@@ -772,12 +833,12 @@ fn lsp_sync_and_diagnostics() {
             .any(|l| l.contains("No problems detected (Indexing)."))
     );
     a.handle_lsp(LspEvent::Exited {
-        language_id: "rust".into(),
+        server_id: "rust".into(),
         error: None,
     });
-    assert!(a.lsp_status.is_none());
+    assert!(a.lsp_status().is_none());
     a.handle_lsp(LspEvent::Exited {
-        language_id: "rust".into(),
+        server_id: "rust".into(),
         error: Some("boom".into()),
     });
     assert!(
@@ -1137,7 +1198,7 @@ fn ctrl_click_goes_to_the_definition() {
 
 fn completion_ready(a: &mut App, triggers: Option<Vec<char>>) {
     a.handle_lsp(clycody_lsp::LspEvent::Ready {
-        language_id: "rust".into(),
+        server_id: "rust".into(),
         server: "fake-analyzer".into(),
         encoding: clycody_lsp::PositionEncoding::Utf16,
         completion_triggers: triggers,

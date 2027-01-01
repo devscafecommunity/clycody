@@ -15,7 +15,7 @@ TOML, data-only (no scripting), parsed with serde + toml in `clycody-config`.
 Project configs come from untrusted repos. Until workspace trust exists (Phase 3):
 
 - **Applied:** `editor.*`, `layout.*`, `keymap.preset`, `lsp.*.debounce_ms`.
-- **Ignored, with a status-bar notice:** `lsp.*.command`, `lsp.*.args` (they run programs) and
+- **Ignored, with a status-bar notice:** `lsp.*.command`, `lsp.*.args`, `lint.*` (they run programs) and
   `keymap.overrides` (they could rebind keys behind your back).
 - Files that are not regular files or are larger than 1 MiB are refused.
 
@@ -68,6 +68,25 @@ debounce_ms = 90               # delay between an edit and didChange, 0 to 5000 
 `c` (also C++), `java`, `csharp`, `php`, `ruby`, `lua`, `zig`, `yaml`, `html`, `css` (also SCSS and
 Less), `markdown`, `dockerfile`, `svelte`. With `command` or `args` set, only that server is tried.
 
+### Linters
+
+```toml
+[lint.eslint]                  # clippy, staticcheck, ruff, oxlint, biome, eslint
+enabled = true                 # all but eslint are on by default
+
+[lint.ruff]
+command = "/path/to/.venv/bin/ruff"  # the built-in arguments stay if the program has the same name
+
+[lint.typos]                   # any other one that speaks LSP
+command = "typos-lsp"
+args = []
+languages = ["*"]              # LSP language ids, or "*" for every known language
+```
+
+Linters only report problems; completion and navigation go to the `[lsp.*]` server. A linter that is
+not installed is reported only if you set `enabled = true` or a `command`. ESLint runs code from the
+project you open, which is why it is off by default.
+
 Action IDs are listed in `clycody-layout/src/keymap.rs`. In `[lsp.*]`, an absent `command` keeps the
 built-in one; absent `args` keep the built-in ones only while the command is the built-in one.
 
@@ -104,4 +123,4 @@ with exit code 2.
 - The result reaches the UI thread as `AppEvent::ConfigReloaded`.
   - **Immediate:** `editor.*`, `keymap.*`, `layout.*`, `lsp.*.debounce_ms`. A dock you resized by hand
     only moves if its own setting changed.
-  - **Deferred:** `lsp.*.command` and `args` need a restart; the status bar says so.
+  - **Deferred:** `lsp.*.command`, `args` and `lint.*` need a restart; the status bar says so.

@@ -37,6 +37,8 @@ pub struct Target {
     pub id: String,
     /// Shown until the server says its name.
     pub name: String,
+    /// `initializationOptions`.
+    pub options: Value,
 }
 
 /// Messages for a session. What was queued before a server got ready is
@@ -61,7 +63,7 @@ const SHUTDOWN_ID: i64 = 2;
 /// Server messages buffered while the session is busy.
 const INCOMING: usize = 64;
 
-fn initialize_params(root: &Path) -> Value {
+fn initialize_params(root: &Path, options: &Value) -> Value {
     let uri = path_to_uri(root);
     let name = root
         .file_name()
@@ -71,6 +73,7 @@ fn initialize_params(root: &Path) -> Value {
         "processId": std::process::id(),
         "clientInfo": { "name": "clycody", "version": env!("CARGO_PKG_VERSION") },
         "rootUri": uri,
+        "initializationOptions": options,
         "workspaceFolders": [{ "uri": uri, "name": name }],
         "capabilities": {
             "general": { "positionEncodings": ["utf-32", "utf-16"] },
@@ -164,11 +167,17 @@ impl Pulls {
     }
 
     /// The answer in `msg`, unless a newer question is on its way.
-    fn resolve(&self, msg: &Value, encoding: PositionEncoding) -> Option<LspEvent> {
+    fn resolve(
+        &self,
+        msg: &Value,
+        server_id: &str,
+        encoding: PositionEncoding,
+    ) -> Option<LspEvent> {
         let id: u64 = msg["id"].as_str()?.strip_prefix("pull-")?.parse().ok()?;
         let (path, _) = self.open.iter().find(|(_, newest)| **newest == id)?;
         let items = msg["result"]["items"].as_array()?;
         Some(LspEvent::Diagnostics {
+            server_id: server_id.into(),
             path: path.clone(),
             version: None,
             diagnostics: items.iter().map(parse_diagnostic).collect(),
@@ -283,11 +292,14 @@ fn reply_to_server_request(msg: &Value, settings: &Value) -> Value {
         Some("workspace/configuration") => {
             let items = msg["params"]["items"].as_array();
             let section = |i: &Value| match i["section"].as_str() {
-                Some(section) => settings[section].clone(),
-                None => settings.clone(),
+                // "" asks for everything.
+                Some(section) if !section.is_empty() => settings[section].clone(),
+                _ => settings.clone(),
             };
             items.into_iter().flatten().map(section).collect()
         }
+        // May it run the project's ESLint? The user turned it on: 4 is yes.
+        Some("eslint/confirmESLintExecution") => json!(4),
         Some("workspace/workspaceFolders") => Value::Null,
         _ => Value::Null,
     };
@@ -349,20 +361,25 @@ async fn drive<W: AsyncWrite + Unpin>(
     inbox: &mut Inbox,
     emit: Emit,
 ) -> Result<(), String> {
-    let (root, language_id) = (&target.root, &target.id);
-    let init = json!({ "jsonrpc": "2.0", "id": INIT_ID, "method": "initialize", "params": initialize_params(root) });
+    let (root, id) = (&target.root, &target.id);
+    let init = json!({ "jsonrpc": "2.0", "id": INIT_ID, "method": "initialize", "params": initialize_params(root, &target.options) });
     if write_message(&mut writer, &init).await.is_err() {
         return Err(String::new());
     }
     let mut ready = false;
     let mut session = Session::default();
-    let settings = server_settings(language_id);
+    let settings = server_settings(id, &path_to_uri(root));
     session.pulls = needs_pull(&target.name).then(Pulls::default);
     let mut progress: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     loop {
         tokio::select! {
             msg = incoming.recv() => {
                 let Some(msg) = msg else { break };
+                // Its server runs, but the project has no ESLint to run.
+                if msg["method"] == "eslint/noLibrary" {
+                    let error = "not installed in the project".into();
+                    emit(LspEvent::Unavailable { server_id: id.clone(), command: "eslint".into(), error });
+                }
                 if msg.get("method").is_some() && msg.get("id").is_some() {
                     if write_message(&mut writer, &reply_to_server_request(&msg, &settings)).await.is_err() {
                         break;
@@ -382,7 +399,7 @@ async fn drive<W: AsyncWrite + Unpin>(
                     }
                     ready = true;
                     let completion_triggers = completion_triggers(caps);
-                    emit(LspEvent::Ready { language_id: language_id.clone(), server: name, encoding: session.encoding, completion_triggers });
+                    emit(LspEvent::Ready { server_id: id.clone(), server: name, encoding: session.encoding, completion_triggers });
                     while let Some(cmd) = inbox.queued.pop_front() {
                         if session.forward(&mut writer, &cmd, &emit).await.is_err() {
                             break;
@@ -395,7 +412,7 @@ async fn drive<W: AsyncWrite + Unpin>(
                     continue;
                 }
                 let pulled = session.pulls.as_ref();
-                if let Some(event) = pulled.and_then(|p| p.resolve(&msg, session.encoding)) {
+                if let Some(event) = pulled.and_then(|p| p.resolve(&msg, id, session.encoding)) {
                     emit(event);
                     continue;
                 }
@@ -405,7 +422,7 @@ async fn drive<W: AsyncWrite + Unpin>(
                         let Some(path) = p["uri"].as_str().and_then(uri_to_path) else { continue };
                         let diagnostics = p["diagnostics"].as_array().map(|a| a.iter().map(parse_diagnostic).collect()).unwrap_or_default();
                         let version = p["version"].as_i64().map(|v| v as i32);
-                        emit(LspEvent::Diagnostics { path, version, diagnostics, encoding: session.encoding });
+                        emit(LspEvent::Diagnostics { server_id: id.clone(), path, version, diagnostics, encoding: session.encoding });
                     }
                     Some("$/progress") => {
                         let token = msg["params"]["token"].to_string();
@@ -428,7 +445,7 @@ async fn drive<W: AsyncWrite + Unpin>(
                             _ => None,
                         };
                         if let Some(message) = text {
-                            emit(LspEvent::Status { language_id: language_id.clone(), message });
+                            emit(LspEvent::Status { server_id: id.clone(), message });
                         }
                     }
                     _ => {}
@@ -474,6 +491,7 @@ mod tests {
             root: root.into(),
             id: "rust".into(),
             name: "fake".into(),
+            options: Value::Null,
         }
     }
 
@@ -481,9 +499,9 @@ mod tests {
     fn configuration_requests_get_one_answer_per_item() {
         let ask = json!({"id": 1, "method": "workspace/configuration",
             "params": {"items": [{"section": "css"}, {"section": "other"}]}});
-        let r = reply_to_server_request(&ask, &server_settings("css"));
+        let r = reply_to_server_request(&ask, &server_settings("css", ""));
         assert_eq!(r["result"], json!([{}, null]));
-        let r = reply_to_server_request(&ask, &server_settings("rust"));
+        let r = reply_to_server_request(&ask, &server_settings("rust", ""));
         assert_eq!(r["result"], json!([null, null]));
     }
 
@@ -501,14 +519,17 @@ mod tests {
         assert_eq!(first[0]["params"]["textDocument"]["uri"], "file:///a.ts");
         let both = p.after(&open("/b.ts"));
         assert_eq!(both.len(), 2);
-        let got = |p: &Pulls, ask| p.resolve(&answer(ask), PositionEncoding::Utf16);
+        let got = |p: &Pulls, ask| p.resolve(&answer(ask), "typescript", PositionEncoding::Utf16);
         assert!(got(&p, &first[0]).is_none(), "a newer one was asked");
         assert!(
             matches!(got(&p, &both[1]), Some(LspEvent::Diagnostics { path, diagnostics, .. })
             if path == Path::new("/b.ts") && diagnostics[0].message == "m")
         );
         let failed = json!({"id": both[0]["id"], "error": {"code": -32802}});
-        assert!(p.resolve(&failed, PositionEncoding::Utf16).is_none());
+        assert!(
+            p.resolve(&failed, "typescript", PositionEncoding::Utf16)
+                .is_none()
+        );
         assert!(
             p.after(&LspCommand::DidClose {
                 path: "/b.ts".into()
@@ -678,7 +699,7 @@ mod tests {
         assert_eq!(
             events[0],
             LspEvent::Ready {
-                language_id: "rust".into(),
+                server_id: "rust".into(),
                 server: "fake-ls".into(),
                 encoding: PositionEncoding::Utf32,
                 completion_triggers: Some(vec!['.', ':']),
@@ -704,6 +725,7 @@ mod tests {
             .iter()
             .filter_map(|e| match e {
                 LspEvent::Diagnostics {
+                    server_id: _,
                     path: p,
                     version,
                     diagnostics,
