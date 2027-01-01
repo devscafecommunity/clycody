@@ -1,16 +1,25 @@
 //! What the text says about its own structure: brackets and indentation.
 
 use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use clycody_core::bracket::{Bracket, Brackets};
 use clycody_core::indent::{self, Guides, Indent};
-use clycody_core::{DocId, DocVersion, DocumentBuffer, Selection};
+use clycody_core::{DocId, DocVersion, DocumentBuffer, Edit, Selection};
+
+use clycody_layout::TabContent;
 
 use crate::app::App;
 use crate::editor::EditorConfig;
 
 /// Longer texts without a grammar are not searched for brackets.
 const MAX_PLAIN: usize = 1 << 20;
+
+/// Longer documents (in lines) wait for a pause in typing; until then their
+/// brackets just move along with the edits.
+const WAIT_LINES: usize = 2_000;
+/// That pause.
+const PAUSE: Duration = Duration::from_millis(300);
 
 /// Structure of one document.
 #[derive(Debug)]
@@ -22,6 +31,8 @@ pub struct Structure {
     /// too, so they get no colours.
     pub code: bool,
     indent: Option<Indent>,
+    /// Last edit not looked at yet.
+    edited: Option<Instant>,
 }
 
 fn plain_brackets(buf: &DocumentBuffer) -> Brackets {
@@ -39,11 +50,11 @@ impl App {
             return;
         };
         let version = buf.version();
-        if self
-            .structure
-            .get(&doc)
-            .is_some_and(|s| s.version == version)
-        {
+        let fresh = |s: &Structure| {
+            let waits = s.edited.is_some_and(|t| t.elapsed() < PAUSE);
+            s.version == version || (waits && buf.len_lines() > WAIT_LINES)
+        };
+        if self.structure.get(&doc).is_some_and(fresh) {
             return;
         }
         let syntax = self.syntax.get(&doc).map(|s| &s.syntax);
@@ -57,8 +68,40 @@ impl App {
             brackets,
             code: syntax.is_some(),
             indent: indent::detect(buf.rope()),
+            edited: None,
         };
         self.structure.insert(doc, new);
+    }
+
+    /// Like [`Self::sync_structure`], without waiting for a pause.
+    pub(crate) fn refresh_structure(&mut self, doc: DocId) {
+        if self.structure.get(&doc).is_some_and(|s| s.edited.is_some()) {
+            self.structure.remove(&doc);
+        }
+        self.sync_syntax(doc);
+        self.sync_structure(doc);
+    }
+
+    /// Moves the brackets of `doc` along with `edits`.
+    pub(crate) fn shift_structure(&mut self, doc: DocId, edits: &[Edit]) {
+        if let Some(s) = self.structure.get_mut(&doc).filter(|_| !edits.is_empty()) {
+            for e in edits {
+                let old = e.range.start..e.range.end;
+                s.brackets.shift(old, e.text.chars().count());
+            }
+            s.edited = Some(Instant::now());
+        }
+    }
+
+    /// When a long document that was edited is looked at again. Those not on
+    /// screen wait until they are.
+    pub(crate) fn structure_deadline(&self) -> Option<Instant> {
+        let tabs = self.ws.panes().filter_map(|p| p.active_tab());
+        let shown = tabs.filter_map(|t| match t.content {
+            TabContent::Document(doc) => self.structure.get(&doc)?.edited,
+            _ => None,
+        });
+        shown.min().map(|t| t + PAUSE)
     }
 
     /// One step of indentation in `doc`: what the file has, else what its
@@ -130,7 +173,7 @@ impl App {
         let Some((_, tab, doc)) = self.active_editor() else {
             return;
         };
-        self.sync_structure(doc);
+        self.refresh_structure(doc);
         let head = self.views.get(&tab).map_or(0, |v| v.sel.head);
         let Some(s) = self.structure.get(&doc) else {
             return;

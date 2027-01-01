@@ -74,3 +74,16 @@ fn can_be_turned_off() {
     typ(&mut a, "f(\"");
     assert_eq!(active_text(&a), "f(\"");
 }
+
+#[test]
+fn closing_lines_are_right_in_long_files_too() {
+    let text = format!("{}if (a) {{\n  ", "f();\n".repeat(2_500));
+    let mut a = open("ac-long", "a.js", &text);
+    typ(&mut a, "if (b) x = ");
+    key(&mut a, "delete");
+    typ(&mut a, "{");
+    key(&mut a, "delete");
+    key(&mut a, "enter");
+    typ(&mut a, "}");
+    assert!(active_text(&a).ends_with("if (a) {\n  if (b) x = {\n  }"));
+}

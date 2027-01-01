@@ -55,6 +55,25 @@ impl Brackets {
         Self(all)
     }
 
+    /// Follows an edit that replaced `old` with `new` chars, until they are
+    /// paired again: those after it move, those in it are gone.
+    pub fn shift(&mut self, old: std::ops::Range<usize>, new: usize) {
+        let moved = |pos: usize| match pos {
+            p if p < old.start => Some(p),
+            p if p >= old.end => Some(p - old.len() + new),
+            _ => None,
+        };
+        self.0.retain_mut(|b| {
+            let Some(pos) = moved(b.pos) else {
+                return false;
+            };
+            b.pos = pos;
+            // One that lost its partner is not marked before it is certain.
+            b.partner = b.partner.map(|p| moved(p).unwrap_or(pos));
+            true
+        });
+    }
+
     /// Brackets in `chars`.
     pub fn within(&self, chars: std::ops::Range<usize>) -> &[Bracket] {
         let first = self.0.partition_point(|b| b.pos < chars.start);
@@ -117,6 +136,20 @@ mod tests {
         assert_eq!(b.at(4).unwrap().partner, Some(6));
         let b = pair(") (");
         assert!(b.within(0..3).iter().all(|b| b.partner.is_none()));
+    }
+
+    #[test]
+    fn follow_an_edit() {
+        let mut b = pair("(a) [b]");
+        b.shift(1..2, 3);
+        let all: Vec<_> = b.within(0..99).iter().map(|b| (b.pos, b.partner)).collect();
+        assert_eq!(
+            all,
+            [(0, Some(4)), (4, Some(0)), (6, Some(8)), (8, Some(6))]
+        );
+        b.shift(8..9, 0);
+        assert_eq!(b.within(0..99).len(), 3);
+        assert_eq!(b.at(6).unwrap().partner, Some(6));
     }
 
     #[test]

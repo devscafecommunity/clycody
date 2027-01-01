@@ -69,6 +69,14 @@ impl App {
         )
     }
 
+    /// Only blanks before `pos` on its line.
+    fn at_line_start(&self, doc: DocId, pos: usize) -> bool {
+        self.docs.get(&doc).is_some_and(|b| {
+            let (line, col) = b.char_to_line_col(pos);
+            b.line_text(line).chars().take(col).all(char::is_whitespace)
+        })
+    }
+
     /// What `key` does beyond the usual in a document, if anything.
     pub(crate) fn pair_key(&mut self, doc: DocId, sel: Selection, key: KeyInput) -> Option<Change> {
         let m = key.chord.mods;
@@ -83,6 +91,10 @@ impl App {
         // Several keys may come between two frames.
         self.sync_syntax(doc);
         self.sync_structure(doc);
+        if typed.is_some_and(|c| ")]}".contains(c)) && self.at_line_start(doc, sel.head) {
+            // It goes where its opener is: that must be the right one.
+            self.refresh_structure(doc);
+        }
         let lang = self.lang_of(doc);
         let (quotes, prefixes) = quotes(lang);
         let buf = self.docs.get(&doc)?;
