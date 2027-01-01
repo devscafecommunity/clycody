@@ -35,6 +35,20 @@ impl MdLine {
     }
 }
 
+/// A block of code. Its heading is a line of its own, drawn by the view: the
+/// language, and the button that copies the code.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CodeBlock {
+    /// Rendered line of the heading.
+    pub row: usize,
+    /// Cells before the block: of a list or quote it is in.
+    pub indent: usize,
+    /// Language, as the document names it.
+    pub lang: String,
+    /// The code as written.
+    pub code: String,
+}
+
 /// A rendered document.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Rendered {
@@ -42,6 +56,8 @@ pub struct Rendered {
     pub lines: Vec<MdLine>,
     /// Heading anchors (`#slug`) and the line they start on.
     pub anchors: Vec<(String, usize)>,
+    /// Blocks of code, top to bottom.
+    pub code: Vec<CodeBlock>,
     /// Cells of the widest line. Text wraps, but code and tables do not.
     pub width: usize,
 }
@@ -422,6 +438,18 @@ impl<'s> Builder<'s> {
             });
         let mut pos = 0;
         let bg = code_block();
+        if !code.trim().is_empty() {
+            let name = lang.as_deref().unwrap_or_default();
+            let name = name.split([',', ' ', '{']).next().unwrap_or_default();
+            self.out.code.push(CodeBlock {
+                row: self.out.lines.len(),
+                indent: self.prefix_width(),
+                lang: name.to_string(),
+                code: code.clone(),
+            });
+            let prefix = self.prefix(true);
+            self.push_line(prefix, Vec::new(), Some(bg), self.block_line);
+        }
         for (i, src) in code.split('\n').enumerate() {
             let mut spans: Vec<(String, Style)> = vec![(" ".to_string(), bg)];
             for c in src.chars() {
@@ -846,12 +874,19 @@ mod tests {
     fn code_blocks_are_highlighted() {
         let r = render("```rust\nfn main() {}\n```\n\n```\nplain\n```", 30);
         let t = texts(&r);
-        assert_eq!(t[0], " fn main() {}");
-        assert_eq!(r.lines[0].fill, Some(code_block()));
-        let keyword = r.lines[0].spans.iter().find(|(s, _)| s == "fn").unwrap();
+        assert_eq!(t[..2], ["", " fn main() {}"], "a heading, then the code");
+        assert_eq!(r.lines[1].fill, Some(code_block()));
+        let keyword = r.lines[1].spans.iter().find(|(s, _)| s == "fn").unwrap();
         assert_ne!(keyword.1.fg, theme::text().fg, "keywords are coloured");
-        assert_eq!(r.lines[0].source_line, 1);
-        assert_eq!(t[2], " plain");
+        assert_eq!(r.lines[1].source_line, 1);
+        assert_eq!(t[4], " plain");
+        let blocks: Vec<_> = r.code.iter().map(|c| (c.row, &*c.lang, &*c.code)).collect();
+        assert_eq!(blocks, [(0, "rust", "fn main() {}"), (3, "", "plain")]);
+        // As written: with its tabs, and without the marks of the quote.
+        let r = render("> ```make,x\n> a:\n> \tb\n> ```\n\n```\n```\n", 30);
+        assert_eq!(r.code.len(), 1, "nothing to copy in an empty one");
+        let c = &r.code[0];
+        assert_eq!((c.indent, &*c.lang, &*c.code), (2, "make", "a:\n\tb"));
     }
 
     #[test]

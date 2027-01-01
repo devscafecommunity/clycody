@@ -316,3 +316,43 @@ fn tab_strips_scroll_with_arrows_and_the_wheel() {
     a.open_path(&d.join("long-name-09.txt")).unwrap();
     assert!(strip(&mut a).contains("name-09"));
 }
+
+#[test]
+fn code_in_previews_has_a_copy_button() {
+    let long = "y".repeat(150);
+    let text = format!("intro\n\n```sh\nmake\n\tmake test\n```\n\n> ```\n> {long}\n> ```\n");
+    let mut a = editing("md-copy", "t.md", &text, W);
+    a.run(clycody_layout::Action::MarkdownPreview);
+    a.prepare(Rect::new(0, 0, W, H));
+    let press = |a: &mut App, nth: usize| {
+        let rows = screen(a);
+        let found = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.contains(" Copy "));
+        let (y, row) = found.map(|(y, r)| (y as u16, r.clone())).nth(nth).unwrap();
+        let x = row[..row.find("Copy").unwrap()].chars().count() as u16;
+        mouse(a, PRESS, x, y, W);
+        mouse(a, RELEASE, x, y, W);
+        row
+    };
+    assert!(press(&mut a, 0).contains(" sh "));
+    assert_eq!(a.clipboard, "make\n\tmake test");
+    assert_eq!(a.status.as_ref().unwrap().text, "Copied 2 lines of code");
+    // It stays in place when the code is scrolled sideways.
+    for _ in 0..50 {
+        key(&mut a, "right");
+    }
+    press(&mut a, 1);
+    assert_eq!(a.clipboard, long);
+    // Beside it there is nothing to press.
+    a.clipboard.clear();
+    let y = screen(&mut a)
+        .iter()
+        .position(|r| r.contains(" Copy "))
+        .unwrap() as u16;
+    let x = a.frame.panes[0].body.x + 9;
+    mouse(&mut a, PRESS, x, y, W);
+    mouse(&mut a, RELEASE, x, y, W);
+    assert_eq!(a.clipboard, "");
+}

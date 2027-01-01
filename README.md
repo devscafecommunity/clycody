@@ -162,7 +162,8 @@ GitHub alerts and links. Show the preview beside the source (`Alt+V`) and it fol
 and your scrolling, or read a document on its own with `cly --read`.
 Text wraps; wide tables and code keep their width and scroll sideways.
 
-Links work: anchors scroll, files open, URLs go to the browser. Text can be selected and copied.
+Links work: anchors scroll, files open, URLs go to the browser. Text can be selected and copied,
+and each block of code has a **Copy** button.
 
 </td>
 <td width="50%"><img src="docs/assets/markdown.png" alt="docs/themes.md beside its rendered preview, in the Light theme"></td>
