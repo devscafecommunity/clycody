@@ -178,6 +178,8 @@ const KEPT: &[Action] = &[
     Action::TerminalPaste,
     Action::PaletteCommands,
     Action::CommandCenter,
+    // Pressed twice, its keys reach the program.
+    Action::MagicKey,
     Action::PaletteFiles,
     Action::SettingsOpen,
     Action::AppQuit,
@@ -188,7 +190,6 @@ const KEPT_LAYOUT: &[Action] = &[
     Action::TabClose,
     Action::TabNext,
     Action::TabPrev,
-    Action::MagicKey,
     Action::TabSwap,
     Action::GroupResize,
     Action::ZoomToggle,
@@ -198,6 +199,7 @@ const KEPT_LAYOUT: &[Action] = &[
     Action::TabMoveDown,
     Action::TabMovePrev,
     Action::TabMoveNext,
+    Action::FocusNext,
     Action::FocusLeft,
     Action::FocusRight,
     Action::FocusUp,
@@ -626,8 +628,16 @@ impl App {
         if c.key == Key::Char('c') && c.mods.ctrl && !c.mods.shift && s.sel.is_some() {
             return self.terminal_copy();
         }
-        if let Some(bytes) = s.emu.encode_key(c, key.text) {
-            self.send(id, bytes);
+        self.type_key(key);
+    }
+
+    /// Sends `key` to the program on screen, whatever it is bound to.
+    pub(crate) fn type_key(&mut self, key: KeyInput) {
+        let Some(s) = self.shown_session().filter(|s| s.exited.is_none()) else {
+            return;
+        };
+        if let Some(bytes) = s.emu.encode_key(key.chord, key.text) {
+            self.send(s.id, bytes);
         }
     }
 

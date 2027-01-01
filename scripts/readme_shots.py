@@ -154,8 +154,8 @@ def size(cols, rows):
     return int(cols * CW + 20 + 48 + 10), int(rows * CH + 16 + 30 + 48 + 10)
 
 
-ALT_T, ALT_A, ALT_V, ALT_UP, PGDN, F10, ENTER, CTRL_P, ALT_J, TAB = (
-    b"\x1bt", b"\x1ba", b"\x1bv", b"\x1b[1;3A", b"\x1b[6~", b"\x1b[21~", b"\r", b"\x10", b"\x1bj", b"\t")
+ALT_T, ALT_A, ALT_V, ALT_UP, PGDN, F10, ENTER, CTRL_P, CTRL_J, TAB = (
+    b"\x1bt", b"\x1ba", b"\x1bv", b"\x1b[1;3A", b"\x1b[6~", b"\x1b[21~", b"\r", b"\x10", b"\x0a", b"\t")
 theme = lambda t: ["--set", f'appearance.theme="{t}"']
 which = sys.argv[2:] or ["hero", "settings", "agents", "markdown", "lsp", "themes"]
 
@@ -199,7 +199,7 @@ if "lsp" in which:
         "fn main() {\n    let origin = Point { x: 0, y: 0 };\n    let p = Point { x: 3, y: 4 };\n"
         "    let d: i32 = distance(&origin, &p);\n    println!(\"{d}\");\n    let unused = 42;\n}\n")
     c, r = 120, 30
-    g = run(theme("nightsqueeze") + ["src/main.rs"], [("wait", "✖ 1", 90), 1.0, ALT_J, 0.6, ALT_UP,
+    g = run(theme("nightsqueeze") + ["src/main.rs"], [("wait", "✖ 1", 90), 1.0, CTRL_J, 0.6, ALT_UP,
             b"\x1b[16;1H", 0.2], c, r, cwd=proj, env_extra={"RUSTUP_TOOLCHAIN": "stable"}, settle=2)
     w, h = size(c, r)
     shoot("lsp", window(g, "cly src/main.rs — rust-analyzer diagnostics (nightsqueeze)", bg="000000"), w, h)

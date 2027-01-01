@@ -926,6 +926,7 @@ impl App {
                 self.focus = Focus::Explorer;
             }
             Action::FocusEditor => self.focus = Focus::Editor,
+            Action::FocusNext => self.focus_next(),
             Action::SplitVertical | Action::SplitHorizontal => {
                 let axis = if action == Action::SplitVertical {
                     Axis::Vertical
