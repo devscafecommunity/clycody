@@ -48,6 +48,7 @@ Also planned for Phase 2:
 - [ ] Session snapshot + WAL recovery
 - [ ] `vim-lite` preset
 - [x] Markdown preview: beside (`Alt+V`, follows the editor) or in place, `--read` reader mode, clickable links (`clycody-tui/src/markdown.rs`, `preview.rs`)
+- [x] Command center (`Ctrl+J` `K`): tabs, commands, settings, themes and files in one window (`clycody-tui/src/center.rs`)
 - [x] Magic key (`Ctrl+J`): move the active tab with the arrows, previewing where it lands; close, full screen, swap, resize (`clycody-tui/src/magic.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
 - [x] New file / folder, rename or move, move to trash, from the explorer and the palette (`clycody-tui/src/files.rs`)
@@ -80,6 +81,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | LSP sync | full text on every debounced change (120 ms) | incremental sync (Phase 2 item 2) |
 | Folding | undo/redo that changes the line count unfolds the document (undo does not report where lines moved); runs of line comments and imports do not fold | expose undo edits (see the first row) |
 | Search | no replace across files, no include/exclude patterns; the first 5000 results only; files over 4 MB are skipped | replace preview, globs |
+| File search in the palette and command center | runs on the UI thread: up to 0.2 s per key with 50,000 files when all of them match | rank on a worker; narrow the previous matches |
 | Terminal | no find in the terminal; selection is lost when the program redraws past it; no shell setting (uses `$SHELL`); Windows untested | `terminal.shell` setting, search |
 | Git | no push, pull, branch switching, discarding or staging of single hunks (use a terminal tab); one-line commit messages; diffs are cut at 512 KB; a commit that needs a passphrase typed in the terminal fails | add them to `clycody-git`; prompts through the UI |
 | Markdown preview | re-renders the whole document on each change (fine for docs, slow for huge files); no images, math is shown as code, HTML as raw text; no Markdown highlighting in the editor (no grammar compiled in) | incremental rendering; a markdown tree-sitter grammar |

@@ -133,7 +133,13 @@ fn j_toggles_the_bottom_panel() {
         key(&mut a, "ctrl+w");
     }
     key(&mut a, "ctrl+j");
-    assert!(a.magic.is_none(), "no tab to move");
+    // No tab to move, but the commands still work.
+    key(&mut a, "right");
+    key(&mut a, "s");
+    assert!(a.magic.is_none() && a.status.is_some());
+    key(&mut a, "ctrl+j");
+    key(&mut a, "k");
+    assert!(a.in_center());
 }
 
 #[test]

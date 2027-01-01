@@ -175,7 +175,6 @@ fn chords_text(chords: &[Chord]) -> String {
 }
 
 impl App {
-    /// Opens the settings window (`shortcuts`: on the shortcuts section).
     /// Opens the settings window with `query` typed in.
     pub(crate) fn open_settings_query(&mut self, query: &str) {
         self.open_settings(false);
@@ -185,6 +184,7 @@ impl App {
         self.settings_select(0, 1);
     }
 
+    /// Opens the settings window (`shortcuts`: on the shortcuts section).
     pub(crate) fn open_settings(&mut self, shortcuts: bool) {
         let section = if shortcuts {
             SECTIONS.iter().position(|s| *s == SHORTCUTS).unwrap_or(0)
@@ -419,15 +419,15 @@ impl App {
     }
 
     fn fail(&mut self, e: String) {
-        if let Some(st) = self.settings_ui.as_mut() {
-            st.error = Some(e);
+        match self.settings_ui.as_mut() {
+            Some(st) => st.error = Some(e),
+            None => self.warn(e),
         }
     }
 
-    fn write_setting(&mut self, s: &SettingInfo, value: Option<SettingValue>) {
-        let Some(layer) = self.settings_ui.as_ref().map(|st| st.layer) else {
-            return;
-        };
+    pub(crate) fn write_setting(&mut self, s: &SettingInfo, value: Option<SettingValue>) {
+        let window = self.settings_ui.as_ref();
+        let layer = window.map_or(Layer::User, |st| st.layer);
         let result = self
             .sources()
             .and_then(|src| src.set(layer, &s.key, value.as_ref()));
@@ -448,7 +448,7 @@ impl App {
     }
 
     /// Changes the selected setting a step: toggles, cycles or adds `dir`.
-    fn step_setting(&mut self, s: &SettingInfo, dir: i64) {
+    pub(crate) fn step_setting(&mut self, s: &SettingInfo, dir: i64) {
         let Some(current) = self.settings().get(&s.key) else {
             return;
         };

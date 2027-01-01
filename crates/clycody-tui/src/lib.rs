@@ -16,6 +16,7 @@ pub mod app;
 pub mod appearance;
 pub mod arrange;
 pub mod bars;
+pub mod center;
 pub mod clipboard;
 pub mod completion;
 pub mod editor;
@@ -42,6 +43,8 @@ pub mod view;
 mod app_tests;
 #[cfg(test)]
 mod bars_tests;
+#[cfg(test)]
+mod center_tests;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]

@@ -56,6 +56,7 @@ until `Enter`.
 | `S` | swap: arrows or `Tab` choose the other tab, in any group; `Enter` swaps |
 | `R` | resize: arrows push the borders of the group, `=` evens them out, `Enter` keeps, `Esc` undoes |
 | `J` | toggle the bottom panel |
+| `K` | command center (see below) |
 
 Any other key ends the mode and does what it always does. More commands are rows of `COMMANDS` in
 `clycody-tui/src/magic.rs`. `Ctrl+J` goes to the program in a terminal tab, so use `Alt+Shift+J` there.
@@ -105,3 +106,16 @@ Adds Normal / Insert / Visual buffer modes and fold motions (`za`, `zc`, `zo`). 
 
 Previews open in a transient tab until confirmed or edited. Fuzzy matching runs off the UI thread
 against cached indices.
+
+### Command center
+
+`Ctrl+J` `K` (`palette.everything`) opens a window in the middle of the screen with open tabs, every
+command and its shortcut, settings, themes, and, once you type, language settings and files.
+
+- `Tab` / `Shift+Tab` go to the next / previous section.
+- `Enter` runs, opens or goes there. On/off and choice settings and themes change in place and the
+  window stays open; other settings open in the settings window.
+- `>` and `:` work as in the palette.
+
+A new command needs a row in `COMMAND_SECTIONS` (`clycody-tui/src/center.rs`) only if the first part
+of its id is new; a test checks it.

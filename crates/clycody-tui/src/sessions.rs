@@ -177,6 +177,7 @@ const KEPT: &[Action] = &[
     Action::TerminalCopy,
     Action::TerminalPaste,
     Action::PaletteCommands,
+    Action::CommandCenter,
     Action::PaletteFiles,
     Action::SettingsOpen,
     Action::AppQuit,

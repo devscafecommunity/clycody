@@ -5,6 +5,8 @@
 //! | none | files |
 //! | `>` | commands |
 //! | `:` | go to line |
+//!
+//! The command center is the same input with everything as candidates.
 
 /// Palette mode, derived from the query prefix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +17,8 @@ pub enum Mode {
     Commands,
     /// `line[:col]` jump.
     GotoLine,
+    /// Commands, tabs, files, settings and themes together.
+    Everything,
 }
 
 /// Palette input state.
@@ -26,6 +30,8 @@ pub struct Palette {
     pub selected: usize,
     /// First visible row.
     pub scroll: usize,
+    /// Opened as the command center.
+    everything: bool,
 }
 
 impl Palette {
@@ -33,8 +39,15 @@ impl Palette {
     pub fn with_prefix(prefix: &str) -> Self {
         Self {
             query: prefix.to_string(),
-            selected: 0,
-            scroll: 0,
+            ..Self::default()
+        }
+    }
+
+    /// The command center.
+    pub fn everything() -> Self {
+        Self {
+            everything: true,
+            ..Self::default()
         }
     }
 
@@ -43,6 +56,7 @@ impl Palette {
         match self.query.chars().next() {
             Some('>') => Mode::Commands,
             Some(':') => Mode::GotoLine,
+            _ if self.everything => Mode::Everything,
             _ => Mode::Files,
         }
     }
@@ -50,7 +64,7 @@ impl Palette {
     /// Query without the mode prefix, trimmed.
     pub fn needle(&self) -> &str {
         match self.mode() {
-            Mode::Files => self.query.trim(),
+            Mode::Files | Mode::Everything => self.query.trim(),
             _ => self.query[1..].trim(),
         }
     }
@@ -267,6 +281,10 @@ mod tests {
         assert_eq!(g.goto_target(), Some((41, 6)));
         assert_eq!(Palette::with_prefix(":3").goto_target(), Some((2, 0)));
         assert_eq!(Palette::with_prefix(":x").goto_target(), None);
+        let mut all = Palette::everything();
+        assert_eq!(all.mode(), Mode::Everything);
+        all.push("theme");
+        assert_eq!((all.mode(), all.needle()), (Mode::Everything, "theme"));
     }
 
     #[test]
