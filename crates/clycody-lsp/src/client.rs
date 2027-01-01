@@ -83,6 +83,7 @@ fn initialize_params(root: &Path, options: &Value) -> Value {
                 "publishDiagnostics": { "versionSupport": true, "relatedInformation": false },
                 "definition": { "linkSupport": false },
                 "references": {},
+                "formatting": {},
                 "hover": { "contentFormat": ["plaintext"] },
                 "completion": {
                     "completionItem": {

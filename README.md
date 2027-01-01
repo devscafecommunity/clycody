@@ -122,6 +122,24 @@ tree-sitter **highlighting** and **folding** for 20 languages, incremental as yo
 <tr>
 <td>
 
+### Formatting
+
+`Alt+Shift+I` lays the file out the way its language does it, with the settings your project already
+has for the tool. The first one installed is used:
+
+| Language | Formatter |
+|---|---|
+| PHP | the language server (`npm install -g intelephense`) |
+| JavaScript, TypeScript, JSON, CSS | Prettier, Biome, or the language server |
+| HTML, SCSS, Less, YAML, Markdown | Prettier, or the language server |
+| Python | Ruff, Black, or the language server |
+| Rust / Go / C and C++ | rust-analyzer or rustfmt / gofmt / clang-format |
+| Shell / Lua / TOML | shfmt / StyLua / Taplo |
+| Others | the language server, if it can |
+
+*Format on Save* is in the settings, off by default. Prettier can run code from a project (plugins,
+`prettier.config.js`), so clycody refuses those until you allow it in *Settings > Formatting*.
+
 ### Settings without the maze
 
 One window (`Ctrl+,` / `F10`) for every setting **and** every shortcut. Type to search, `←`/`→`
@@ -210,6 +228,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Ctrl+\` / `Alt+Shift+H` | Split right / down |
 | `Alt+Arrows` / `Ctrl+Alt+Arrows` | Move focus / move the tab to the group on that side |
 | `F12` / `Shift+F12` / `Alt+I` | Go to definition / references / hover |
+| `Alt+Shift+I` (`Ctrl+Shift+I`) | Format the file with the tool of its language (see [Formatting](#formatting)) |
 | `Alt+B` | Go to the matching bracket, or to the start of the block |
 | `(` `[` `{` `"` `'` `<tag>` | The closing half comes by itself; typing it steps over it. With text selected, the pair goes around it. `</` closes the open tag. Off: *Close Brackets, Quotes and Tags* in the settings |
 | `Ctrl+Space` / `F8` | Suggestions / next problem |

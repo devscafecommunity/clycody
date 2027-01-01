@@ -91,6 +91,10 @@ queries.
 4. A case in `clycody-lsp/tests/servers.rs`, then run the servers you have installed:
    `cargo test -p clycody-lsp --test servers -- --ignored --nocapture`
 
+A formatter is a `Tool` and an arm of `plan` in `clycody-tui/src/format.rs`, with a case in its
+`installed_formatters_work` test. It has to read stdin. If it can run code from the project, check
+for that first, as `code_config` does for Prettier.
+
 A linter is a row in `clycody-lsp/src/linters.rs` and a case in the same test file. If it runs code
 from the project, leave it off by default.
 

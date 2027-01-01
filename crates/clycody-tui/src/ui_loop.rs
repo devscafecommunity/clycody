@@ -16,6 +16,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 use crate::app::{App, IndexRequest};
+use crate::format::{self, FormatError, FormatJob};
 use crate::input::{InputEvent, MouseKind, translate};
 use crate::search::{self, SearchBatch, SearchRequest};
 use crate::terminal::TerminalGuard;
@@ -33,6 +34,8 @@ pub enum AppEvent {
     Lsp(LspEvent),
     /// Workspace search results.
     Search(SearchBatch),
+    /// A formatter finished.
+    Format(FormatJob, Result<String, FormatError>),
     /// The config files changed.
     ConfigReloaded(Box<Loaded>),
     /// Answer from git.
@@ -96,6 +99,15 @@ fn spawn_indexer(tx: Sender<AppEvent>, root: std::path::PathBuf, req: IndexReque
 }
 
 /// Runs a workspace search; starting another one cancels it.
+fn spawn_format(tx: Sender<AppEvent>, job: FormatJob) {
+    let _ = thread::Builder::new()
+        .name("clycody-format".into())
+        .spawn(move || {
+            let result = format::run(&job);
+            let _ = tx.send(AppEvent::Format(job, result));
+        });
+}
+
 fn spawn_search(tx: Sender<AppEvent>, req: SearchRequest, latest: Arc<AtomicU64>) {
     latest.store(req.id, Ordering::Relaxed);
     let _ = thread::Builder::new()
@@ -152,6 +164,7 @@ fn apply(app: &mut App, ev: AppEvent, pending_drag: &mut Option<InputEvent>) {
         }
         AppEvent::FileIndex(id, index) => app.index_done(id, index),
         AppEvent::Search(batch) => app.search_batch(batch),
+        AppEvent::Format(job, result) => app.format_done(&job, result),
         AppEvent::Lsp(ev) => {
             if let Some(d) = pending_drag.take() {
                 app.handle(d);
@@ -243,6 +256,9 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
         }
         if let Some(req) = app.index_out.take() {
             spawn_indexer(tx.clone(), app.root.clone(), req);
+        }
+        if let Some(job) = app.format_out.take() {
+            spawn_format(tx.clone(), job);
         }
         if let Some(req) = app.search_out.take() {
             spawn_search(tx.clone(), req, latest_search.clone());

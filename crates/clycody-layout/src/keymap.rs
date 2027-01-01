@@ -289,6 +289,7 @@ actions! {
     LspRefs => "lsp.refs", "Find All References";
     LspHover => "lsp.hover", "Show Type and Documentation";
     LspComplete => "lsp.complete", "Trigger Suggestions";
+    EditFormat => "edit.format", "Format Document";
     BracketMatch => "edit.match_bracket", "Go to Matching Bracket";
     FoldToggle => "fold.toggle", "Fold / Unfold";
     FoldAll => "fold.all", "Fold All";
@@ -405,6 +406,8 @@ impl Keymap {
             (e, "shift+f12", LspRefs),
             (e, "alt+i", LspHover),
             (e, "ctrl+space", LspComplete),
+            (e, "ctrl+shift+i", EditFormat),
+            (e, "alt+shift+i", EditFormat),
             (e, "alt+b", BracketMatch),
             (e, "alt+z", FoldToggle),
             (e, "ctrl+shift+[", FoldToggle),

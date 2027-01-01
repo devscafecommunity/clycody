@@ -179,7 +179,13 @@ pub fn default_server(language_id: &str) -> Option<ServerConfig> {
         args: args.iter().map(|a| (*a).into()).collect(),
     });
     let ServerCommand { command, args } = commands.next()?;
+    // These only format when told so.
+    let formats = matches!(info.key, "json" | "html" | "css");
     Some(ServerConfig {
+        options: match formats {
+            true => json!({ "provideFormatter": true }),
+            false => Value::Null,
+        },
         args,
         fallbacks: commands.collect(),
         expected: !info.optional,
