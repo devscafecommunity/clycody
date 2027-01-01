@@ -9,10 +9,12 @@ use clycody_layout::{Action, Rect};
 use crate::app::{App, Focus, PaletteAction};
 use crate::app_tests::{H, W, active_text, app, click, key, screen, typ};
 use crate::center::COMMAND_SECTIONS;
+use crate::quick::{QUICK, buttons};
+use crate::sessions_tests::with_shell;
 
 fn open(a: &mut App) {
     key(a, "ctrl+t");
-    key(a, "k");
+    key(a, "g");
     assert!(a.in_center());
 }
 
@@ -193,5 +195,82 @@ fn small_screens() {
         crate::view::draw(&mut buf, &a);
         a.palette_move(5);
         a.palette_section(true);
+    }
+}
+
+#[test]
+fn arrows_reach_the_quick_actions() {
+    let (mut a, d) = app("quick-keys");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    open(&mut a);
+    let quick = |a: &App| a.palette.as_ref().unwrap().quick;
+    let row = selected(&a);
+    key(&mut a, "right");
+    assert_eq!(quick(&a), Some(0));
+    assert!(screen(&mut a).concat().contains("Search everywhere"));
+    for (k, want) in [("down", 1), ("down", 2), ("down", 0), ("up", 2)] {
+        key(&mut a, k);
+        assert_eq!(quick(&a), Some(want));
+    }
+    assert_eq!(selected(&a), row, "the list stays where it was");
+    for back in ["left", "right", "tab"] {
+        key(&mut a, back);
+        assert_eq!(quick(&a), None);
+        key(&mut a, "left");
+        assert!(quick(&a).is_some(), "either arrow goes over");
+    }
+    // Typing searches from there too.
+    typ(&mut a, "split right");
+    assert_eq!(quick(&a), None);
+    assert_eq!(selected(&a).1, PaletteAction::Run(Action::SplitVertical));
+    key(&mut a, "right");
+    key(&mut a, "enter");
+    assert!(
+        a.palette.is_none() && a.prompt.is_some(),
+        "asks what to find"
+    );
+}
+
+#[test]
+fn quick_actions_by_mouse() {
+    let (mut a, _) = app("quick-mouse");
+    for (i, q) in QUICK.iter().enumerate().skip(1) {
+        open(&mut a);
+        let bar = a.palette.as_ref().unwrap().bar;
+        let (_, rect) = buttons(bar).nth(i).unwrap();
+        // The blank row below belongs to the button.
+        click(&mut a, rect.x, rect.bottom() - 1);
+        assert!(a.palette.is_none(), "{}", q.label);
+    }
+    let shown = screen(&mut a).concat();
+    assert_eq!(a.terms.sessions.len(), 1, "one terminal");
+    assert!(shown.contains("Agents"));
+}
+
+#[test]
+fn going_to_the_agents_never_leaves_them() {
+    let (mut a, _) = with_shell("quick-agents");
+    for _ in 0..2 {
+        a.run(Action::AgentsFocus);
+        let active = a.ws.active_tab().unwrap().content;
+        assert_eq!(active, clycody_layout::TabContent::Agents);
+    }
+}
+
+#[test]
+fn text_below_leaves_no_style_behind() {
+    use ratatui::style::{Modifier, Style};
+    let (mut a, _) = app("center-style");
+    a.run(Action::CommandCenter);
+    a.prepare(Rect::new(0, 0, W, H));
+    let area = ratatui::layout::Rect::new(0, 0, W, H);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    buf.set_style(area, Style::new().add_modifier(Modifier::ITALIC));
+    crate::view::draw(&mut buf, &a);
+    let rect = a.palette.as_ref().unwrap().rect;
+    for y in rect.y + 1..rect.bottom() - 1 {
+        for x in rect.x + 1..rect.right() - 1 {
+            assert!(!buf[(x, y)].modifier.contains(Modifier::ITALIC), "{x},{y}");
+        }
     }
 }

@@ -21,7 +21,7 @@ pub(crate) const COMMANDS: &[(char, Action, &str)] = &[
     ('s', Action::TabSwap, "swap"),
     ('r', Action::GroupResize, "size"),
     ('j', Action::DockToggleBottom, "panel"),
-    ('k', Action::CommandCenter, "all"),
+    ('g', Action::CommandCenter, "all"),
 ];
 
 /// What the arrows do.

@@ -57,7 +57,7 @@ until `Enter`.
 | `S` | swap: arrows or `Tab` choose the other tab, in any group; `Enter` swaps |
 | `R` | resize: arrows push the borders of the group, `=` evens them out, `Enter` keeps, `Esc` undoes |
 | `J` | toggle the bottom panel |
-| `K` | command center (see below) |
+| `G` | command center (see below) |
 
 Any other key ends the mode and does what it always does. More commands are rows of `COMMANDS` in
 `clycody-tui/src/magic.rs`. It works
@@ -111,13 +111,16 @@ against cached indices.
 
 ### Command center
 
-`Ctrl+T` `K` (`palette.everything`) opens a window in the middle of the screen with open tabs, every
+`Ctrl+T` `G` (`palette.everything`) opens a window in the middle of the screen with open tabs, every
 command and its shortcut, settings, themes, and, once you type, language settings and files.
 
 - `Tab` / `Shift+Tab` go to the next / previous section.
 - `Enter` runs, opens or goes there. On/off and choice settings and themes change in place and the
   window stays open; other settings open in the settings window.
+- `Left` / `Right` go between the list and the quick actions, the icons on the right: search,
+  new terminal, agents. `Up` / `Down` choose, `Enter` or a click runs.
 - `>` and `:` work as in the palette.
 
 A new command needs a row in `COMMAND_SECTIONS` (`clycody-tui/src/center.rs`) only if the first part
-of its id is new; a test checks it.
+of its id is new; a test checks it. A quick action is a row of `QUICK` (`quick.rs`) and an icon in
+`themes/base/icons.json`.

@@ -10,7 +10,7 @@ use crate::Color;
 /// Widest icon, in terminal columns.
 const MAX_WIDTH: usize = 2;
 /// Fields of the `icons` section holding many icons.
-const GROUPS: [&str; 3] = ["extensions", "names", "folders"];
+const GROUPS: [&str; 4] = ["extensions", "names", "folders", "actions"];
 /// Fields holding one icon.
 const SINGLES: [&str; 3] = ["file", "folder", "folderOpen"];
 
@@ -35,6 +35,7 @@ pub struct Icons {
     extensions: HashMap<String, Icon>,
     names: HashMap<String, Icon>,
     folders: HashMap<String, Icon>,
+    actions: HashMap<String, Icon>,
 }
 
 impl Icons {
@@ -61,7 +62,12 @@ impl Icons {
         self.folders.get(&name.to_lowercase()).unwrap_or(generic)
     }
 
-    /// Every icon.
+    /// Icon of a quick action of the command center, if it has one.
+    pub fn action(&self, name: &str) -> Option<&Icon> {
+        self.actions.get(name)
+    }
+
+    /// Every file and folder icon.
     pub fn iter(&self) -> impl Iterator<Item = &Icon> {
         [&self.file, &self.folder, &self.folder_open]
             .into_iter()
@@ -161,11 +167,13 @@ pub(crate) fn resolve<'a>(
     let file = single("file");
     let folder = single("folder");
     let folder_open = single("folderOpen").over(&folder);
+    let bare = Partial::default();
     let mut icons = Icons::default();
     for ((group, key), icon) in merged {
         let (map, generic) = match group {
             "extensions" => (&mut icons.extensions, &file),
             "names" => (&mut icons.names, &file),
+            "actions" => (&mut icons.actions, &bare),
             _ => (&mut icons.folders, &folder),
         };
         map.insert(key, icon.over(generic).finish());

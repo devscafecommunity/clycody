@@ -48,7 +48,8 @@ Also planned for Phase 2:
 - [ ] Session snapshot + WAL recovery
 - [ ] `vim-lite` preset
 - [x] Markdown preview: beside (`Alt+V`, follows the editor) or in place, `--read` reader mode, clickable links (`clycody-tui/src/markdown.rs`, `preview.rs`)
-- [x] Command center (`Ctrl+T` `K`): tabs, commands, settings, themes and files in one window (`clycody-tui/src/center.rs`)
+- [x] Command center (`Ctrl+T` `G`): tabs, commands, settings, themes and files in one window, with a column of quick actions (`clycody-tui/src/center.rs`, `quick.rs`)
+- [ ] Remote tunnels: a tab to reach remote environments and forward ports, a quick action, and the connection on the status bar
 - [x] Magic key (`Ctrl+T`): move the active tab with the arrows, previewing where it lands; close, full screen, swap, resize (`clycody-tui/src/magic.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
 - [x] New file / folder, rename or move, move to trash, from the explorer and the palette (`clycody-tui/src/files.rs`)

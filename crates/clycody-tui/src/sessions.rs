@@ -469,6 +469,11 @@ impl App {
         if self.focus == Focus::Editor && active.is_some_and(|c| self.is_agent(c)) {
             return self.leave_tool();
         }
+        self.focus_agents();
+    }
+
+    /// Shows the agent used last, or the list of agents.
+    pub(crate) fn focus_agents(&mut self) {
         if !self.show_session(self.terms.agent) {
             self.new_agent();
         }

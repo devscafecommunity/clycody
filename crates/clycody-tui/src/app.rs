@@ -99,6 +99,10 @@ pub struct PaletteState {
     pub rect: Rect,
     /// Rows of items visible this frame.
     pub visible: usize,
+    /// Quick actions of the command center, placed this frame.
+    pub bar: Rect,
+    /// The quick action chosen, when the keys are there.
+    pub quick: Option<usize>,
 }
 
 /// A file index for the worker thread.
@@ -1123,6 +1127,7 @@ impl App {
             Action::TerminalToggle => self.toggle_terminal(),
             Action::TerminalNew => self.new_terminal(),
             Action::AgentsToggle => self.toggle_agents(),
+            Action::AgentsFocus => self.focus_agents(),
             Action::AgentNew => self.new_agent(),
             Action::GitToggle => self.toggle_git(),
             Action::GitCommit => self.ask_commit(),
@@ -1487,6 +1492,8 @@ impl App {
             return_focus,
             rect: Rect::default(),
             visible: PALETTE_ROWS,
+            bar: Rect::default(),
+            quick: None,
         });
         self.refresh_palette();
     }
@@ -1583,6 +1590,9 @@ impl App {
     }
 
     fn palette_key(&mut self, key: KeyInput) -> bool {
+        if self.quick_key(key) {
+            return true;
+        }
         let center = self.in_center();
         let Some(state) = self.palette.as_mut() else {
             return false;
@@ -1903,7 +1913,8 @@ impl App {
                 self.execute_palette(i)
             }
             (HitTarget::OverlayRow(i), Button::Left) => self.accept_completion(i),
-            (HitTarget::Overlay, _) => {}
+            (HitTarget::QuickAction(i), Button::Left) => self.quick_run(i),
+            (HitTarget::Overlay | HitTarget::QuickAction(_), _) => {}
             (HitTarget::Tab { pane, tab }, Button::Middle)
             | (HitTarget::TabClose { pane, tab }, Button::Left) => self.close_tab(pane, tab),
             (HitTarget::Tab { pane, tab }, Button::Left) => {
@@ -2050,7 +2061,7 @@ impl App {
         };
         let n = self.cfg.scroll_lines as isize * delta;
         match hit.target {
-            HitTarget::OverlayRow(_) | HitTarget::Overlay => {
+            HitTarget::OverlayRow(_) | HitTarget::QuickAction(_) | HitTarget::Overlay => {
                 if self.palette.is_some() {
                     self.palette_move(delta);
                 } else if self.completion.is_some() {
@@ -2245,20 +2256,36 @@ impl App {
             }
             p.rect = rect;
             p.visible = visible;
+            // Below the query, inside the border.
+            let rows = Rect::new(
+                rect.x + 1,
+                rect.y + 2,
+                rect.w.saturating_sub(2),
+                rect.h.saturating_sub(3),
+            );
+            let (list, bar) = if center {
+                crate::quick::split(rows)
+            } else {
+                (rows, Rect::default())
+            };
+            p.bar = bar;
+            if p.quick
+                .is_some_and(|i| crate::quick::buttons(bar).count() <= i)
+            {
+                p.quick = None;
+            }
             p.palette.ensure_visible(visible);
             self.frame.hits.push(area, 9, HitTarget::Backdrop);
             self.frame.hits.push(rect, 10, HitTarget::Overlay);
             for r in 0..visible {
                 let idx = p.palette.scroll + r;
                 if idx < p.items.len() {
-                    let row = Rect::new(
-                        rect.x + 1,
-                        rect.y + 2 + r as u16,
-                        rect.w.saturating_sub(2),
-                        1,
-                    );
+                    let row = Rect::new(list.x, list.y + r as u16, list.w, 1);
                     self.frame.hits.push(row, 11, HitTarget::OverlayRow(idx));
                 }
+            }
+            for (i, button) in crate::quick::buttons(bar) {
+                self.frame.hits.push(button, 11, HitTarget::QuickAction(i));
             }
         }
     }

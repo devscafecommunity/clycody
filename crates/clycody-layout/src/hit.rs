@@ -48,6 +48,8 @@ pub enum HitTarget {
     StatusBar,
     /// A row of an overlay list (palette entries).
     OverlayRow(usize),
+    /// The nth quick action of the command center.
+    QuickAction(usize),
     /// Anywhere else on an overlay.
     Overlay,
     /// Outside an open overlay (click dismisses it).

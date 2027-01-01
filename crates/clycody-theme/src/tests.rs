@@ -344,6 +344,7 @@ fn the_json_schema_and_docs_list_every_token_and_theme() {
         "extensions",
         "names",
         "folders",
+        "actions",
     ] {
         assert!(icons.get(field).is_some(), "schema lacks icons.{field}");
         assert!(guide.contains(&format!("| `{field}` |")), "{field}");
@@ -467,4 +468,17 @@ fn the_documented_icon_example_loads() {
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(t.icons.file("a.rs").nerd, "🦀");
     assert_eq!(t.icons.file("a.test.ts").nerd, "\u{f0c3}");
+}
+
+#[test]
+fn quick_actions_have_icons_a_theme_can_change() {
+    let (t, warnings) =
+        icon_theme(r##"{ "name": "T", "icons": { "actions": { "search": "S" } } }"##);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(t.icons.action("search").unwrap().nerd, "S");
+    for name in ["search", "terminal", "agents"] {
+        let icon = t.icons.action(name).unwrap();
+        assert!(!icon.nerd.is_empty() && !icon.unicode.is_empty(), "{name}");
+    }
+    assert!(t.icons.action("what").is_none());
 }
