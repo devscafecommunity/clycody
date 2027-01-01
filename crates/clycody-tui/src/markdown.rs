@@ -42,6 +42,8 @@ pub struct Rendered {
     pub lines: Vec<MdLine>,
     /// Heading anchors (`#slug`) and the line they start on.
     pub anchors: Vec<(String, usize)>,
+    /// Cells of the widest line. Text wraps, but code and tables do not.
+    pub width: usize,
 }
 
 impl Rendered {
@@ -418,22 +420,15 @@ impl<'s> Builder<'s> {
                 s.parse(&rope);
                 s.highlights(&rope, 0..rope.len_chars())
             });
-        let avail = self.width.saturating_sub(self.prefix_width() + 2);
         let mut pos = 0;
         let bg = code_block();
         for (i, src) in code.split('\n').enumerate() {
             let mut spans: Vec<(String, Style)> = vec![(" ".to_string(), bg)];
-            let mut used = 0;
             for c in src.chars() {
                 let k = kinds.as_ref().and_then(|k| k.get(pos).copied().flatten());
                 pos += 1;
                 let style = k.map_or_else(theme::text, theme::syntax).patch(bg);
                 let c = if c == '\t' { ' ' } else { c };
-                let w = c.width().unwrap_or(0);
-                if used + w > avail {
-                    continue;
-                }
-                used += w;
                 match spans.last_mut() {
                     Some((t, s)) if *s == style => t.push(c),
                     _ => spans.push((c.to_string(), style)),
@@ -457,21 +452,6 @@ impl<'s> Builder<'s> {
                 widths[i] = widths[i].max(c.width());
             }
         }
-        // Shrink the widest columns until the table fits.
-        let avail = self.width.saturating_sub(self.prefix_width());
-        let frame = 3 * cols + 1;
-        while widths.iter().sum::<usize>() + frame > avail {
-            let (i, w) = widths
-                .iter()
-                .copied()
-                .enumerate()
-                .max_by_key(|(_, w)| *w)
-                .expect("cols > 0");
-            if w <= 3 {
-                break;
-            }
-            widths[i] -= 1;
-        }
         let border = |l: &str, m: &str, r: &str| {
             let mut s = l.to_string();
             for (i, w) in widths.iter().enumerate() {
@@ -488,8 +468,7 @@ impl<'s> Builder<'s> {
             let mut spans = vec![("│".to_string(), marker())];
             for (i, w) in widths.iter().enumerate() {
                 let cell = row.get(i).map_or("", String::as_str);
-                let text = fit(cell, *w);
-                let pad = w - text.width();
+                let pad = w - cell.width();
                 let (left, right) = match t.aligns.get(i) {
                     Some(Alignment::Right) => (pad, 0),
                     Some(Alignment::Center) => (pad / 2, pad - pad / 2),
@@ -501,7 +480,7 @@ impl<'s> Builder<'s> {
                     theme::text()
                 };
                 spans.push((
-                    format!(" {}{}{} ", " ".repeat(left), text, " ".repeat(right)),
+                    format!(" {}{}{} ", " ".repeat(left), cell, " ".repeat(right)),
                     style,
                 ));
                 spans.push(("│".to_string(), marker()));
@@ -753,25 +732,6 @@ impl<'s> Builder<'s> {
     }
 }
 
-/// `text` cut to `width` cells with an ellipsis.
-fn fit(text: &str, width: usize) -> String {
-    if text.width() <= width {
-        return text.to_string();
-    }
-    let mut out = String::new();
-    let mut used = 0;
-    for c in text.chars() {
-        let w = c.width().unwrap_or(0);
-        if used + w + 1 > width {
-            break;
-        }
-        used += w;
-        out.push(c);
-    }
-    out.push('…');
-    out
-}
-
 /// Renders `source` for a `width`-cell wide pane.
 pub fn render(source: &str, width: usize) -> Rendered {
     let mut line_starts = vec![0];
@@ -806,6 +766,8 @@ pub fn render(source: &str, width: usize) -> Rendered {
         b.event(ev, range.start);
     }
     b.flush_inline();
+    let widths = b.out.lines.iter().map(|l| l.text().trim_end().width());
+    b.out.width = widths.max().unwrap_or(0);
     b.out
 }
 
@@ -893,7 +855,7 @@ mod tests {
     }
 
     #[test]
-    fn tables_fit_the_width() {
+    fn tables_and_code_keep_their_width() {
         let src = "| Name | Value |\n|:-----|------:|\n| a | 1 |\n| long name here | 22 |\n";
         let t = texts(&render(src, 60));
         assert_eq!(t[0], "┌────────────────┬───────┐");
@@ -901,9 +863,13 @@ mod tests {
         assert_eq!(t[2], "├────────────────┼───────┤");
         assert_eq!(t[3], "│ a              │     1 │");
         assert_eq!(t[5], "└────────────────┴───────┘");
-        let narrow = texts(&render(src, 20));
-        assert!(narrow.iter().all(|l| l.width() <= 20), "{narrow:?}");
-        assert!(narrow[4].contains('…'), "{narrow:?}");
+        let narrow = render(src, 20);
+        assert_eq!(texts(&narrow), t);
+        assert_eq!(narrow.width, 26);
+        let code = format!("text that wraps here\n\n```\n{}\n```\n", "x".repeat(40));
+        let r = render(&code, 12);
+        assert_eq!(r.width, 41, "a margin and the code");
+        assert!(texts(&r)[..2].iter().all(|l| l.width() <= 12));
     }
 
     #[test]

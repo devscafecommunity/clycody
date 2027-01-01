@@ -2016,7 +2016,16 @@ impl App {
             }
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let delta: isize = if m.kind == MouseKind::ScrollUp { -1 } else { 1 };
-                self.scroll_at(m.col, m.row, delta);
+                // Shift turns the wheel sideways, where that does something.
+                if !m.mods.shift || !self.scroll_sideways(m.col, m.row, delta) {
+                    self.scroll_at(m.col, m.row, delta);
+                }
+            }
+            MouseKind::ScrollLeft => {
+                self.scroll_sideways(m.col, m.row, -1);
+            }
+            MouseKind::ScrollRight => {
+                self.scroll_sideways(m.col, m.row, 1);
             }
             MouseKind::Drag(_) => {}
         }
@@ -2270,6 +2279,15 @@ impl App {
                     .min(rows.saturating_sub(1));
             }
             _ => {}
+        }
+    }
+
+    /// Scrolls what is at `(col, row)` sideways. Returns whether it can.
+    fn scroll_sideways(&mut self, col: u16, row: u16, delta: isize) -> bool {
+        let n = self.cfg.scroll_lines as isize * delta * 2;
+        match self.frame.hits.hit(col, row).map(|h| h.target) {
+            Some(HitTarget::EditorBody { pane }) => self.wheel_sideways(pane, n),
+            _ => false,
         }
     }
 

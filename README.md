@@ -195,6 +195,7 @@ Quick buttons on the status bar open the problems, a terminal, the agents and Gi
 `.md` files render in the terminal: headings, lists, task lists, tables, highlighted code,
 GitHub alerts and links. Show the preview beside the source (`Alt+V`) and it follows your edits
 and your scrolling, or read a document on its own with `cly --read`.
+Text wraps; wide tables and code keep their width and scroll sideways.
 
 Links work: anchors scroll, files open, URLs go to the browser. Text can be selected and copied.
 
@@ -313,7 +314,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 **Mouse:** click tabs (middle-click or `×` closes); drag a tab to another group's tab strip, to
 the middle of a group (joins it) or to an edge of one (new group on that side; `Esc` cancels);
 drag split dividers and dock borders; click to place the cursor, double/triple-click selects a
-word/line, drag or `Shift+click` to select, wheel scrolls. Status-bar buttons go to
+word/line, drag or `Shift+click` to select, wheel scrolls (with `Shift`, sideways). Status-bar buttons go to
 the problems, terminal, agent or Git, and back. In the Git tab, click a checkbox to stage and
 double-click a file to open it. In the Markdown preview and the terminal, drag to select and `Ctrl+C` copies.
 

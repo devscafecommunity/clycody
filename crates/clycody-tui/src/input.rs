@@ -57,6 +57,10 @@ pub enum MouseKind {
     ScrollUp,
     /// Wheel down.
     ScrollDown,
+    /// Wheel tilted left.
+    ScrollLeft,
+    /// Wheel tilted right.
+    ScrollRight,
 }
 
 /// A mouse event at a terminal cell.
@@ -161,6 +165,8 @@ fn translate_mouse(m: MouseEvent) -> Option<MouseInput> {
         MouseEventKind::Drag(b) => MouseKind::Drag(button(b)),
         MouseEventKind::ScrollUp => MouseKind::ScrollUp,
         MouseEventKind::ScrollDown => MouseKind::ScrollDown,
+        MouseEventKind::ScrollLeft => MouseKind::ScrollLeft,
+        MouseEventKind::ScrollRight => MouseKind::ScrollRight,
         _ => return None,
     };
     Some(MouseInput {
@@ -269,6 +275,8 @@ mod tests {
             ),
             (MouseEventKind::ScrollUp, MouseKind::ScrollUp),
             (MouseEventKind::ScrollDown, MouseKind::ScrollDown),
+            (MouseEventKind::ScrollLeft, MouseKind::ScrollLeft),
+            (MouseEventKind::ScrollRight, MouseKind::ScrollRight),
         ] {
             let ev = Event::Mouse(MouseEvent {
                 kind: k,
