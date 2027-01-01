@@ -340,3 +340,22 @@ fn grammars_know_their_keywords() {
     }
     assert!(Lang::Markdown.keywords().is_empty());
 }
+
+#[test]
+fn sql() {
+    let src = "SELECT name, 1 FROM users WHERE x = 'a;b'; -- end\n";
+    let rope = Rope::from_str(src);
+    let mut s = Syntax::new(Lang::Sql).unwrap();
+    s.parse(&rope);
+    let kinds = s.highlights(&rope, 0..rope.len_chars());
+    let at = |text: &str| kinds[src.find(text).unwrap()];
+    assert_eq!(at("SELECT"), Some(Highlight::Keyword));
+    assert_eq!(at("'a;b"), Some(Highlight::String));
+    assert_eq!(at("-- end"), Some(Highlight::Comment));
+    let words = Lang::Sql.keywords();
+    assert!(
+        ["select", "where", "join"]
+            .iter()
+            .all(|k| words.contains(k))
+    );
+}

@@ -11,8 +11,10 @@ use std::fmt;
 use std::path::PathBuf;
 use std::{fs, thread};
 
+use clycody_core::DocId;
 use clycody_db::{Catalog, Cell, Db, Error, Grid, Outcome, PAGE, Table, Target};
 use clycody_layout::{Key, PaneId, Rect, TabContent};
+use clycody_syntax::Lang;
 use unicode_width::UnicodeWidthStr;
 
 use crate::app::App;
@@ -307,6 +309,18 @@ pub const BUTTONS: [(DbButton, &str); 2] = [
     (DbButton::Add, " Add database "),
 ];
 
+/// Part of the tab with the keyboard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Area {
+    /// Databases and tables.
+    #[default]
+    List,
+    /// Rows.
+    Rows,
+    /// The SQL editor.
+    Sql,
+}
+
 /// State of the tab.
 #[derive(Debug, Default)]
 pub struct DbState {
@@ -320,10 +334,13 @@ pub struct DbState {
     pub pos: ListPos,
     /// Rows of a table or query.
     pub sheet: Option<Sheet>,
-    /// The keyboard is in the rows, not in the list.
-    pub in_rows: bool,
+    /// Where the keyboard is.
+    pub area: Area,
+    /// Text of the SQL editor, once it was opened.
+    sql: Option<DocId>,
+    /// The SQL editor is on screen.
+    sql_open: bool,
     loaded: bool,
-    last_query: String,
 }
 
 /// Areas of the tab.
@@ -341,16 +358,46 @@ pub struct DbLayout {
     pub head: Rect,
     /// Rows.
     pub body: Rect,
+    /// Heading of the SQL editor.
+    pub sql_head: Rect,
+    /// The SQL editor.
+    pub sql: Rect,
     /// Keys.
     pub hint: Rect,
 }
 
 impl DbState {
+    /// The document of the SQL editor, while that is on screen.
+    pub(crate) fn sql_doc(&self) -> Option<DocId> {
+        self.sql.filter(|_| self.sql_open)
+    }
+
+    /// Names to suggest in the SQL editor, with their LSP kinds: tables of
+    /// the connection, columns of the table on screen.
+    pub(crate) fn names(&self) -> Vec<(String, u8)> {
+        const TABLE: u8 = 22;
+        const COLUMN: u8 = 5;
+        let mut out = Vec::new();
+        if let Some(Link::Up(all)) = self.current().map(|c| &c.link) {
+            out.extend(all.tables.iter().map(|t| (t.name.clone(), TABLE)));
+        }
+        if let Some(g) = self.sheet.as_ref().and_then(Sheet::rows) {
+            out.extend(g.columns.iter().map(|c| (c.clone(), COLUMN)));
+        }
+        out
+    }
+
+    /// Where SQL runs: the name of the schema or connection.
+    pub fn sql_place(&self) -> Option<String> {
+        let c = self.current()?;
+        Some(place(&c.target, &self.schema()))
+    }
+
     /// Divides a tab's body.
     pub fn layout(&self, body: Rect) -> DbLayout {
         let l = list::layout(body);
         let none = Rect::new(l.list.x, l.list.y, 0, 0);
-        let (list, line, right) = match (body.w >= SIDE_BY_SIDE, self.in_rows) {
+        let (list, line, right) = match (body.w >= SIDE_BY_SIDE, self.area != Area::List) {
             (true, _) => {
                 let (list, right) = l.list.take_left((l.list.w / 4).clamp(24, 40));
                 let (line, right) = right.take_left(1);
@@ -359,6 +406,13 @@ impl DbState {
             (false, true) => (none, none, l.list),
             (false, false) => (l.list, none, none),
         };
+        let sql = if self.sql_open {
+            right.h.div_ceil(2)
+        } else {
+            0
+        };
+        let (right, sql) = right.take_bottom(sql);
+        let (sql_head, sql) = sql.take_top(sql.h.min(1));
         let (title, rest) = right.take_top(right.h.min(1));
         let (head, body) = rest.take_top(rest.h.min(1));
         DbLayout {
@@ -368,6 +422,8 @@ impl DbState {
             title,
             head,
             body,
+            sql_head,
+            sql,
             hint: l.hint,
         }
     }
@@ -523,7 +579,7 @@ impl App {
         }
         if self.db.sheet.as_ref().is_some_and(|s| s.target == *target) {
             self.db.sheet = None;
-            self.db.in_rows = false;
+            self.db.area = Area::List;
         }
         self.db_send(target, Job::Close);
         self.db.refresh_rows();
@@ -628,7 +684,7 @@ impl App {
     fn open_table(&mut self, target: Target, table: Table) {
         self.db_send(&target, Job::Rows(table.clone(), 0));
         self.db.sheet = Some(Sheet::new(target, Source::Table(table, 0)));
-        self.db.in_rows = true;
+        self.db.area = Area::Rows;
     }
 
     /// Goes `by` pages on in the table.
@@ -674,22 +730,88 @@ impl App {
         );
     }
 
-    fn ask_query(&mut self) {
+    /// Opens the SQL editor, or goes to it. Its text stays until clycody
+    /// closes.
+    fn show_sql(&mut self) {
         let Some(c) = self.db.current() else {
             return self.ask_database();
         };
         if !matches!(c.link, Link::Up(_)) {
             return self.info("Enter connects to it first");
         }
-        let (target, last) = (c.target.clone(), self.db.last_query.clone());
-        let schema = self.db.schema();
-        let title = format!(" SQL on {} ", place(&target, &schema));
-        self.open_prompt(
-            Purpose::DbQuery(target, schema, false),
-            title,
-            Some(LineInput::new(last.clone(), last.len())),
-            "Enter: run · Esc: cancel",
+        if self.db.sql.is_none() {
+            self.db.sql = Some(self.new_text(Lang::Sql));
+        }
+        self.db.sql_open = true;
+        self.db.area = Area::Sql;
+    }
+
+    fn hide_sql(&mut self) {
+        self.db.sql_open = false;
+        self.leave_sql();
+        self.completion = None;
+    }
+
+    /// Takes the keyboard from the SQL editor.
+    fn leave_sql(&mut self) {
+        if self.db.area == Area::Sql {
+            self.db.area = match self.db.sheet {
+                Some(_) => Area::Rows,
+                None => Area::List,
+            };
+        }
+    }
+
+    /// Runs the selected SQL, or the statement at the cursor.
+    pub(crate) fn db_run(&mut self) {
+        let tab = self
+            .ws
+            .active_tab()
+            .filter(|t| t.content == TabContent::Databases);
+        let sql = tab.map(|t| t.id).zip(self.db.sql_doc());
+        let Some((tab, doc)) = sql else {
+            return self.info("Open a query in the Databases tab first");
+        };
+        let Some(c) = self.db.current() else {
+            return self.info("Select a database in the list");
+        };
+        if !matches!(c.link, Link::Up(_)) {
+            return self.info("That database is not connected");
+        }
+        let (target, schema) = (c.target.clone(), self.db.schema());
+        let (text, sel) = (
+            self.docs[&doc].text(),
+            self.views.get(&tab).map(|v| v.sel).unwrap_or_default(),
         );
+        let part = match sel.is_empty() {
+            true => clycody_db::statement_at(&text, sel.head),
+            false => sel.range().start..sel.range().end,
+        };
+        let sql: String = text.chars().skip(part.start).take(part.len()).collect();
+        self.completion = None;
+        if let Err(e) = self.db_query(&target, &schema, &sql, false) {
+            self.info(e);
+        }
+    }
+
+    /// A press at this place, if it is in the SQL editor: takes the keyboard
+    /// there. Returns whether it was.
+    pub(crate) fn press_sql(&mut self, pane: PaneId, col: u16, row: u16) -> bool {
+        let here = self.content_in(pane) == Some(TabContent::Databases);
+        let hit = here && self.db.layout(self.body_of(pane)).sql.contains(col, row);
+        if hit {
+            self.db.area = Area::Sql;
+        }
+        hit
+    }
+
+    /// Where the text of the tab in `pane` is edited.
+    pub(crate) fn text_rect(&self, pane: PaneId) -> Rect {
+        let body = self.body_of(pane);
+        match self.content_in(pane) {
+            Some(TabContent::Databases) => self.db.layout(body).sql,
+            _ => body,
+        }
     }
 
     /// Adds the database typed and connects to it.
@@ -729,12 +851,11 @@ impl App {
     ) -> Result<(), String> {
         let sql = sql.trim();
         if sql.is_empty() {
-            return Err("type a query".into());
+            return Err("There is no SQL here to run".into());
         }
-        self.db.last_query = sql.into();
         if let Some(why) = clycody_db::dangerous(sql).filter(|_| !sure) {
             self.open_prompt(
-                Purpose::DbQuery(target.clone(), schema.into(), true),
+                Purpose::DbQuery(target.clone(), schema.into(), sql.into()),
                 format!(" {why} Run it on {}? ", place(target, schema)),
                 None,
                 "Enter: yes · Esc: no",
@@ -746,15 +867,9 @@ impl App {
             c.using = schema.into();
         }
         self.db_send(target, Job::Query(schema.into(), sql.clone()));
+        // The keyboard stays in the editor, to go on writing.
         self.db.sheet = Some(Sheet::new(target.clone(), Source::Query(sql)));
-        self.db.in_rows = true;
         Ok(())
-    }
-
-    /// The confirmed query is the one typed last.
-    pub(crate) fn db_query_sure(&mut self, target: &Target, schema: &str) -> Result<(), String> {
-        let sql = self.db.last_query.clone();
-        self.db_query(target, schema, &sql, true)
     }
 
     /// The selected row: its table and key; says why if it cannot change.
@@ -861,7 +976,7 @@ impl App {
         let c = d.all[i].clone();
         match (row, c.link) {
             (Row::Table(_, t), Link::Up(all)) => self.open_table(c.target, all.tables[t].clone()),
-            (Row::Schema(..), _) => self.ask_query(),
+            (Row::Schema(..), _) => self.show_sql(),
             (_, Link::Up(_) | Link::Connecting) => self.db_disconnect(&c.target),
             _ => self.db_connect(&c.target, None),
         }
@@ -881,16 +996,26 @@ impl App {
     /// A key in the tab that no shortcut took.
     pub(crate) fn db_key(&mut self, key: KeyInput) {
         let key = key.chord.key;
+        if self.db.area == Area::Sql {
+            // Every other key is for its text.
+            return match self.completion.take() {
+                Some(_) => {}
+                None => self.leave_sql(),
+            };
+        }
         match key {
-            Key::Char('q') => return self.ask_query(),
+            Key::Char('q') => return self.show_sql(),
             Key::Char('a') => return self.ask_database(),
             Key::Tab if self.db.sheet.is_some() => {
-                self.db.in_rows = !self.db.in_rows;
+                self.db.area = match self.db.area {
+                    Area::List => Area::Rows,
+                    _ => Area::List,
+                };
                 return;
             }
             _ => {}
         }
-        if self.db.in_rows {
+        if self.db.area == Area::Rows {
             return self.db_rows_key(key);
         }
         let d = &mut self.db;
@@ -901,10 +1026,11 @@ impl App {
             Key::End => d.select(usize::MAX, -1),
             Key::PageUp => d.select(d.pos.selected.saturating_sub(10), -1),
             Key::PageDown => d.select(d.pos.selected + 10, 1),
-            Key::Right if d.sheet.is_some() => d.in_rows = true,
+            Key::Right if d.sheet.is_some() => d.area = Area::Rows,
             Key::Enter => self.db_enter(),
             Key::Char('r') => self.db_read_lists(),
             Key::Delete | Key::Char('x') => self.db_forget(),
+            Key::Esc if d.sql_open => self.hide_sql(),
             Key::Esc => self.leave_tool(),
             _ => {}
         }
@@ -912,7 +1038,7 @@ impl App {
 
     fn db_rows_key(&mut self, key: Key) {
         let Some(s) = self.db.sheet.as_mut() else {
-            self.db.in_rows = false;
+            self.db.area = Area::List;
             return;
         };
         let (rows, columns) = s.rows().map_or((0, 0), |g| (g.rows.len(), g.columns.len()));
@@ -927,14 +1053,14 @@ impl App {
             Key::PageDown => go(row + 20),
             Key::Home => go(0),
             Key::End => go(last),
-            Key::Left if s.column == 0 => self.db.in_rows = false,
+            Key::Left if s.column == 0 => self.db.area = Area::List,
             Key::Left => s.column -= 1,
             Key::Right => s.column = (s.column + 1).min(columns.saturating_sub(1)),
             Key::Enter => self.ask_cell(),
             Key::Char('n') => self.db_null(),
             Key::Char('r') => self.db_reload(),
             Key::Delete | Key::Char('x') => self.ask_delete_row(),
-            Key::Esc => self.db.in_rows = false,
+            Key::Esc => self.db.area = Area::List,
             _ => {}
         }
     }
@@ -944,13 +1070,14 @@ impl App {
         let l = self.db.layout(self.body_of(pane));
         let mut buttons = list::buttons(l.top, &BUTTONS).into_iter();
         match buttons.find(|b| b.1.contains(col, row)).map(|b| b.0) {
-            Some(DbButton::Query) => return self.ask_query(),
+            Some(DbButton::Query) if self.db.area == Area::Sql => return self.hide_sql(),
+            Some(DbButton::Query) => return self.show_sql(),
             Some(DbButton::Add) => return self.ask_database(),
             None => {}
         }
         let clicks = self.click_count(col, row);
         if l.list.contains(col, row) {
-            self.db.in_rows = false;
+            self.db.area = Area::List;
             let i = self.db.pos.scroll + (row - l.list.y) as usize;
             if i >= self.db.rows.len() {
                 return;
@@ -964,7 +1091,7 @@ impl App {
         let Some(s) = self.db.sheet.as_mut().filter(|_| l.body.contains(col, row)) else {
             return;
         };
-        self.db.in_rows = true;
+        self.db.area = Area::Rows;
         let (i, rows) = (
             s.pos.scroll + (row - l.body.y) as usize,
             s.rows().map_or(0, |g| g.rows.len()),
@@ -987,6 +1114,16 @@ impl App {
     /// The wheel over the tab in `pane`.
     pub(crate) fn db_wheel(&mut self, pane: PaneId, col: u16, row: u16, n: isize) {
         let l = self.db.layout(self.body_of(pane));
+        let tab = self
+            .ws
+            .pane(pane)
+            .and_then(|p| p.active_tab())
+            .map(|t| t.id);
+        if let Some((tab, doc)) = tab.zip(self.db.sql_doc()) {
+            if l.sql.contains(col, row) {
+                return self.scroll_view(tab, doc, n);
+            }
+        }
         match &mut self.db.sheet {
             Some(s) if l.body.contains(col, row) => s.pos.wheel(n),
             _ => self.db.pos.wheel(n),

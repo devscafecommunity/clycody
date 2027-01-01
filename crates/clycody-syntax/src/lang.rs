@@ -76,6 +76,8 @@ languages! {
     Markdown "Markdown" "markdown" names ["md"] ext ["md", "markdown", "mdown", "mkd"] files [];
     Dockerfile "Dockerfile" "dockerfile" names ["docker"] ext ["dockerfile"]
         files ["Dockerfile", "Containerfile"];
+    Sql "SQL" "sql" names ["mysql", "postgresql", "psql", "sqlite"]
+        ext ["sql"] files [];
     Svelte "Svelte" "svelte" names [] ext ["svelte"] files [];
 }
 
@@ -147,6 +149,14 @@ impl Lang {
             return Vec::new();
         };
         let l = &config.language;
+        // The SQL grammar has a named node for each: `keyword_select`.
+        let named = |id| l.node_kind_for_id(id)?.strip_prefix("keyword_");
+        if self == Lang::Sql {
+            let mut all: Vec<_> = (0..l.node_kind_count() as u16).filter_map(named).collect();
+            all.sort_unstable();
+            all.dedup();
+            return all;
+        }
         let word = |k: &&str| k.len() > 1 && k.chars().all(|c| c.is_ascii_lowercase() || c == '_');
         let kinds = (0..l.node_kind_count() as u16).filter(|id| !l.node_kind_is_named(*id));
         let mut all: Vec<_> = kinds.filter_map(|id| l.node_kind_for_id(id)).collect();
@@ -304,6 +314,11 @@ fn load(lang: Lang) -> Option<LangConfig> {
         Lang::Css => build(
             tree_sitter_css::LANGUAGE.into(),
             tree_sitter_css::HIGHLIGHTS_QUERY,
+        ),
+        #[cfg(feature = "lang-sql")]
+        Lang::Sql => build(
+            tree_sitter_sequel::LANGUAGE.into(),
+            tree_sitter_sequel::HIGHLIGHTS_QUERY,
         ),
         // No grammar, or not compiled in.
         _ => None,

@@ -286,6 +286,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Alt+U` | Go to the Tunnels tab and back |
 | `Alt+D` | Go to the Docker tab and back |
 | `Alt+S` | Go to the Databases tab and back |
+| `Ctrl+Enter` / `F5` | In its SQL editor (`Q` or the Query button): run the statement at the cursor, or the selection |
 | In the Git tab | `Space` stage / unstage the file or group, `A` stage all, `U` unstage all, `C` commit, `Enter` open the file, `PgUp`/`PgDn` scroll the diff, `R` refresh |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy the terminal selection / paste into the terminal |
 | `Ctrl+Shift+E` / `Ctrl+E` | Focus explorer / editor |

@@ -68,13 +68,22 @@ impl App {
                 old.0 = old.0.min(rank);
             }
         }
-        let path = self.docs.get(&doc).and_then(|b| b.path());
-        let lang = path.and_then(Lang::from_path);
+        let lang = self.lang(doc);
+        // SQL is written in either case: as the word was started.
+        let first = self.docs.get(&doc).and_then(|b| b.char_at(start));
+        let upper = lang == Some(Lang::Sql) && first.is_some_and(char::is_uppercase);
         for k in lang.map(Lang::keywords).unwrap_or_default() {
-            found.entry(k.into()).or_insert((usize::MAX, 0)).1 = KEYWORD;
+            let k = if upper { k.to_uppercase() } else { k.into() };
+            found.entry(k).or_insert((usize::MAX, 0)).1 = KEYWORD;
+        }
+        if self.db.sql_doc() == Some(doc) {
+            for (name, kind) in self.db.names() {
+                found.insert(name, (0, kind));
+            }
         }
         let item = |(word, (rank, kind)): (String, (usize, u8))| CompletionItem {
             kind,
+            preselect: !matches!(kind, TEXT | KEYWORD),
             filter_text: word.clone(),
             sort_text: format!("{rank:020}"),
             insert_text: word.clone(),

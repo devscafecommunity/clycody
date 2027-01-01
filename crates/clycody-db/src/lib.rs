@@ -9,7 +9,7 @@ mod sql;
 mod target;
 
 pub use engine::Db;
-pub use sql::dangerous;
+pub use sql::{dangerous, statement_at};
 pub use target::{Engine, Target};
 
 /// Rows read at a time.
