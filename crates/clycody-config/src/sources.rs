@@ -177,7 +177,7 @@ pub(crate) fn read(path: &Path) -> Result<Option<String>, String> {
 
 /// Parses one layer. Errors are `(":line:column", one-line message)`.
 pub(crate) fn parse(text: &str) -> Result<PartialConfig, (String, String)> {
-    toml::from_str(text).map_err(|e: toml::de::Error| {
+    let layer: PartialConfig = toml::from_str(text).map_err(|e: toml::de::Error| {
         let at = e.span().map_or_else(String::new, |s| {
             let before = text.get(..s.start).unwrap_or(text);
             let line = before.matches('\n').count() + 1;
@@ -186,5 +186,9 @@ pub(crate) fn parse(text: &str) -> Result<PartialConfig, (String, String)> {
         });
         let message = e.message().lines().collect::<Vec<_>>().join(", ");
         (at, message)
-    })
+    })?;
+    match layer.mistake() {
+        Some(message) => Err((String::new(), message)),
+        None => Ok(layer),
+    }
 }

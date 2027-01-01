@@ -138,6 +138,10 @@ pub struct Diag {
     pub message: String,
     /// Producer (`rustc`, `clippy`…).
     pub source: Option<String>,
+    /// Rule or error code (`F401`, `E0308`…).
+    pub code: Option<String>,
+    /// Server group or linter that reported it.
+    pub server: String,
     /// 0-based line of the start.
     pub line: usize,
     /// 0-based char column of the start.
@@ -214,9 +218,8 @@ pub struct App {
     pub git: GitState,
     /// Diagnostics per document, sorted by position.
     pub diagnostics: HashMap<DocId, Vec<Diag>>,
-    /// Language-server state for the status bar (progress, else server name).
-    pub lsp_status: Option<String>,
-    lsp_server: Option<String>,
+    /// Running servers and linters by id: name, and progress text if busy.
+    lsp_servers: BTreeMap<String, (String, Option<String>)>,
     /// Selected row in the problems panel.
     pub problem_selected: usize,
     /// Bottom panel.
@@ -304,8 +307,7 @@ impl App {
             git_out: Vec::new(),
             git: GitState::default(),
             diagnostics: HashMap::new(),
-            lsp_status: None,
-            lsp_server: None,
+            lsp_servers: BTreeMap::new(),
             problem_selected: 0,
             panel: PanelState::default(),
             places: Places::default(),
@@ -556,7 +558,7 @@ impl App {
         if !loaded.notices.is_empty() {
             self.warn(loaded.notices.join(" · "));
         } else if restart {
-            self.warn("Settings reloaded — restart clycody to apply the [lsp] changes");
+            self.warn("Settings reloaded — restart clycody to apply the [lsp] and [lint] changes");
         } else {
             self.info("Settings reloaded");
         }
@@ -1089,6 +1091,19 @@ impl App {
         Some(lang.id())
     }
 
+    /// Servers running for the active document, or what one is busy with.
+    pub fn lsp_status(&self) -> Option<String> {
+        let (_, _, doc) = self.active_editor()?;
+        let wanted = self.server_settings.servers(self.language_id(doc)?);
+        let running = wanted.iter().filter_map(|s| self.lsp_servers.get(&s.id));
+        let (names, progress): (Vec<&str>, Vec<_>) =
+            running.map(|(name, p)| (name.as_str(), p.as_ref())).unzip();
+        if let Some(text) = progress.into_iter().flatten().next() {
+            return Some(text.clone());
+        }
+        (!names.is_empty()).then(|| names.join(", "))
+    }
+
     /// Queues an LSP command for `doc` (no-op for plain text / pathless docs).
     /// `DidOpen` gets its `language_id` filled in here.
     pub(crate) fn lsp_request(
@@ -1190,15 +1205,22 @@ impl App {
         match ev {
             LspEvent::Ready {
                 server,
-                language_id,
+                server_id,
                 completion_triggers,
                 ..
             } => {
                 self.completion_triggers
-                    .insert(language_id, completion_triggers);
-                self.info(format!("{server} ready"));
-                self.lsp_status = Some(server.clone());
-                self.lsp_server = Some(server);
+                    .insert(server_id.clone(), completion_triggers);
+                if is_server(&server_id) {
+                    self.info(format!("{server} ready"));
+                }
+                // Linters are known by the name used in the settings.
+                let name = if is_server(&server_id) {
+                    server
+                } else {
+                    server_id.clone()
+                };
+                self.lsp_servers.insert(server_id, (name, None));
             }
             LspEvent::Response { id, result } if self.is_completion_reply(id) => {
                 self.completed(result.map(|r| match r {
@@ -1211,26 +1233,45 @@ impl App {
                 }));
             }
             LspEvent::Response { id, result } => self.answered(id, result),
-            LspEvent::Status { message, .. } if message.is_empty() => {
-                self.lsp_status = self.lsp_server.clone();
+            LspEvent::Status { server_id, message } => {
+                let (_, progress) = self
+                    .lsp_servers
+                    .entry(server_id.clone())
+                    .or_insert((server_id, None));
+                *progress = Some(message).filter(|m| !m.is_empty());
             }
-            LspEvent::Status { message, .. } => self.lsp_status = Some(message),
-            LspEvent::Unavailable { command, .. } => {
+            LspEvent::Unavailable {
+                server_id, command, ..
+            } => {
+                let section = if is_server(&server_id) {
+                    "Languages"
+                } else {
+                    "Linting"
+                };
                 self.info(format!(
-                    "{command} not found: Settings > Languages says how to install it"
+                    "{command} not found: Settings > {section} says how to install it"
                 ));
             }
-            LspEvent::Exited { language_id, error } => {
-                self.nav.asked = None;
-                self.completion = None;
-                self.completion_triggers.remove(&language_id);
-                self.lsp_status = None;
-                self.lsp_server = None;
+            LspEvent::Exited { server_id, error } => {
+                self.lsp_servers.remove(&server_id);
+                // What it found can no longer be checked.
+                self.diagnostics.retain(|_, list| {
+                    list.retain(|d| d.server != server_id);
+                    !list.is_empty()
+                });
+                let mut what = server_id.clone();
+                if is_server(&server_id) {
+                    self.nav.asked = None;
+                    self.completion = None;
+                    self.completion_triggers.remove(&server_id);
+                    what.push_str(" language server");
+                }
                 if let Some(e) = error {
-                    self.warn(format!("{language_id} language server stopped: {e}"));
+                    self.warn(format!("{what} stopped: {e}"));
                 }
             }
             LspEvent::Diagnostics {
+                server_id,
                 path,
                 diagnostics,
                 encoding,
@@ -1251,15 +1292,18 @@ impl App {
                             severity: d.severity,
                             message: d.message,
                             source: d.source,
+                            code: d.code,
+                            server: server_id.clone(),
                             line,
                             col,
                         }
                     })
                     .collect();
+                // Each server replaces only what it said before.
+                let old = self.diagnostics.remove(&doc).unwrap_or_default();
+                list.extend(old.into_iter().filter(|d| d.server != server_id));
                 list.sort_by_key(|d| (d.range.start, d.severity));
-                if list.is_empty() {
-                    self.diagnostics.remove(&doc);
-                } else {
+                if !list.is_empty() {
                     self.diagnostics.insert(doc, list);
                 }
                 self.problem_selected = self
@@ -2155,6 +2199,11 @@ fn line_shifts(before: &ropey::Rope, edits: &[Edit]) -> Vec<LineShift> {
 
 fn lsp_version(buf: &DocumentBuffer) -> i32 {
     i32::try_from(buf.version().0).unwrap_or(i32::MAX)
+}
+
+/// Whether `id` is a language's main server rather than a linter.
+fn is_server(id: &str) -> bool {
+    clycody_lsp::server_info(id).is_some()
 }
 
 fn count_severities<'a>(diags: impl Iterator<Item = &'a Diag>) -> (usize, usize) {

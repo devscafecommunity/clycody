@@ -469,3 +469,76 @@ fn shortcuts_are_bound_and_unbound_in_the_user_file() {
         Some(Action::FileSave)
     );
 }
+
+#[test]
+fn linters_follow_the_settings() {
+    let d = dirs("lint");
+    let load = |text: &str| {
+        fs::write(&d.user, text).unwrap();
+        let loaded = d.sources(&[]).load();
+        assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+        loaded.config
+    };
+    let ids = |c: &Config, lang: &str| {
+        let ids = c.servers(lang).into_iter().map(|s| s.id);
+        ids.collect::<Vec<_>>().join(" ")
+    };
+    let c = load("");
+    assert_eq!(ids(&c, "python"), "python ruff");
+    assert_eq!(ids(&c, "typescriptreact"), "typescript oxlint biome");
+    assert_eq!(ids(&c, "json"), "json biome");
+    assert_eq!(ids(&c, "cobol"), "");
+    let clippy = |c: &Config| c.servers("rust")[0].options["check"]["command"].clone();
+    assert_eq!(clippy(&c), "clippy");
+
+    let c2 = load(
+        r#"
+[lint.ruff]
+command = "/venv/bin/ruff"
+[lint.oxlint]
+enabled = false
+[lint.eslint]
+enabled = true
+[lint.clippy]
+enabled = false
+[lint.typos]
+command = "typos-lsp"
+languages = ["*"]
+"#,
+    );
+    assert!(c.servers_differ(&c2));
+    assert_eq!(ids(&c2, "javascript"), "typescript biome eslint typos");
+    assert_eq!(ids(&c2, "markdown"), "markdown typos");
+    assert!(clippy(&c2).is_null());
+    let ruff = &c2.servers("python")[1];
+    assert_eq!(
+        (ruff.command.as_str(), &ruff.args[..]),
+        ("/venv/bin/ruff", &["server".to_string()][..])
+    );
+    let eslint = &c2.servers("javascript")[2];
+    assert!(eslint.expected && !eslint.markers.is_empty());
+    assert_eq!(
+        c2.get("lint.oxlint.enabled"),
+        Some(crate::SettingValue::Bool(false))
+    );
+
+    for (text, want) in [
+        (
+            "[lint.rufff]\nenabled = false",
+            "not a built-in linter (clippy",
+        ),
+        ("[lint.python]\nenabled = false", "is a language"),
+        ("[lint.ruff]\nbogus = 1", "bogus"),
+    ] {
+        fs::write(&d.user, text).unwrap();
+        let errors = d.sources(&[]).load().errors;
+        assert!(errors[0].contains(want), "{errors:?}");
+    }
+
+    // A project cannot start programs.
+    fs::write(&d.user, "").unwrap();
+    fs::write(&d.project, "[lint.eslint]\nenabled = true").unwrap();
+    let loaded = d.sources(&[]).load();
+    assert!(!loaded.config.lint_enabled("eslint"));
+    assert!(loaded.notices[0].contains("lint.eslint"));
+}

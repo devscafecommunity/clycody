@@ -916,7 +916,7 @@ fn draw_panel(buf: &mut Buffer, app: &App, dock: Rect) {
     }
     let (selected, len) = app.panel_position();
     if len == 0 && dock.h > 1 {
-        let msg = match &app.lsp_status {
+        let msg = match app.lsp_status() {
             Some(s) => format!("No problems detected ({s})."),
             None => "No problems detected.".to_string(),
         };
@@ -1170,8 +1170,20 @@ fn draw_problem(buf: &mut Buffer, app: &App, line: Rect, base: Style, problem: &
     let x = put(buf, x, line.y, line.right(), &loc, dim);
     let msg = d.message.lines().next().unwrap_or_default();
     let x = put(buf, x, line.y, line.right(), msg, base);
-    if let Some(src) = &d.source {
-        put(buf, x + 1, line.y, line.right(), &format!("[{src}]"), dim);
+    let origin: Vec<&str> = [&d.source, &d.code]
+        .into_iter()
+        .flatten()
+        .map(String::as_str)
+        .collect();
+    if !origin.is_empty() {
+        put(
+            buf,
+            x + 1,
+            line.y,
+            line.right(),
+            &format!("[{}]", origin.join(" ")),
+            dim,
+        );
     }
 }
 
@@ -1310,8 +1322,8 @@ fn draw_status(buf: &mut Buffer, app: &App) {
             ));
         }
     }
-    if let Some(s) = &app.lsp_status {
-        right.push_str(&format!("{}  ", truncate(s, 30)));
+    if let Some(s) = app.lsp_status() {
+        right.push_str(&format!("{}  ", truncate(&s, 30)));
     }
     right.push_str("cua ");
     let rw = right.width() as u16;

@@ -91,6 +91,9 @@ queries.
 4. A case in `clycody-lsp/tests/servers.rs`, then run the servers you have installed:
    `cargo test -p clycody-lsp --test servers -- --ignored --nocapture`
 
+A linter is a row in `clycody-lsp/src/linters.rs` and a case in the same test file. If it runs code
+from the project, leave it off by default.
+
 ## Environment variables
 
 | Variable | Effect |

@@ -112,6 +112,9 @@ Diagnostics as gutter dots, underlines, status-bar counts and a **problems panel
 Servers start on demand for **20 groups of languages**, from Rust, Python, TypeScript and Go to YAML,
 CSS and Dockerfiles, when you have them installed.
 
+**Linters** run beside them and report to the same place: Clippy, Staticcheck, Ruff, Oxlint, Biome,
+ESLint, or any other that speaks the language server protocol.
+
 tree-sitter **highlighting** and **folding** for 20 languages, incremental as you type.
 
 </td>
@@ -329,6 +332,21 @@ The next one in the list is tried when one is not installed or does not start. A
 reported once in the status bar (not for Markdown and Dockerfiles); *Settings → Languages* repeats
 the install commands and can name another server. `CLYCODY_NO_LSP=1` disables servers,
 `CLYCODY_LSP_LOG=<file>` logs every server event.
+
+**Linters** found on your `PATH` run beside the language server:
+
+| Linter | For | Runs |
+|---|---|---|
+| Clippy | Rust | through `rust-analyzer`, if `cargo clippy` is installed |
+| Staticcheck | Go | through `gopls` |
+| Ruff | Python | always |
+| Oxlint | JS / TS | always |
+| Biome | JS / TS / JSON / CSS | in projects with a `biome.json` |
+| ESLint | JS / TS | **off by default**: it runs code from the project. Turn it on in *Settings → Linting* if you trust what you open |
+| ShellCheck | Shell | through `bash-language-server`, if `shellcheck` is installed |
+
+Turn each on or off in *Settings → Linting*. Any other linter with a language server can be added in
+your [config file](docs/config.md#linters).
 
 tree-sitter grammars compiled in by default: Rust, Python, JavaScript/JSX, TypeScript/TSX, JSON,
 TOML, Bash, Go, C, C++, Java, C#, PHP, Ruby, Lua, Zig, YAML, HTML, CSS. Each is a Cargo feature of `clycody-syntax` (`lang-rust`, `lang-python`, …), so a

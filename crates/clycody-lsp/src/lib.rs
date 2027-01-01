@@ -13,6 +13,7 @@
 //! keep the server's encoding and are converted with [`col_to_char`].
 
 pub mod client;
+mod linters;
 pub mod manager;
 pub mod requests;
 mod servers;
@@ -20,6 +21,7 @@ pub mod transport;
 
 use std::path::{Path, PathBuf};
 
+pub use linters::{LINTERS, LinterInfo, add_builtin_linter, default_linter, linter_info};
 pub use manager::LspManager;
 pub use requests::{
     CompletionItem, Location, MAX_COMPLETIONS, Reply, Request, RequestKind, completion_kind_tag,
@@ -139,8 +141,8 @@ pub enum LspCommand {
 pub enum LspEvent {
     /// Server initialized.
     Ready {
-        /// Language id the server handles.
-        language_id: String,
+        /// Server group or linter.
+        server_id: String,
         /// Server name (from `serverInfo`, else the command).
         server: String,
         /// Negotiated position encoding.
@@ -149,8 +151,10 @@ pub enum LspEvent {
         /// server completes at all.
         completion_triggers: Option<Vec<char>>,
     },
-    /// Diagnostics for one file (replaces earlier ones).
+    /// Diagnostics for one file (replaces earlier ones of the same server).
     Diagnostics {
+        /// Server group or linter they come from.
+        server_id: String,
         /// File.
         path: PathBuf,
         /// Document version they refer to, if the server says.
@@ -169,15 +173,15 @@ pub enum LspEvent {
     },
     /// Progress or log text worth showing in the status bar.
     Status {
-        /// Language id.
-        language_id: String,
+        /// Server group or linter.
+        server_id: String,
         /// Message.
         message: String,
     },
     /// The server binary could not be started.
     Unavailable {
-        /// Language id.
-        language_id: String,
+        /// Server group or linter.
+        server_id: String,
         /// Command that failed.
         command: String,
         /// Reason.
@@ -185,8 +189,8 @@ pub enum LspEvent {
     },
     /// The server exited.
     Exited {
-        /// Language id.
-        language_id: String,
+        /// Server group or linter.
+        server_id: String,
         /// Last stderr lines when it died before initializing.
         error: Option<String>,
     },

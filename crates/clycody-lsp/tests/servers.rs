@@ -1,4 +1,4 @@
-//! Runs every language server found on `PATH` against a small broken file.
+//! Runs every language server and linter found on `PATH` against a small broken file.
 //!
 //! `cargo test -p clycody-lsp --test servers -- --ignored --nocapture`
 
@@ -7,7 +7,8 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use clycody_lsp::{
-    LspCommand, LspEvent, LspManager, Request, RequestKind, default_server, server_key,
+    LINTERS, LspCommand, LspEvent, LspManager, Request, RequestKind, ServerConfig,
+    add_builtin_linter, default_linter, default_server, server_key,
 };
 
 /// Language id, file, text with a mistake, and part of the message expected
@@ -40,8 +41,8 @@ fn on_path(program: &str) -> bool {
     std::env::split_paths(&path).any(|d| d.join(program).is_file())
 }
 
-fn workspace() -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("clycody-servers-{}", std::process::id()));
+fn workspace(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("clycody-servers-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("go.mod"), "module a\n\ngo 1.21\n").unwrap();
@@ -49,10 +50,17 @@ fn workspace() -> PathBuf {
 }
 
 /// What the server answers about `path`, or why it does not.
-fn check(root: &Path, id: &str, path: &Path, text: &str, want: &str) -> Result<String, String> {
+fn check(
+    root: &Path,
+    server: ServerConfig,
+    id: &str,
+    path: &Path,
+    text: &str,
+    want: &str,
+) -> Result<String, String> {
     let (tx, rx) = mpsc::channel();
     let emit = move |e| drop(tx.send(e));
-    let mut m = LspManager::new(root, emit).unwrap();
+    let mut m = LspManager::with_resolver(root, emit, move |_| vec![server.clone()]).unwrap();
     m.send(
         id,
         LspCommand::DidOpen {
@@ -73,7 +81,7 @@ fn check(root: &Path, id: &str, path: &Path, text: &str, want: &str) -> Result<S
         };
         m.send(id, LspCommand::Request(hover));
     }
-    let end = Instant::now() + Duration::from_secs(40);
+    let end = Instant::now() + Duration::from_secs(60);
     let mut last = String::from("no answer");
     let result = loop {
         let left = end.saturating_duration_since(Instant::now());
@@ -100,7 +108,7 @@ fn check(root: &Path, id: &str, path: &Path, text: &str, want: &str) -> Result<S
 #[test]
 #[ignore = "runs the language servers on PATH"]
 fn installed_servers_answer() {
-    let root = workspace();
+    let root = workspace("main");
     let mut failed = Vec::new();
     for (id, file, text, want) in CASES {
         let path = root.join(file);
@@ -113,7 +121,7 @@ fn installed_servers_answer() {
             println!("{id:16} -  {} is not installed", server.command);
             continue;
         }
-        match check(&root, id, &path, text, want) {
+        match check(&root, server, id, &path, text, want) {
             Ok(got) => println!("{id:16} ok {}", got.replace('\n', " ")),
             Err(e) => {
                 println!("{id:16} FAILED {e}");
@@ -124,5 +132,71 @@ fn installed_servers_answer() {
         let _ = std::fs::remove_file(&path);
     }
     let _ = std::fs::remove_dir_all(&root);
+    assert!(failed.is_empty(), "{failed:?}");
+}
+
+/// Linter, language id, file, text, part of the message expected, and a
+/// configuration file to write.
+type LintCase = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    Option<(&'static str, &'static str)>,
+);
+
+#[rustfmt::skip]
+const LINTS: &[LintCase] = &[
+    ("clippy", "rust", "src/main.rs", "fn main() {\n    let v: Vec<u8> = Vec::new();\n    if v.len() == 0 {}\n}\n",
+        "is_empty", Some(("Cargo.toml", "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"))),
+    ("staticcheck", "go", "a.go", "package a\n\nfunc F(b bool) bool { return b == true }\n", "omit comparison", None),
+    ("ruff", "python", "a.py", "import os\n", "unused", None),
+    ("oxlint", "javascript", "a.js", "debugger;\n", "debugger", None),
+    ("biome", "javascript", "a.js", "debugger;\n", "debugger", Some(("biome.json", "{}"))),
+    ("eslint", "javascript", "a.js", "debugger;\n", "debugger",
+        Some(("eslint.config.js", "module.exports = [{ rules: { 'no-debugger': 'error' } }];\n"))),
+];
+
+#[test]
+#[ignore = "runs the linters on PATH"]
+fn installed_linters_report() {
+    assert_eq!(LINTS.len(), LINTERS.len());
+    let mut failed = Vec::new();
+    for (name, id, file, text, want, config) in LINTS {
+        let root = workspace(name);
+        if let Some((file, text)) = config {
+            std::fs::write(root.join(file), text).unwrap();
+        }
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        let server = default_linter(name).unwrap_or_else(|| {
+            let mut main = default_server(id).unwrap();
+            add_builtin_linter(&mut main, name);
+            main
+        });
+        // ESLint itself has to be in the project.
+        #[cfg(unix)]
+        if *name == "eslint" {
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let bins = std::env::split_paths(&path).filter(|d| d.join("eslint").is_file());
+            if let Some(modules) = bins.filter_map(|d| Some(d.parent()?.to_path_buf())).next() {
+                std::os::unix::fs::symlink(modules, root.join("node_modules")).unwrap();
+            }
+        }
+        if !on_path(&server.command) {
+            println!("{name:16} -  {} is not installed", server.command);
+            continue;
+        }
+        match check(&root, server, id, &path, text, want) {
+            Ok(got) => println!("{name:16} ok {}", got.replace('\n', " ")),
+            Err(e) => {
+                println!("{name:16} FAILED {e}");
+                failed.push(*name);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
     assert!(failed.is_empty(), "{failed:?}");
 }
