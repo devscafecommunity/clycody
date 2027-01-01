@@ -38,6 +38,7 @@ pub mod terminal;
 pub mod theme;
 pub mod ui_loop;
 pub mod view;
+pub mod walk;
 
 #[cfg(test)]
 mod app_tests;

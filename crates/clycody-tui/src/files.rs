@@ -258,13 +258,14 @@ impl App {
         self.nav_moved(old, &new);
         self.explorer.path_moved(old, &new);
         self.explorer.reveal(&new);
-        for file in &mut self.files {
+        for file in self.files.iter_mut().chain(&mut self.bulk_files) {
             if let Some(path) = moved(&self.root.join(&*file), old, &new) {
                 let rel = path.strip_prefix(&self.root).unwrap_or(&path);
                 *file = rel.to_string_lossy().replace('\\', "/");
             }
         }
         self.files.sort();
+        self.bulk_files.sort();
         self.info(format!(
             "Renamed {} to {}",
             self.relative(old),
@@ -287,7 +288,9 @@ impl App {
         }
         self.explorer.refresh();
         let root = self.root.clone();
-        self.files.retain(|f| !root.join(f).starts_with(path));
+        for list in [&mut self.files, &mut self.bulk_files] {
+            list.retain(|f| !root.join(f).starts_with(path));
+        }
         self.info(format!("Moved {} to the trash", self.relative(path)));
         Ok(())
     }

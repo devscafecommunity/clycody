@@ -924,10 +924,11 @@ fn draw_explorer(buf: &mut Buffer, app: &App, dock: Rect) {
             theme::file_icon(&n.name)
         };
         let x = put_icon(buf, (x, y), dock.right(), icon, base, selected);
-        let style = if n.is_dir && !selected {
-            theme::directory()
-        } else {
-            base
+        let style = match (selected, n.ignored, n.is_dir) {
+            (true, ..) => base,
+            (_, true, _) => theme::dim(),
+            (.., true) => theme::directory(),
+            _ => base,
         };
         put(buf, x, y, dock.right(), &n.name, style);
     }

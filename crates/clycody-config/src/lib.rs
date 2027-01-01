@@ -78,6 +78,13 @@ impl Default for EditorSettings {
     }
 }
 
+/// `[files]` settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FilesSettings {
+    /// Leave what Git ignores out of the explorer, Go to File and search.
+    pub hide_ignored: bool,
+}
+
 /// `[appearance]` settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppearanceSettings {
@@ -176,6 +183,8 @@ pub struct Config {
     pub layout: LayoutSettings,
     /// Colours.
     pub appearance: AppearanceSettings,
+    /// Which files are shown.
+    pub files: FilesSettings,
     /// Preset plus overrides.
     pub keymap: Keymap,
     lsp: BTreeMap<String, LspSettings>,
@@ -188,6 +197,7 @@ impl Default for Config {
             editor: EditorSettings::default(),
             layout: LayoutSettings::default(),
             appearance: AppearanceSettings::default(),
+            files: FilesSettings::default(),
             keymap: Keymap::cua(),
             lsp: BTreeMap::new(),
             lint: BTreeMap::new(),

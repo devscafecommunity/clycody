@@ -14,7 +14,7 @@ TOML, data-only (no scripting), parsed with serde + toml in `clycody-config`.
 
 Project configs come from untrusted repos. Until workspace trust exists (Phase 3):
 
-- **Applied:** `editor.*`, `layout.*`, `keymap.preset`, `lsp.*.debounce_ms`.
+- **Applied:** `editor.*`, `files.*`, `layout.*`, `keymap.preset`, `lsp.*.debounce_ms`.
 - **Ignored, with a status-bar notice:** `lsp.*.command`, `lsp.*.args`, `lint.*` (they run programs) and
   `keymap.overrides` (they could rebind keys behind your back).
 - Files that are not regular files or are larger than 1 MiB are refused.
@@ -38,6 +38,9 @@ scroll_lines = 3               # lines per wheel notch, 1 to 100
 auto_complete = true           # false: completion only opens with Ctrl+Space
 minimap = true                 # miniature of the file, in panes of 80 columns or more
 fold_mode = "auto"             # "auto" (syntax tree, else indentation), "indent" or "off"
+
+[files]
+hide_ignored = false           # true: leave out of the explorer, Go to File and search what .gitignore excludes
 
 [layout]
 left_dock_width = 28           # 3 to 500
@@ -121,6 +124,6 @@ with exit code 2.
 - A background thread polls both files (modification time and size) every 200 ms and reloads once a
   change has settled for one interval. Polling covers files that do not exist yet and atomic renames.
 - The result reaches the UI thread as `AppEvent::ConfigReloaded`.
-  - **Immediate:** `editor.*`, `keymap.*`, `layout.*`, `lsp.*.debounce_ms`. A dock you resized by hand
+  - **Immediate:** `editor.*`, `files.*`, `keymap.*`, `layout.*`, `lsp.*.debounce_ms`. A dock you resized by hand
     only moves if its own setting changed.
   - **Deferred:** `lsp.*.command`, `args` and `lint.*` need a restart; the status bar says so.

@@ -39,6 +39,7 @@ use crate::search::SearchRequest;
 use crate::sessions::{TermRequest, Terminals};
 use crate::settings_ui::SettingsState;
 use crate::theme;
+use crate::walk::FileIndex;
 
 /// Which area receives keys (overlays aside).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +99,15 @@ pub struct PaletteState {
     pub rect: Rect,
     /// Rows of items visible this frame.
     pub visible: usize,
+}
+
+/// A file index for the worker thread.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IndexRequest {
+    /// Repeated in the answers.
+    pub id: u64,
+    /// Leave out what Git ignores.
+    pub hide_ignored: bool,
 }
 
 /// Transient status-bar message.
@@ -172,6 +182,8 @@ pub const LSP_DEBOUNCE: Duration = Duration::from_millis(120);
 const STATUS_TTL: Duration = Duration::from_secs(5);
 const MULTI_CLICK: Duration = Duration::from_millis(400);
 const PALETTE_ROWS: usize = 12;
+/// Score a file in an ignored folder loses in Go to File: about one matched letter.
+const BULK_PENALTY: i32 = 16;
 
 /// The editor application.
 pub struct App {
@@ -203,6 +215,11 @@ pub struct App {
     pub explorer: Explorer,
     /// Workspace file index (relative paths).
     pub files: Vec<String>,
+    /// Files in folders Git ignores, when shown (relative paths).
+    pub bulk_files: Vec<String>,
+    /// Index for the UI loop to start.
+    pub index_out: Option<IndexRequest>,
+    index_id: u64,
     /// The index has been delivered.
     pub files_ready: bool,
     /// Internal clipboard.
@@ -308,6 +325,9 @@ impl App {
             focus: Focus::Explorer,
             palette: None,
             files: Vec::new(),
+            bulk_files: Vec::new(),
+            index_out: Some(IndexRequest::default()),
+            index_id: 0,
             files_ready: false,
             clipboard: String::new(),
             status: None,
@@ -526,6 +546,31 @@ impl App {
         self.refresh_palette();
     }
 
+    /// Installs what index request `id` found, unless a newer one is running.
+    pub fn index_done(&mut self, id: u64, index: FileIndex) {
+        if id == self.index_id {
+            self.bulk_files = index.bulk;
+            self.set_files(index.files);
+        }
+    }
+
+    /// The `limit` files that best match `needle`, with score and matched
+    /// chars. Among similar ones the project's win over dependencies and
+    /// build output.
+    pub(crate) fn rank_files(&self, needle: &str, limit: usize) -> Vec<(i32, Vec<usize>, String)> {
+        let best = |files: &[String], penalty| -> Vec<_> {
+            let ranked = palette::rank(needle, files, limit).into_iter();
+            ranked
+                .map(|r| (r.score - penalty, r.positions, files[r.index].clone()))
+                .collect()
+        };
+        let mut all = best(&self.files, 0);
+        all.extend(best(&self.bulk_files, BULK_PENALTY));
+        all.sort_by_key(|(score, ..)| std::cmp::Reverse(*score));
+        all.truncate(limit);
+        all
+    }
+
     // ----- settings ------------------------------------------------------
 
     /// Settings in effect.
@@ -586,6 +631,15 @@ impl App {
         }
         if new.layout.bottom_dock_height != self.settings.layout.bottom_dock_height {
             self.ws.bottom.size = new.layout.bottom_dock_height;
+        }
+        let hide_ignored = new.files.hide_ignored;
+        if hide_ignored != self.settings.files.hide_ignored {
+            self.explorer.set_hide_ignored(hide_ignored);
+            self.index_id += 1;
+            self.index_out = Some(IndexRequest {
+                id: self.index_id,
+                hide_ignored,
+            });
         }
         self.keymap = new.keymap.clone();
         self.cfg = EditorConfig::from(&new.editor);
@@ -1450,13 +1504,14 @@ impl App {
         let needle = state.palette.needle().to_string();
         let items = match state.palette.mode() {
             Mode::Files if !self.files_ready => vec![info_item("Indexing workspace files…")],
-            Mode::Files => palette::rank(&needle, &self.files, 200)
+            Mode::Files => self
+                .rank_files(&needle, 200)
                 .into_iter()
-                .map(|r| PaletteItem {
-                    label: self.files[r.index].clone(),
+                .map(|(_, positions, path)| PaletteItem {
+                    label: path.clone(),
                     detail: String::new(),
-                    positions: r.positions,
-                    action: PaletteAction::OpenFile(self.files[r.index].clone()),
+                    positions,
+                    action: PaletteAction::OpenFile(path),
                 })
                 .collect(),
             Mode::Commands => {

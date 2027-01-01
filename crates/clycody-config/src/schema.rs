@@ -19,6 +19,7 @@ pub(crate) struct PartialConfig {
     editor: PartialEditor,
     layout: PartialLayout,
     appearance: PartialAppearance,
+    files: PartialFiles,
     keymap: PartialKeymap,
     lsp: BTreeMap<Language, PartialLsp>,
     lint: BTreeMap<LinterName, PartialLint>,
@@ -51,6 +52,12 @@ struct PartialAppearance {
     theme: Option<ThemeName>,
     true_color: Option<crate::TrueColor>,
     icons: Option<crate::IconSet>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct PartialFiles {
+    hide_ignored: Option<bool>,
 }
 
 /// A theme id: letters, digits, `-` and `_` (file names of the themes folder).
@@ -192,6 +199,7 @@ impl PartialConfig {
             self.appearance.true_color,
         );
         set(&mut config.appearance.icons, self.appearance.icons);
+        set(&mut config.files.hide_ignored, self.files.hide_ignored);
         for o in self.keymap.overrides {
             match o.action.0.0 {
                 Some(action) => config.keymap.bind(o.scope.0, o.chord.0, action),

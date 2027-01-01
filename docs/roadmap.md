@@ -13,7 +13,7 @@ Cargo workspace, crate boundaries, design docs, CI. (#1)
 - [x] `clycody-core`: rope buffer, versions, undo groups, save, cursor motions, edit ops, fold projection (#2)
 - [x] `clycody-layout`: split tree, tabs, docks, hit-map, cua keymap, palette model + fuzzy ranking (#2)
 - [x] `clycody-tui`: terminal guard, reader thread, frame-paced loop, keyboard + SGR mouse (#3/#4)
-- [x] File explorer dock (gitignore-aware), fuzzy file palette, command palette, go to line (#3/#4)
+- [x] File explorer dock (files ignored by Git dimmed, or hidden with `files.hide_ignored`), fuzzy file palette, command palette, go to line (#3/#4)
 - [x] tree-sitter highlighting (Rust, Python, JS/JSX, TS/TSX, JSON, TOML, Bash; incremental, visible range only) (#5)
 - [x] LSP diagnostics (rust-analyzer and other stdio servers): gutter marks, underlines, problems panel, F8 navigation (#6)
 
@@ -81,7 +81,6 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | LSP sync | full text on every debounced change (120 ms) | incremental sync (Phase 2 item 2) |
 | Folding | undo/redo that changes the line count unfolds the document (undo does not report where lines moved); runs of line comments and imports do not fold | expose undo edits (see the first row) |
 | Search | no replace across files, no include/exclude patterns; the first 5000 results only; files over 4 MB are skipped | replace preview, globs |
-| File search in the palette and command center | runs on the UI thread: up to 0.2 s per key with 50,000 files when all of them match | rank on a worker; narrow the previous matches |
 | Terminal | no find in the terminal; selection is lost when the program redraws past it; no shell setting (uses `$SHELL`); Windows untested | `terminal.shell` setting, search |
 | Git | no push, pull, branch switching, discarding or staging of single hunks (use a terminal tab); one-line commit messages; diffs are cut at 512 KB; a commit that needs a passphrase typed in the terminal fails | add them to `clycody-git`; prompts through the UI |
 | Markdown preview | re-renders the whole document on each change (fine for docs, slow for huge files); no images, math is shown as code, HTML as raw text; no Markdown highlighting in the editor (no grammar compiled in) | incremental rendering; a markdown tree-sitter grammar |
@@ -90,6 +89,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Linters | only those with a language server; Biome and ESLint are recognised by their configuration in the workspace root, checked once per run; no quick fixes yet | run command-line linters; code actions |
 | LSP servers | `[lsp.*]` and `[lint.*]` changes need a restart | restart the affected server and re-open its documents |
 | Multiple views of one doc | other views' cursors shift with each edit, but their scroll does not | map scroll anchors through edits |
+| Workspace search | also reads dependencies and build output (last), which takes a while in big projects; `files.hide_ignored` skips them | include/exclude patterns |
 | Explorer | no file watching: files changed by other programs show after the next file operation; language servers are not told about renames (`workspace/willRenameFiles`), so imports are not updated | a debounced watcher; the LSP request |
 | Column math | goal column is counted in chars, not display cells (drifts on up/down across tabs and wide chars) | track the goal in display columns |
 | `Ctrl+Shift+…` chords | need the kitty keyboard protocol | keep non-shift fallbacks (F1, palette) for every action |
