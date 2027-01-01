@@ -263,14 +263,19 @@ impl App {
         match hit.target {
             HitTarget::Tab { pane, .. }
             | HitTarget::TabClose { pane, .. }
+            | HitTarget::TabScroll { pane, .. }
             | HitTarget::TabBar { pane } => {
                 let pl = self.frame.pane(pane)?;
                 let p = self.ws.pane(pane)?;
                 // Before the first slot whose middle is right of the pointer.
                 let slot = pl.tabs.iter().find(|s| s.rect.x + s.rect.w / 2 > col);
-                let mut index = slot
-                    .and_then(|s| p.tabs.iter().position(|t| t.id == s.tab))
-                    .unwrap_or(p.tabs.len());
+                let place = |s: &frame::TabSlot| p.tabs.iter().position(|t| t.id == s.tab);
+                // Past the last one shown, there may be more out of view.
+                let mut index = match slot {
+                    Some(s) => place(s),
+                    None => pl.tabs.last().and_then(place).map(|i| i + 1),
+                }
+                .unwrap_or(p.tabs.len());
                 let x = slot.map_or_else(
                     || pl.tabs.last().map_or(pl.tab_bar.x, |s| s.rect.right()),
                     |s| s.rect.x,

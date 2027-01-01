@@ -73,6 +73,18 @@ pub struct Pane {
     pub tabs: Vec<Tab>,
     /// Index of the active tab (meaningless when `tabs` is empty).
     pub active: usize,
+    /// Where its tab strip is scrolled to.
+    pub strip: Strip,
+}
+
+/// Scroll position of a tab strip.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Strip {
+    /// Index of the first tab shown.
+    pub first: usize,
+    /// Active tab, its index, and the width of the strip when it was last laid
+    /// out. Once one changes, the active tab is brought into view.
+    pub seen: Option<(TabId, usize, u16)>,
 }
 
 impl Pane {
@@ -141,6 +153,7 @@ impl Workspace {
                 id: first,
                 tabs: Vec::new(),
                 active: 0,
+                strip: Strip::default(),
             },
         );
         Self {
@@ -178,6 +191,20 @@ impl Workspace {
     /// Pane by id.
     pub fn pane(&self, id: PaneId) -> Option<&Pane> {
         self.panes.get(&id)
+    }
+
+    /// Keeps the scroll position `strip` of the tabs of `id`.
+    pub fn set_strip(&mut self, id: PaneId, strip: Strip) {
+        if let Some(p) = self.panes.get_mut(&id) {
+            p.strip = strip;
+        }
+    }
+
+    /// Scrolls the tabs of `id` by `n`, without changing the active one.
+    pub fn scroll_tabs(&mut self, id: PaneId, n: isize) {
+        if let Some(p) = self.panes.get_mut(&id) {
+            p.strip.first = p.strip.first.saturating_add_signed(n);
+        }
     }
 
     /// Focused pane.
@@ -310,6 +337,7 @@ impl Workspace {
                 id: new,
                 tabs: Vec::new(),
                 active: 0,
+                strip: Strip::default(),
             },
         );
         let once = |c: &TabContent| {
@@ -409,6 +437,7 @@ impl Workspace {
                 id: new,
                 tabs: Vec::new(),
                 active: 0,
+                strip: Strip::default(),
             },
         );
         Some(new)

@@ -59,6 +59,7 @@ Also planned for Phase 2:
 - [x] Reload the active tab (magic key, `L`): files from disk, programs from the start, lists again (`clycody-tui/src/reload.rs`)
 - [x] Auto save (`files.auto_save`): half a second after the last key, never over a file changed from outside (`clycody-tui/src/autosave.rs`)
 - [x] SQL editor in the Databases tab, and colours for `.sql` files (`clycody-tui/src/db_ui.rs`)
+- [x] Tab strips that do not fit scroll with arrows and the wheel (`clycody-layout/src/frame.rs`)
 - [ ] Open and edit the files of a server
 - [x] Magic key (`Ctrl+T`): move the active tab with the arrows, previewing where it lands; close, full screen, swap, resize (`clycody-tui/src/magic.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)

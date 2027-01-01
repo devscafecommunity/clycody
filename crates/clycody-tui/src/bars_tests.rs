@@ -280,3 +280,39 @@ fn shift_and_the_wheel_scroll_editors_sideways() {
     wheel(&mut a, MouseKind::ScrollDown, (body.x + 9, body.y), shift);
     assert!(scroll(&a).1 > 0);
 }
+
+#[test]
+fn tab_strips_scroll_with_arrows_and_the_wheel() {
+    let (mut a, d) = app("bars-tabs");
+    for i in 0..12 {
+        let path = d.join(format!("long-name-{i:02}.txt"));
+        fs::write(&path, "x").unwrap();
+        a.open_path(&path).unwrap();
+    }
+    a.prepare(Rect::new(0, 0, W, H));
+    let strip = |a: &mut App| screen(a)[0].clone();
+    assert!(strip(&mut a).contains("name-11") && !strip(&mut a).contains("name-00"));
+    let arrows = a.frame.panes[0].arrows.clone();
+    assert!(arrows[0].more && !arrows[1].more);
+    let active = a.ws.active_tab().unwrap().id;
+    for _ in 0..20 {
+        mouse(&mut a, PRESS, arrows[0].rect.x, 0, W);
+        mouse(&mut a, RELEASE, arrows[0].rect.x, 0, W);
+    }
+    assert!(strip(&mut a).contains("name-00") && !strip(&mut a).contains("name-11"));
+    assert_eq!(a.ws.active_tab().unwrap().id, active, "only looked at");
+
+    // One turn of the wheel is one tab, over a tab too.
+    let x = a.frame.panes[0].tab_bar.x + 2;
+    wheel(&mut a, MouseKind::ScrollDown, (x, 0), Mods::NONE);
+    assert!(strip(&mut a).contains("name-01") && !strip(&mut a).contains("name-00"));
+
+    // A click on a tab in view keeps the strip; another way to go to one
+    // out of view shows it.
+    let before = strip(&mut a);
+    mouse(&mut a, PRESS, x, 0, W);
+    mouse(&mut a, RELEASE, x, 0, W);
+    assert_eq!(strip(&mut a), before);
+    a.open_path(&d.join("long-name-09.txt")).unwrap();
+    assert!(strip(&mut a).contains("name-09"));
+}
