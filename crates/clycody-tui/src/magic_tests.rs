@@ -17,7 +17,7 @@ fn two(tag: &str) -> App {
 }
 
 fn target(a: &App) -> Option<DropTarget> {
-    a.magic_landing().unwrap().target
+    a.magic_target()
 }
 
 fn split(pane: PaneId, dir: Direction) -> Option<DropTarget> {
@@ -36,7 +36,7 @@ fn outlines_the_tab_and_moves_it_on_enter() {
     let (top, bottom) = (&s[body.y as usize], &s[body.bottom() as usize - 1]);
     assert!(top.contains("┌ ") && top.contains("main.rs ─"), "{top}");
     assert!(bottom.contains("└─"), "{bottom}");
-    assert!(s[H as usize - 1].contains("Enter move"));
+    assert!(s[H as usize - 1].contains("Enter ok"));
 
     key(&mut a, "right");
     assert_eq!(target(&a), split(left, Direction::Right));
@@ -105,8 +105,8 @@ fn other_input_ends_it_without_moving() {
     assert_eq!(active_text(&a), text);
     // A letter is not lost.
     key(&mut a, "ctrl+j");
-    typ(&mut a, "x");
-    assert_eq!(active_text(&a), format!("x{text}"));
+    typ(&mut a, "q");
+    assert_eq!(active_text(&a), format!("q{text}"));
     key(&mut a, "ctrl+j");
     let body = a.frame.panes[0].body;
     click(&mut a, body.x + 8, body.y);
@@ -115,7 +115,7 @@ fn other_input_ends_it_without_moving() {
 }
 
 #[test]
-fn j_opens_the_bottom_panel() {
+fn j_toggles_the_bottom_panel() {
     let mut a = two("magic-panel");
     for second in ["ctrl+j", "j"] {
         let open = a.ws.bottom.open;
@@ -163,4 +163,132 @@ fn moves_a_terminal_without_typing_into_it() {
     a.run(clycody_layout::Action::TabClose);
     a.prepare(Rect::new(0, 0, W, H));
     assert!(a.magic.is_none());
+}
+
+#[test]
+fn x_closes_the_tab() {
+    let mut a = two("magic-close");
+    key(&mut a, "ctrl+j");
+    key(&mut a, "x");
+    assert_eq!(tabs(&a), [["notes.txt"]]);
+    // Unsaved changes ask for a second time, here as with Ctrl+W.
+    typ(&mut a, "new ");
+    for left in [1, 0] {
+        key(&mut a, "ctrl+j");
+        key(&mut a, "ctrl+x");
+        assert_eq!(a.ws.tabs().count(), left);
+    }
+}
+
+#[test]
+fn z_gives_the_tab_the_whole_screen() {
+    let mut a = two("magic-zoom");
+    key(&mut a, "ctrl+alt+right");
+    key(&mut a, "alt+j");
+    let before = a.frame.pane_rects();
+    let zoom = |a: &mut App| {
+        key(a, "ctrl+j");
+        key(a, "z");
+    };
+    zoom(&mut a);
+    assert_eq!(a.frame.panes.len(), 1);
+    assert_eq!(a.frame.panes[0].rect, Rect::new(0, 0, W, H - 1));
+    assert!(screen(&mut a)[H as usize - 1].contains("FULL"));
+    typ(&mut a, "x");
+    zoom(&mut a);
+    assert_eq!(a.frame.pane_rects(), before);
+    assert!(a.ws.left.open && a.ws.bottom.open);
+
+    // Going somewhere else ends it: a group, the explorer, a move.
+    for leave in ["alt+left", "ctrl+b", "ctrl+shift+e", "ctrl+alt+left"] {
+        zoom(&mut a);
+        assert!(a.ws.zoomed().is_some(), "{leave}");
+        key(&mut a, leave);
+        assert!(a.ws.zoomed().is_none(), "{leave}");
+        assert!(a.ws.left.open && a.ws.bottom.open, "{leave}");
+        a.ws.focus(a.ws.panes().last().unwrap().id);
+        a.focus = crate::app::Focus::Editor;
+    }
+    assert_eq!(a.ws.panes().count(), 1, "it joined the other group");
+}
+
+#[test]
+fn s_swaps_two_tabs() {
+    let mut a = two("magic-swap");
+    key(&mut a, "ctrl+j");
+    key(&mut a, "s");
+    let s = screen(&mut a);
+    assert!(s.concat().contains("main.rs ↔ ¶ notes.txt"), "{s:?}");
+    key(&mut a, "esc");
+    assert_eq!(tabs(&a), [["notes.txt", "main.rs"]]);
+    key(&mut a, "ctrl+j");
+    key(&mut a, "s");
+    key(&mut a, "enter");
+    assert_eq!(tabs(&a), [["main.rs", "notes.txt"]]);
+
+    // Between groups: each tab takes the other's place.
+    let d = a.root.clone();
+    std::fs::write(d.join("c.txt"), "c").unwrap();
+    a.open_path(&d.join("c.txt")).unwrap();
+    key(&mut a, "ctrl+alt+right");
+    assert_eq!(tabs(&a).concat(), ["main.rs", "notes.txt", "c.txt"]);
+    let text = active_text(&a);
+    key(&mut a, "ctrl+j");
+    key(&mut a, "s");
+    let with = |a: &App| {
+        a.magic_title(Rect::default())
+            .unwrap()
+            .replace(['¶', '◆', ' '], "")
+    };
+    let first = with(&a);
+    key(&mut a, "right");
+    key(&mut a, "left");
+    key(&mut a, "left");
+    assert_eq!(with(&a), "c.txt↔main.rs", "from {first}");
+    key(&mut a, "tab");
+    assert_eq!(with(&a), "c.txt↔notes.txt");
+    key(&mut a, "enter");
+    assert_eq!(tabs(&a).concat(), ["main.rs", "c.txt", "notes.txt"]);
+    assert_eq!(active_text(&a), text, "the focus follows the tab");
+
+    let (mut a, d) = app("magic-swap-one");
+    a.open_path(&d.join("notes.txt")).unwrap();
+    key(&mut a, "ctrl+j");
+    key(&mut a, "s");
+    assert!(a.magic.is_none() && a.status.is_some());
+}
+
+#[test]
+fn r_resizes_until_enter_or_undoes_with_esc() {
+    let mut a = two("magic-size");
+    key(&mut a, "ctrl+alt+right");
+    let width = |a: &App| a.frame.panes[0].rect.w;
+    let before = width(&a);
+    let start = |a: &mut App| {
+        key(a, "ctrl+j");
+        key(a, "r");
+    };
+    start(&mut a);
+    key(&mut a, "right");
+    key(&mut a, "right");
+    assert_eq!(width(&a), before + 4);
+    let body = a.frame.panes[1].body;
+    let size = format!("{}×{}", body.w, body.h);
+    assert!(screen(&mut a).concat().contains(&size), "{size}");
+    key(&mut a, "esc");
+    assert_eq!(width(&a), before);
+    start(&mut a);
+    key(&mut a, "left");
+    key(&mut a, "enter");
+    assert!(a.magic.is_none());
+    assert_eq!(width(&a), before - 2);
+    start(&mut a);
+    key(&mut a, "=");
+    assert_eq!(width(&a), before);
+    key(&mut a, "enter");
+
+    key(&mut a, "ctrl+alt+left");
+    key(&mut a, "ctrl+b");
+    start(&mut a);
+    assert!(a.magic.is_none() && a.status.is_some(), "no border");
 }
