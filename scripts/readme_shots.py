@@ -175,7 +175,7 @@ if "settings" in which:
     shoot("settings", window(g, "cly — settings (prismarine)", bg="0f1e24"), w, h)
 
 if "agents" in which:
-    # A wide window puts the agents beside the code; Git joins the code's group.
+    # A wide window without the explorer puts the agents beside the code.
     c, r = 150, 34
     g = run(theme("cyberpunk") + ["crates/clycody-agent/src/driver.rs"],
             [b"\x02", 0.3, ALT_A, 0.5], c, r, env_extra={"CLYCODY_NO_LSP": "1"})

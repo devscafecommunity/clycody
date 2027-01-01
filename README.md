@@ -22,7 +22,7 @@ agents, in one fast binary, with no plugins to assemble and no modal editing to 
 <a href="docs/roadmap.md">Roadmap</a>
 </p>
 
-<img src="docs/assets/hero.png" alt="clycody with the explorer, a Rust file, the rendered README beside it and a terminal in the bottom panel, in the Dracula theme" width="100%">
+<img src="docs/assets/hero.png" alt="clycody with the explorer, a Rust file, the rendered README beside it and a terminal tab below it, in the Dracula theme" width="100%">
 
 </div>
 
@@ -130,7 +130,7 @@ to a plain TOML file, comments kept.
 <td width="55%"><img src="docs/assets/settings.png" alt="The settings window with the Appearance and Editor sections, in the Prismarine theme"></td>
 </tr>
 <tr>
-<td width="55%"><img src="docs/assets/agents.png" alt="The agents panel listing Claude Code, opencode and Hermes as installed, in the Cyberpunk theme"></td>
+<td width="55%"><img src="docs/assets/agents.png" alt="The agents tab beside a Rust file, listing Claude Code, opencode and Hermes as installed, in the Cyberpunk theme"></td>
 <td>
 
 ### Terminal, agents and Git
