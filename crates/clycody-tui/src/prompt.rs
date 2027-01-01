@@ -133,8 +133,8 @@ pub enum Purpose {
     AddDatabase,
     /// Connect with the password typed.
     DbPassword(Target),
-    /// Run the SQL typed; `true`: the last one, now confirmed.
-    DbQuery(Target, bool),
+    /// Run the SQL typed in this schema; `true`: the last one, now confirmed.
+    DbQuery(Target, String, bool),
     /// Save the value typed in this column of a row.
     DbCell(Target, Box<(Table, RowKey, String)>),
     /// Empty this column of a row.
