@@ -231,6 +231,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "clycody-ssh"
+version = "0.0.1"
+
+[[package]]
 name = "clycody-syntax"
 version = "0.0.1"
 dependencies = [
@@ -287,6 +291,7 @@ dependencies = [
  "clycody-git",
  "clycody-layout",
  "clycody-lsp",
+ "clycody-ssh",
  "clycody-syntax",
  "clycody-term",
  "clycody-theme",

@@ -8,6 +8,7 @@
 
 use clycody_agent::driver::{AgentProfile, Transport};
 use clycody_layout::{Action, Chord, Direction, Key, PaneId, Rect, Scope, TabContent, TabId};
+use clycody_ssh::Saved;
 use clycody_term::{Emulator, MouseButton, MouseEvent, SpawnSpec, TermEvent, TermId, find_program};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -69,6 +70,21 @@ pub enum SessionKind {
     Shell,
     /// An agent CLI (profile name).
     Agent(String),
+    /// A shell on this server.
+    Remote(String),
+    /// A tunnel. It has a tab only while it asks for something.
+    Tunnel(Saved),
+}
+
+impl SessionKind {
+    /// A terminal to work in, here or on a server.
+    fn is_shell(&self) -> bool {
+        matches!(self, Self::Shell | Self::Remote(_))
+    }
+
+    fn is_agent(&self) -> bool {
+        matches!(self, Self::Agent(_))
+    }
 }
 
 /// One running (or finished) program.
@@ -84,6 +100,10 @@ pub struct TermSession {
     pub emu: Emulator,
     /// Why it ended, once it has.
     pub exited: Option<String>,
+    /// `ssh` is connected.
+    pub up: bool,
+    /// Last bytes of an `ssh` that is not connected yet.
+    pub(crate) tail: Vec<u8>,
     /// Selected cells: anchor and head `(row, col)` on the visible screen.
     pub sel: Option<((u16, u16), (u16, u16))>,
 }
@@ -91,6 +111,8 @@ pub struct TermSession {
 /// A quick button on the status bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusItem {
+    /// Connected servers and tunnels; absent without any.
+    Tunnels,
     /// Problems panel (shows the error and warning counts).
     Problems,
     /// Terminals.
@@ -174,6 +196,7 @@ const KEPT: &[Action] = &[
     Action::AgentsToggle,
     Action::AgentNew,
     Action::GitToggle,
+    Action::TunnelsToggle,
     Action::TerminalCopy,
     Action::TerminalPaste,
     Action::PaletteCommands,
@@ -264,11 +287,11 @@ pub fn launcher_row(body: Rect, i: usize) -> Option<Rect> {
 }
 
 impl App {
-    fn session(&self, id: TermId) -> Option<&TermSession> {
+    pub(crate) fn session(&self, id: TermId) -> Option<&TermSession> {
         self.terms.sessions.iter().find(|s| s.id == id)
     }
 
-    fn session_mut(&mut self, id: TermId) -> Option<&mut TermSession> {
+    pub(crate) fn session_mut(&mut self, id: TermId) -> Option<&mut TermSession> {
         self.terms.sessions.iter_mut().find(|s| s.id == id)
     }
 
@@ -306,26 +329,29 @@ impl App {
             TabContent::Agents => "✦ Agents".into(),
             TabContent::Git => "± Git".into(),
             TabContent::Search => "⌕ Search".into(),
+            TabContent::Tunnels => "⇄ Tunnels".into(),
             TabContent::Session(n) => {
                 let s = self.session(TermId(n))?;
                 let icon = match (&s.exited, &s.kind) {
                     (Some(_), _) => "◌",
                     (None, SessionKind::Shell) => "⌨",
                     (None, SessionKind::Agent(_)) => "✦",
+                    (None, SessionKind::Remote(_) | SessionKind::Tunnel(_)) => "⇄",
                 };
                 format!("{icon} {}", shorten(&s.label, TITLE_WIDTH))
             }
         })
     }
 
-    fn is_shell(&self, content: TabContent) -> bool {
+    pub(crate) fn is_shell(&self, content: TabContent) -> bool {
         matches!(content, TabContent::Session(n)
-            if self.session(TermId(n)).is_some_and(|s| s.kind == SessionKind::Shell))
+            if self.session(TermId(n)).is_some_and(|s| s.kind.is_shell()))
     }
 
     fn is_agent(&self, content: TabContent) -> bool {
         content == TabContent::Agents
-            || (matches!(content, TabContent::Session(_)) && !self.is_shell(content))
+            || matches!(content, TabContent::Session(n)
+                if self.session(TermId(n)).is_some_and(|s| s.kind.is_agent()))
     }
 
     // ----- placing tabs ---------------------------------------------------
@@ -333,7 +359,7 @@ impl App {
     /// Opens a tab for a tool: in the focused pane if that is empty or shows
     /// a similar one, else beside a similar one, else in a new pane on side
     /// `dir` of the document (or beside it, when there is no room to split).
-    fn open_tool(
+    pub(crate) fn open_tool(
         &mut self,
         content: TabContent,
         similar: fn(&App, TabContent) -> bool,
@@ -394,7 +420,7 @@ impl App {
     }
 
     /// Shows session `id`. Returns false if it is gone.
-    fn show_session(&mut self, id: Option<TermId>) -> bool {
+    pub(crate) fn show_session(&mut self, id: Option<TermId>) -> bool {
         let Some(TermId(n)) = id else { return false };
         let content = TabContent::Session(n);
         let at = self.ws.tabs().find(|(_, t)| t.content == content);
@@ -406,7 +432,7 @@ impl App {
         self.ws.activate(pane, tab)
     }
 
-    fn spawn(
+    pub(crate) fn spawn(
         &mut self,
         kind: SessionKind,
         label: String,
@@ -423,6 +449,8 @@ impl App {
             label,
             emu: Emulator::new(rows, cols, SCROLLBACK),
             exited: None,
+            up: false,
+            tail: Vec::new(),
             sel: None,
         });
         self.term_out.push(TermRequest::Spawn {
@@ -557,10 +585,10 @@ impl App {
         if let Some((pane, tab)) = at.map(|(p, t)| (p, t.id)) {
             self.ws.close(pane, tab);
         }
-        let shell = s.kind == SessionKind::Shell;
+        let shell = s.kind.is_shell();
         let rest = self.terms.sessions.iter().rev();
         let next = rest
-            .filter(|o| (o.kind == SessionKind::Shell) == shell)
+            .filter(|o| o.kind.is_shell() == shell && o.kind.is_agent() != shell)
             .map(|o| o.id)
             .next();
         let last = if shell {
@@ -581,6 +609,7 @@ impl App {
                     return;
                 };
                 let reply = s.emu.process(&bytes);
+                let remote = matches!(s.kind, SessionKind::Remote(_) | SessionKind::Tunnel(_));
                 if s.kind == SessionKind::Shell {
                     if let Some(t) = s.emu.title().map(str::trim).filter(|t| !t.is_empty()) {
                         s.label = t.to_string();
@@ -588,6 +617,9 @@ impl App {
                 }
                 if !reply.is_empty() {
                     self.term_out.push(TermRequest::Input { id, bytes: reply });
+                }
+                if remote {
+                    self.ssh_output(id, &bytes);
                 }
             }
             TermEvent::Exited { id, code, error } => {
@@ -600,6 +632,7 @@ impl App {
                     (None, None) => "ended".into(),
                 });
                 self.term_out.push(TermRequest::Kill { id });
+                self.ssh_ended(id);
             }
         }
     }
@@ -710,6 +743,7 @@ impl App {
         let click: Option<fn(&mut App, PaneId, u16, u16)> = match self.content_in(pane) {
             Some(TabContent::Git) => Some(App::git_click),
             Some(TabContent::Search) => Some(App::search_click),
+            Some(TabContent::Tunnels) => Some(App::tunnels_click),
             _ => None,
         };
         if let Some(click) = click {
@@ -820,13 +854,10 @@ impl App {
 
     /// Gives every session on screen the size of its tab.
     pub(crate) fn prepare_terminals(&mut self) {
-        if let Some((id, shell)) = self
-            .shown_session()
-            .map(|s| (s.id, s.kind == SessionKind::Shell))
-        {
-            if shell {
+        if let Some((id, kind)) = self.shown_session().map(|s| (s.id, s.kind.clone())) {
+            if kind.is_shell() {
                 self.terms.shell = Some(id);
-            } else {
+            } else if kind.is_agent() {
                 self.terms.agent = Some(id);
             }
         }
@@ -861,9 +892,10 @@ impl App {
             .terms
             .sessions
             .iter()
-            .filter(|s| s.kind == SessionKind::Shell)
+            .filter(|s| s.kind.is_shell())
             .count();
-        let agents = self.terms.sessions.len() - shells;
+        let agents = self.terms.sessions.iter();
+        let agents = agents.filter(|s| s.kind.is_agent()).count();
         let count = |n: usize| {
             if n > 1 {
                 format!(" {n}")
@@ -883,7 +915,8 @@ impl App {
         } else {
             format!(" {agent} ")
         };
-        vec![
+        let tunnels = self.tunnels_label().map(|l| (StatusItem::Tunnels, l));
+        let rest = [
             (StatusItem::Problems, format!(" ✖ {e} ⚠ {w} ")),
             (
                 StatusItem::Terminal,
@@ -891,7 +924,8 @@ impl App {
             ),
             (StatusItem::Agents, agents_label),
             (StatusItem::Git, self.git_label()),
-        ]
+        ];
+        tunnels.into_iter().chain(rest).collect()
     }
 
     /// Whether what the button opens is on screen.
@@ -905,6 +939,7 @@ impl App {
             StatusItem::Terminal => shown(App::is_shell),
             StatusItem::Agents => shown(App::is_agent),
             StatusItem::Git => shown(|_, c| c == TabContent::Git),
+            StatusItem::Tunnels => shown(|_, c| c == TabContent::Tunnels),
         }
     }
 
@@ -938,6 +973,7 @@ impl App {
             StatusItem::Terminal => self.toggle_terminal(),
             StatusItem::Agents => self.toggle_agents(),
             StatusItem::Git => self.toggle_git(),
+            StatusItem::Tunnels => self.toggle_tunnels(),
         }
         true
     }

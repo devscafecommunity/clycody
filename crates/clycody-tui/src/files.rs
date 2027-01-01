@@ -215,6 +215,8 @@ impl App {
             Purpose::Rename(old) => self.rename_path(old, typed),
             Purpose::Delete(path) => self.delete_path(path),
             Purpose::Commit => self.commit(typed),
+            Purpose::AddServer => self.add_server(typed),
+            Purpose::AddTunnel(host) => self.add_tunnel(host, typed),
         };
         if let Err(e) = done {
             // Keep what was typed, so it can be corrected.

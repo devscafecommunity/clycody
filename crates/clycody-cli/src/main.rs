@@ -109,6 +109,20 @@ fn resolve(path: &Path, cwd: &Path) -> Result<(PathBuf, Option<PathBuf>), String
     Ok((root, Some(file)))
 }
 
+/// The user's SSH configuration (or `CLYCODY_SSH_CONFIG`), and the saved
+/// tunnels next to the config file.
+fn ssh_files() -> clycody_tui::tunnels::SshFiles {
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let custom = var("CLYCODY_SSH_CONFIG").map(PathBuf::from);
+    let home = var(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let own = home.map(|h| PathBuf::from(h).join(".ssh").join("config"));
+    clycody_tui::tunnels::SshFiles {
+        custom: custom.is_some(),
+        config: custom.or(own),
+        saved: user_config_path(|name| std::env::var_os(name)).map(|p| p.with_file_name("tunnels")),
+    }
+}
+
 fn main() -> ExitCode {
     let cmd = match parse_args(std::env::args().skip(1)) {
         Ok(c) => c,
@@ -150,6 +164,7 @@ fn main() -> ExitCode {
     let mut app = clycody_tui::App::new(&root);
     app.configure(watcher.sources().load());
     app.set_config_sources(watcher.sources().clone());
+    app.set_ssh_files(ssh_files());
     match (file, args.read) {
         (Some(f), read) => {
             if let Err(e) = app.open_path(&f) {

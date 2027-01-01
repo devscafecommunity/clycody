@@ -208,7 +208,13 @@ fn arrows_reach_the_quick_actions() {
     key(&mut a, "right");
     assert_eq!(quick(&a), Some(0));
     assert!(screen(&mut a).concat().contains("Search everywhere"));
-    for (k, want) in [("down", 1), ("down", 2), ("down", 0), ("up", 2)] {
+    for (k, want) in [
+        ("down", 1),
+        ("down", 2),
+        ("down", 3),
+        ("down", 0),
+        ("up", 3),
+    ] {
         key(&mut a, k);
         assert_eq!(quick(&a), Some(want));
     }

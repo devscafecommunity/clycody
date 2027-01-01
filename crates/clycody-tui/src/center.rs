@@ -29,7 +29,10 @@ pub(crate) const COMMAND_SECTIONS: &[(&str, &[&str])] = &[
         &["palette", "find", "search", "nav", "lsp", "problem"],
     ),
     ("Edit", &["edit", "fold"]),
-    ("Terminal, agents and Git", &["terminal", "agents", "git"]),
+    (
+        "Terminal, agents, tunnels and Git",
+        &["terminal", "agents", "tunnels", "git"],
+    ),
     (
         "Preferences and preview",
         &["settings", "theme", "markdown"],

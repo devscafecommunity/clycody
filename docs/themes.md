@@ -118,7 +118,7 @@ can change one icon, or be only an icon pack on top of another theme:
 | `extensions` | Files by extension. The longest match wins: `test.ts` before `ts` |
 | `names` | Files by their whole name; wins over `extensions` |
 | `folders` | Folders by name |
-| `actions` | Quick actions of the command center: `search`, `terminal`, `agents` |
+| `actions` | Quick actions of the command center: `search`, `terminal`, `agents`, `tunnels` |
 
 An icon is a string (used with every font) or an object with `nerd`, `unicode` and `fg`. `fg` is a
 [colour](#colours) or a token, such as `"syntax.keyword"`, whose text colour it follows. A glyph is
