@@ -31,10 +31,6 @@ pub enum Panel {
     Problems,
     /// Places found by the last search.
     Places,
-    /// Integrated terminals.
-    Terminal,
-    /// Agent CLIs.
-    Agents,
 }
 
 /// A row of the places list.
@@ -350,7 +346,6 @@ impl App {
         match self.panel.active {
             Panel::Problems => (self.problem_selected, self.problems().len()),
             Panel::Places => (self.places.selected, self.places.rows.len()),
-            Panel::Terminal | Panel::Agents => (0, 0),
         }
     }
 
@@ -358,7 +353,6 @@ impl App {
         match self.panel.active {
             Panel::Problems => self.problem_selected = row,
             Panel::Places => self.places.selected = row,
-            Panel::Terminal | Panel::Agents => {}
         }
         self.panel.reveal = true;
     }
@@ -379,7 +373,6 @@ impl App {
                     Selection::new(anchor, head)
                 });
             }
-            Panel::Terminal | Panel::Agents => {}
         }
     }
 
@@ -428,8 +421,6 @@ impl App {
             let label = format!("{} {}", self.places.title, self.places.rows.len());
             labels.push((Panel::Places, label));
         }
-        labels.push((Panel::Terminal, "TERMINAL".into()));
-        labels.push((Panel::Agents, "AGENTS".into()));
         let mut x = dock.x + 1;
         for (i, (panel, label)) in labels.into_iter().enumerate() {
             let w = (label.width() as u16).min(dock.right().saturating_sub(x));

@@ -24,8 +24,10 @@ are optional, never required.
 | Global | `Alt+M` | `view.toggle_minimap` |
 | Global | `Ctrl+B` | `dock.toggle_left` |
 | Global | `Ctrl+J` | `dock.toggle_bottom` |
-| Global | `Ctrl+Alt+A` | `agent.focus_dock` |
-| Split/Tab | `Ctrl+W` | `tab.close_or_pane` (prompts if dirty) |
+| Global | ``Ctrl+` `` / `Alt+T` | `terminal.toggle` |
+| Global | `Alt+Shift+T` | `terminal.new` |
+| Global | `Alt+A` / `Alt+Shift+A` | `agents.toggle` / `agents.new` |
+| Split/Tab | `Ctrl+W` / `Alt+Shift+W` | `tab.close_or_pane` (prompts if dirty) |
 | Split/Tab | `Ctrl+\` / `Alt+Shift+D` | `split.vertical` |
 | Split/Tab | `Alt+Shift+H` | `split.horizontal` |
 | Split/Tab | `Alt+Arrow` | `focus.direction` |
@@ -61,12 +63,14 @@ Adds Normal / Insert / Visual buffer modes and fold motions (`za`, `zc`, `zo`). 
 | Files      |  tab1.rs | tab2*  ||  diff_review     | (optional)   |
 | Symbols    |                    ||                  |              |
 +------------+---------------------------------------+--------------+
-| Bottom dock: Problems | Agent stream | Terminal                    |
+| Bottom dock: Problems | Search results                            |
 +-------------------------------------------------------------------+
 ```
 
 - Dragging a tab onto a pane edge splits it; onto the centre merges into its tab strip.
-- Agent output: docked stream (bottom/right) or a tiled `DiffReview` tab next to the target buffer.
+- Terminals and agents are tabs of the tiling tree. While one has the keyboard, plain `Ctrl+letter`
+  and `Alt+letter` chords go to the program; tab and layout actions need another chord.
+- Agent output: a tiled `DiffReview` tab next to the target buffer.
 
 ## Command palette
 

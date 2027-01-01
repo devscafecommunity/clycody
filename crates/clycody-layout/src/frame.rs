@@ -248,7 +248,7 @@ mod tests {
     use clycody_core::DocId;
 
     fn info(t: &Tab) -> TabInfo {
-        let DocId(n) = t.content.doc();
+        let DocId(n) = t.content.doc().unwrap();
         TabInfo {
             title: format!("f{n}.rs"),
             dirty: n == 2,

@@ -278,7 +278,7 @@ impl App {
         let tabs: Vec<_> = self
             .ws
             .tabs()
-            .filter(|(_, t)| docs.contains(&t.content.doc()))
+            .filter(|(_, t)| t.content.doc().is_some_and(|d| docs.contains(&d)))
             .map(|(pane, t)| (pane, t.id))
             .collect();
         for (pane, tab) in tabs {

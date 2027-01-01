@@ -44,6 +44,8 @@ mod bars_tests;
 mod files_tests;
 #[cfg(test)]
 mod find_tests;
+#[cfg(test)]
+mod sessions_tests;
 
 pub use app::App;
 pub use ui_loop::run;
