@@ -33,6 +33,8 @@ pub enum TabContent {
     Search,
     /// Servers and tunnels.
     Tunnels,
+    /// Docker containers, images and volumes.
+    Docker,
 }
 
 impl TabContent {
@@ -40,7 +42,12 @@ impl TabContent {
     pub fn doc(self) -> Option<DocId> {
         match self {
             Self::Document(d) | Self::Preview(d) => Some(d),
-            Self::Session(_) | Self::Agents | Self::Git | Self::Search | Self::Tunnels => None,
+            Self::Session(_)
+            | Self::Agents
+            | Self::Git
+            | Self::Search
+            | Self::Tunnels
+            | Self::Docker => None,
         }
     }
 }
@@ -305,7 +312,11 @@ impl Workspace {
         let once = |c: &TabContent| {
             matches!(
                 c,
-                TabContent::Session(_) | TabContent::Git | TabContent::Search | TabContent::Tunnels
+                TabContent::Session(_)
+                    | TabContent::Git
+                    | TabContent::Search
+                    | TabContent::Tunnels
+                    | TabContent::Docker
             )
         };
         let content = self.active_tab().map(|t| t.content).filter(|c| !once(c));

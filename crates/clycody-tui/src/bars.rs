@@ -45,6 +45,8 @@ pub enum Scrolls {
     Search,
     /// The list of the Tunnels tab.
     Tunnels,
+    /// The list of the Docker tab.
+    Docker,
 }
 
 /// A slider placed this frame. Lengths are in cells along its axis.
@@ -361,16 +363,20 @@ impl App {
                 }
                 continue;
             }
-            if self.content_in(pl.pane) == Some(TabContent::Tunnels) {
-                let (t, r) = (&self.tunnels, crate::list::layout(pl.body).list);
-                let (what, rows) = (Scrolls::Tunnels, t.rows.len());
-                bars.extend(Bar::new(
-                    what,
-                    last_column(r),
-                    rows,
-                    r.h as usize,
-                    t.pos.scroll,
-                ));
+            let list = match self.content_in(pl.pane) {
+                Some(TabContent::Tunnels) => {
+                    let t = &self.tunnels;
+                    Some((Scrolls::Tunnels, t.rows.len(), t.pos.scroll))
+                }
+                Some(TabContent::Docker) => {
+                    let d = &self.docker;
+                    Some((Scrolls::Docker, d.rows.len(), d.pos.scroll))
+                }
+                _ => None,
+            };
+            if let Some((what, rows, scroll)) = list {
+                let r = crate::list::layout(pl.body).list;
+                bars.extend(Bar::new(what, last_column(r), rows, r.h as usize, scroll));
                 continue;
             }
             if self.content_in(pl.pane) == Some(TabContent::Search) {
@@ -441,6 +447,7 @@ impl App {
             Scrolls::GitDiff => self.git.diff_scroll = to,
             Scrolls::Search => self.search.scroll = to,
             Scrolls::Tunnels => self.tunnels.pos.scroll = to,
+            Scrolls::Docker => self.docker.pos.scroll = to,
             Scrolls::Explorer => self.explorer.scroll = to,
             Scrolls::Panel => {
                 self.panel.scroll = to;
@@ -509,6 +516,7 @@ impl App {
             Scrolls::GitDiff => self.git.diff_scroll,
             Scrolls::Search => self.search.scroll,
             Scrolls::Tunnels => self.tunnels.pos.scroll,
+            Scrolls::Docker => self.docker.pos.scroll,
             Scrolls::Explorer => self.explorer.scroll,
             Scrolls::Panel => self.panel.scroll,
         };

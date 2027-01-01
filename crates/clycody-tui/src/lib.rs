@@ -21,6 +21,7 @@ pub mod bars;
 pub mod center;
 pub mod clipboard;
 pub mod completion;
+pub mod docker_ui;
 pub mod editor;
 pub mod explorer;
 pub mod files;
@@ -57,6 +58,8 @@ mod autoclose_tests;
 mod bars_tests;
 #[cfg(test)]
 mod center_tests;
+#[cfg(test)]
+mod docker_tests;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]

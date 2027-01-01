@@ -215,6 +215,10 @@ impl App {
             Purpose::Rename(old) => self.rename_path(old, typed),
             Purpose::Delete(path) => self.delete_path(path),
             Purpose::Commit => self.commit(typed),
+            Purpose::DockerRemove(verb, ids) => {
+                self.docker_act(*verb, ids.clone());
+                Ok(())
+            }
             Purpose::AddServer => self.add_server(typed),
             Purpose::AddTunnel(host) => self.add_tunnel(host, typed),
         };

@@ -315,6 +315,7 @@ actions! {
     AgentsFocus => "agents.focus", "Agents: Go to Agents";
     AgentNew => "agents.new", "Agents: New Agent…";
     TunnelsToggle => "tunnels.toggle", "View: Toggle Tunnels";
+    DockerToggle => "docker.toggle", "View: Toggle Docker";
     GitToggle => "git.toggle", "View: Toggle Git";
     GitCommit => "git.commit", "Git: Commit…";
     TerminalCopy => "terminal.copy", "Terminal: Copy Selection";
@@ -424,6 +425,7 @@ impl Keymap {
             (g, "alt+shift+a", AgentNew),
             (g, "alt+g", GitToggle),
             (g, "alt+u", TunnelsToggle),
+            (g, "alt+d", DockerToggle),
             (g, "ctrl+shift+c", TerminalCopy),
             (g, "ctrl+shift+v", TerminalPaste),
             (g, "f10", SettingsOpen),

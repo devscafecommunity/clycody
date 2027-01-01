@@ -126,6 +126,8 @@ pub enum Purpose {
     AddServer,
     /// Add the tunnel typed, through this server.
     AddTunnel(String),
+    /// Remove these from Docker.
+    DockerRemove(clycody_docker::Verb, Vec<String>),
 }
 
 /// An open prompt.
