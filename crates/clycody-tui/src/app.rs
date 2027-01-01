@@ -442,9 +442,9 @@ impl App {
             .to_string()
     }
 
-    /// Language of a document, if highlighted.
+    /// Language of a document, if known.
     pub fn lang(&self, doc: DocId) -> Option<Lang> {
-        self.syntax.get(&doc).map(|s| s.syntax.lang())
+        Lang::from_path(self.docs.get(&doc)?.path()?)
     }
 
     fn dirty_docs(&self) -> Vec<DocId> {
@@ -1078,26 +1078,15 @@ impl App {
 
     // ----- language servers ----------------------------------------------
 
-    /// LSP language id of a document (`None` for plain text).
+    /// LSP language id of a document (`None` for plain text). It does not
+    /// need a grammar.
     pub fn language_id(&self, doc: DocId) -> Option<&'static str> {
-        let lang = self.lang(doc)?;
-        let jsx = self
-            .docs
-            .get(&doc)
-            .and_then(|b| b.path())
-            .and_then(|p| p.extension())
-            .is_some_and(|e| e == "jsx");
-        Some(match lang {
-            Lang::Rust => "rust",
-            Lang::Python => "python",
-            Lang::JavaScript if jsx => "javascriptreact",
-            Lang::JavaScript => "javascript",
-            Lang::TypeScript => "typescript",
-            Lang::Tsx => "typescriptreact",
-            Lang::Json => "json",
-            Lang::Toml => "toml",
-            Lang::Bash => "shellscript",
-        })
+        let path = self.docs.get(&doc)?.path()?;
+        let lang = Lang::from_path(path)?;
+        if lang == Lang::JavaScript && path.extension().is_some_and(|e| e == "jsx") {
+            return Some("javascriptreact");
+        }
+        Some(lang.id())
     }
 
     /// Queues an LSP command for `doc` (no-op for plain text / pathless docs).
@@ -1226,13 +1215,9 @@ impl App {
                 self.lsp_status = self.lsp_server.clone();
             }
             LspEvent::Status { message, .. } => self.lsp_status = Some(message),
-            LspEvent::Unavailable {
-                language_id,
-                command,
-                ..
-            } => {
+            LspEvent::Unavailable { command, .. } => {
                 self.info(format!(
-                    "{command} not found — no diagnostics for {language_id}"
+                    "{command} not found: Settings > Languages says how to install it"
                 ));
             }
             LspEvent::Exited { language_id, error } => {

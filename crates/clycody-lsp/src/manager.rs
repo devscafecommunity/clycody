@@ -2,19 +2,19 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 use tokio::runtime::Runtime;
 use tokio::sync::mpsc;
 use tokio::sync::mpsc::error::TrySendError;
 
-use crate::client::{self, ClientMsg, Emit};
-use crate::{LspCommand, LspEvent, ServerConfig, default_server, server_key};
+use crate::client::{self, ClientMsg, Emit, Inbox, Target};
+use crate::{LspCommand, LspEvent, ServerCommand, ServerConfig, default_server, server_key};
 
 /// Maps a language id to the server that handles it.
 pub type Resolver = Box<dyn Fn(&str) -> Option<ServerConfig> + Send>;
@@ -25,6 +25,79 @@ const STDERR_TAIL: usize = 5;
 enum Slot {
     Running(mpsc::Sender<ClientMsg>, tokio::task::JoinHandle<()>),
     Unavailable,
+}
+
+/// Commands still to try.
+type Commands = std::vec::IntoIter<ServerCommand>;
+
+/// Starts the next command that is installed.
+fn spawn_next(commands: &mut Commands, root: &Path) -> Option<(String, io::Result<Child>)> {
+    commands.find_map(|server| {
+        let mut cmd = Command::new(&server.command);
+        cmd.args(&server.args)
+            .current_dir(root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        cmd.process_group(0);
+        match cmd.spawn() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            result => Some((server.command, result)),
+        }
+    })
+}
+
+/// Talks to `child` until it ends. Fails if it never got ready.
+async fn session(
+    mut child: Child,
+    target: &Target,
+    inbox: &mut Inbox,
+    emit: &Emit,
+) -> Result<(), String> {
+    let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
+        return Err("no pipes".into());
+    };
+    // Drain stderr continuously (a full pipe would block the server) and
+    // keep the tail to explain early exits.
+    let tail = Arc::new(Mutex::new(VecDeque::<String>::new()));
+    if let Some(stderr) = child.stderr.take() {
+        let tail = tail.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
+                if t.len() == STDERR_TAIL {
+                    t.pop_front();
+                }
+                t.push_back(line);
+            }
+        });
+    }
+    let stdout = BufReader::new(stdout);
+    let ended = client::run(stdout, stdin, target, inbox, emit.clone()).await;
+    // Give the server a moment to exit on its own, then make sure it is gone.
+    if tokio::time::timeout(Duration::from_millis(500), child.wait())
+        .await
+        .is_err()
+    {
+        let _ = child.kill().await;
+    }
+    let Err(reason) = ended else { return Ok(()) };
+    if !reason.is_empty() {
+        return Err(reason);
+    }
+    // Let the stderr reader catch the last lines.
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+    let lines = tail.iter().map(|l| l.trim()).filter(|l| !l.is_empty());
+    let text = lines.collect::<Vec<_>>().join(" | ");
+    Err(if text.is_empty() {
+        "exited during startup".to_string()
+    } else {
+        text
+    })
 }
 
 /// Starts servers lazily and routes commands to them.
@@ -103,89 +176,56 @@ impl LspManager {
         let Some(cfg) = (self.resolve)(language_id) else {
             return Slot::Unavailable;
         };
-        let mut cmd = Command::new(&cfg.command);
-        cmd.args(&cfg.args)
-            .current_dir(&self.root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        cmd.process_group(0);
         let _guard = self.rt.enter();
-        let mut child = match cmd.spawn() {
-            Ok(c) => c,
-            Err(e) => {
-                (self.emit)(LspEvent::Unavailable {
-                    language_id: key.into(),
-                    command: cfg.command,
-                    error: e.to_string(),
-                });
+        let first = ServerCommand {
+            command: cfg.command.clone(),
+            args: cfg.args,
+        };
+        let mut commands: Commands = [vec![first], cfg.fallbacks].concat().into_iter();
+        let (command, child) = match spawn_next(&mut commands, &self.root) {
+            Some((command, Ok(child))) => (command, child),
+            other => {
+                let (command, error) = match other {
+                    Some((command, Err(e))) => (command, e.to_string()),
+                    _ => (cfg.command, "not found".into()),
+                };
+                if cfg.expected {
+                    (self.emit)(LspEvent::Unavailable {
+                        language_id: key.into(),
+                        command,
+                        error,
+                    });
+                }
                 return Slot::Unavailable;
             }
         };
-        let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
-            return Slot::Unavailable;
-        };
-        // Drain stderr continuously (a full pipe would block the server) and
-        // keep the tail to explain early exits.
-        let tail = Arc::new(Mutex::new(VecDeque::<String>::new()));
-        if let Some(stderr) = child.stderr.take() {
-            let tail = tail.clone();
-            self.rt.spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    let mut t = tail.lock().unwrap_or_else(|e| e.into_inner());
-                    if t.len() == STDERR_TAIL {
-                        t.pop_front();
-                    }
-                    t.push_back(line);
-                }
-            });
-        }
         let (tx, rx) = mpsc::channel(256);
-        let (emit, root, key, name) = (
-            self.emit.clone(),
-            self.root.clone(),
-            key.to_string(),
-            cfg.command.clone(),
-        );
+        let emit = self.emit.clone();
+        let mut target = Target {
+            root: self.root.clone(),
+            id: key.to_string(),
+            name: command,
+        };
         let task = self.rt.spawn(async move {
-            let ready = client::run(
-                BufReader::new(stdout),
-                stdin,
-                &root,
-                key.clone(),
-                name,
-                rx,
-                emit.clone(),
-            )
-            .await;
-            // Give the server a moment to exit on its own, then make sure it is gone.
-            if tokio::time::timeout(Duration::from_millis(500), child.wait())
-                .await
-                .is_err()
-            {
-                let _ = child.kill().await;
-            }
-            // Let the stderr reader catch the last lines.
-            tokio::time::sleep(Duration::from_millis(20)).await;
-            let error = (!ready).then(|| {
-                let t = tail.lock().unwrap_or_else(|e| e.into_inner());
-                let text = t
-                    .iter()
-                    .map(|l| l.trim())
-                    .filter(|l| !l.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" | ");
-                if text.is_empty() {
-                    "exited during startup".to_string()
-                } else {
-                    text
+            let mut inbox = Inbox::from(rx);
+            let mut running = Some(child);
+            let mut error = None;
+            // One that is installed but does not start gives way to the next.
+            while let Some(child) = running.take() {
+                match session(child, &target, &mut inbox, &emit).await {
+                    Ok(()) => error = None,
+                    Err(e) => {
+                        error.get_or_insert(e);
+                        let next = spawn_next(&mut commands, &target.root);
+                        if let Some((command, Ok(child))) = next {
+                            target.name = command;
+                            running = Some(child);
+                        }
+                    }
                 }
-            });
+            }
             emit(LspEvent::Exited {
-                language_id: key,
+                language_id: target.id,
                 error,
             });
         });
@@ -234,6 +274,50 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
+    fn one(command: &str, args: &[&str]) -> ServerConfig {
+        ServerConfig {
+            command: command.into(),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            fallbacks: Vec::new(),
+            expected: true,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn falls_back_to_the_next_installed_server() {
+        let (events, emit) = collector();
+        let mut m = LspManager::with_resolver("/", emit, |id| {
+            let missing = |command: &str| ServerCommand {
+                command: command.into(),
+                args: Vec::new(),
+            };
+            let mut c = one("clycody-no-such-server", &[]);
+            c.fallbacks.push(missing("clycody-nor-this-one"));
+            c.expected = id != "markdown";
+            if id == "python" {
+                c.fallbacks.push(ServerCommand {
+                    command: "sleep".into(),
+                    args: vec!["30".into()],
+                });
+            }
+            Some(c)
+        })
+        .unwrap();
+        for id in ["python", "markdown", "go"] {
+            m.send(id, LspCommand::DidClose { path: "/x".into() });
+        }
+        assert_eq!(m.running(), ["python"]);
+        let ev = events.lock().unwrap().clone();
+        // Once, naming the preferred one; nothing about Markdown.
+        assert!(
+            matches!(&ev[..], [LspEvent::Unavailable { language_id, command, .. }]
+                if language_id == "go" && command == "clycody-no-such-server"),
+            "{ev:?}"
+        );
+        m.shutdown(Duration::from_millis(200));
+    }
+
     fn collector() -> (
         Arc<Mutex<Vec<LspEvent>>>,
         impl Fn(LspEvent) + Send + Sync + 'static,
@@ -246,13 +330,9 @@ mod tests {
     #[test]
     fn missing_binary_is_reported_once() {
         let (events, emit) = collector();
-        let mut m = LspManager::with_resolver("/", emit, |_| {
-            Some(ServerConfig {
-                command: "clycody-no-such-server".into(),
-                args: vec![],
-            })
-        })
-        .unwrap();
+        let mut m =
+            LspManager::with_resolver("/", emit, |_| Some(one("clycody-no-such-server", &[])))
+                .unwrap();
         let cmd = LspCommand::DidClose {
             path: "/x.rs".into(),
         };
@@ -297,13 +377,13 @@ mod tests {
     fn early_exit_reports_stderr() {
         let (events, emit) = collector();
         let mut m = LspManager::with_resolver("/", emit, |_| {
-            Some(ServerConfig {
-                command: "sh".into(),
-                args: vec![
-                    "-c".into(),
-                    "echo 'error: Unknown binary rust-analyzer' >&2; exit 1".into(),
+            Some(one(
+                "sh",
+                &[
+                    "-c",
+                    "echo 'error: Unknown binary rust-analyzer' >&2; exit 1",
                 ],
-            })
+            ))
         })
         .unwrap();
         m.send(
@@ -353,13 +433,7 @@ mod tests {
     #[test]
     fn unresponsive_server_shutdown_is_bounded() {
         let (_events, emit) = collector();
-        let mut m = LspManager::with_resolver("/", emit, |_| {
-            Some(ServerConfig {
-                command: "sleep".into(),
-                args: vec!["30".into()],
-            })
-        })
-        .unwrap();
+        let mut m = LspManager::with_resolver("/", emit, |_| Some(one("sleep", &["30"]))).unwrap();
         m.send(
             "rust",
             LspCommand::DidClose {

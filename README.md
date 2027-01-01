@@ -109,9 +109,10 @@ cargo test --workspace
 Diagnostics as gutter dots, underlines, status-bar counts and a **problems panel**, plus
 **completion**, **go to definition**, **find references**, **hover docs** and jumping back.
 
-Servers start on demand, one per language: Rust, Python, JS/TS, JSON, TOML, Bash.
+Servers start on demand for **20 groups of languages**, from Rust, Python, TypeScript and Go to YAML,
+CSS and Dockerfiles, when you have them installed.
 
-tree-sitter **highlighting** and **folding** for the same languages, incremental as you type.
+tree-sitter **highlighting** and **folding** for 20 languages, incremental as you type.
 
 </td>
 </tr>
@@ -301,24 +302,36 @@ the user file. Every setting: [docs/config.md](docs/config.md).
 <details>
 <summary>Language servers and grammars</summary>
 
-clycody starts a server the first time you open a file of its language (one per language; JS and
-TS share one).
+clycody starts a server found on your `PATH` the first time you open a file of its language.
 
-| Language | Server (must be on `PATH`) |
-|---|---|
-| Rust | `rust-analyzer` (`rustup component add rust-analyzer`) |
-| Python | `pyright-langserver --stdio` |
-| JS / TS / JSX / TSX | `typescript-language-server --stdio` |
-| JSON | `vscode-json-language-server --stdio` |
-| TOML | `taplo lsp stdio` |
-| Bash | `bash-language-server start` |
+| Language | Server, in order of preference | To install the first |
+|---|---|---|
+| Rust | `rust-analyzer` | `rustup component add rust-analyzer` |
+| Python | `pyright-langserver`, `basedpyright-langserver`, `pylsp`, `jedi-language-server` | `npm install -g pyright` |
+| JS / TS / JSX / TSX | `typescript-language-server`, `vtsls`, `tsc --lsp` (TypeScript 7) | `npm install -g typescript-language-server typescript` |
+| JSON, HTML, CSS / SCSS / Less | `vscode-json-language-server`, `vscode-html-language-server`, `vscode-css-language-server` | `npm install -g vscode-langservers-extracted` |
+| TOML | `taplo`, `tombi` | `cargo install taplo-cli --locked --features lsp` |
+| Shell | `bash-language-server` | `npm install -g bash-language-server` |
+| Go | `gopls` | `go install golang.org/x/tools/gopls@latest` |
+| C / C++ | `clangd` | your system's package |
+| Java | `jdtls` | your system's package |
+| C# | `csharp-ls` | `dotnet tool install -g csharp-ls` |
+| PHP | `intelephense`, `phpactor` | `npm install -g intelephense` |
+| Ruby | `ruby-lsp`, `solargraph` | `gem install ruby-lsp` |
+| Lua | `lua-language-server` | your system's package |
+| Zig | `zls` | your system's package |
+| YAML | `yaml-language-server` | `npm install -g yaml-language-server` |
+| Markdown | `marksman` | your system's package |
+| Dockerfile | `docker-langserver` | `npm install -g dockerfile-language-server-nodejs` |
+| Svelte | `svelteserver` | `npm install -g svelte-language-server typescript@6` |
 
-A missing server is reported once in the status bar; a server that dies during startup shows the
-last lines of its stderr. `CLYCODY_NO_LSP=1` disables servers, `CLYCODY_LSP_LOG=<file>` logs every
-server event.
+The next one in the list is tried when one is not installed or does not start. A missing server is
+reported once in the status bar (not for Markdown and Dockerfiles); *Settings → Languages* repeats
+the install commands and can name another server. `CLYCODY_NO_LSP=1` disables servers,
+`CLYCODY_LSP_LOG=<file>` logs every server event.
 
 tree-sitter grammars compiled in by default: Rust, Python, JavaScript/JSX, TypeScript/TSX, JSON,
-TOML, Bash. Each is a Cargo feature of `clycody-syntax` (`lang-rust`, `lang-python`, …), so a
+TOML, Bash, Go, C, C++, Java, C#, PHP, Ruby, Lua, Zig, YAML, HTML, CSS. Each is a Cargo feature of `clycody-syntax` (`lang-rust`, `lang-python`, …), so a
 minimal build can drop them.
 
 </details>

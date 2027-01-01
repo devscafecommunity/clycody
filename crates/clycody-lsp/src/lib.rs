@@ -15,6 +15,7 @@
 pub mod client;
 pub mod manager;
 pub mod requests;
+mod servers;
 pub mod transport;
 
 use std::path::{Path, PathBuf};
@@ -22,6 +23,9 @@ use std::path::{Path, PathBuf};
 pub use manager::LspManager;
 pub use requests::{
     CompletionItem, Location, MAX_COMPLETIONS, Reply, Request, RequestKind, completion_kind_tag,
+};
+pub use servers::{
+    SERVERS, ServerCommand, ServerConfig, ServerInfo, default_server, server_info, server_key,
 };
 
 /// How `Position::character` counts.
@@ -188,52 +192,6 @@ pub enum LspEvent {
     },
 }
 
-/// How to start a server.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ServerConfig {
-    /// Executable.
-    pub command: String,
-    /// Arguments.
-    pub args: Vec<String>,
-}
-
-/// Built-in server for an LSP language id.
-pub fn default_server(language_id: &str) -> Option<ServerConfig> {
-    let (cmd, args): (&str, &[&str]) = match language_id {
-        "rust" => ("rust-analyzer", &[]),
-        "python" => ("pyright-langserver", &["--stdio"]),
-        "javascript" | "javascriptreact" | "typescript" | "typescriptreact" => {
-            ("typescript-language-server", &["--stdio"])
-        }
-        "json" => ("vscode-json-language-server", &["--stdio"]),
-        "toml" => ("taplo", &["lsp", "stdio"]),
-        "shellscript" => ("bash-language-server", &["start"]),
-        _ => return None,
-    };
-    Some(ServerConfig {
-        command: cmd.into(),
-        args: args.iter().map(|s| s.to_string()).collect(),
-    })
-}
-
-/// Every server group, as returned by [`server_key`].
-pub const SERVER_KEYS: &[&str] = &[
-    "rust",
-    "python",
-    "typescript",
-    "json",
-    "toml",
-    "shellscript",
-];
-
-/// Server group for a language id: JS and TS share one server.
-pub fn server_key(language_id: &str) -> &str {
-    match language_id {
-        "javascript" | "javascriptreact" | "typescript" | "typescriptreact" => "typescript",
-        other => other,
-    }
-}
-
 /// `file://` URI for an absolute path (percent-encoding reserved bytes).
 pub fn path_to_uri(path: &Path) -> String {
     let s = path.to_string_lossy().replace('\\', "/");
@@ -368,27 +326,5 @@ mod tests {
         );
         assert_eq!(PositionEncoding::from_wire("utf-8"), PositionEncoding::Utf8);
         assert_eq!(PositionEncoding::from_wire("x"), PositionEncoding::Utf16);
-    }
-
-    #[test]
-    fn server_table() {
-        assert_eq!(default_server("rust").unwrap().command, "rust-analyzer");
-        assert_eq!(default_server("toml").unwrap().args, vec!["lsp", "stdio"]);
-        for id in [
-            "python",
-            "javascript",
-            "typescriptreact",
-            "json",
-            "shellscript",
-        ] {
-            assert!(default_server(id).is_some(), "{id}");
-        }
-        assert!(default_server("cobol").is_none());
-        assert_eq!(server_key("javascriptreact"), "typescript");
-        assert_eq!(server_key("rust"), "rust");
-        for key in SERVER_KEYS {
-            assert!(default_server(key).is_some(), "{key}");
-            assert_eq!(server_key(key), *key);
-        }
     }
 }

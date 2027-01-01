@@ -58,11 +58,15 @@ scope = "global"               # "global" | "editor" | "explorer" | "palette"
 chord = "ctrl+alt+d"
 action = "dock.toggle_bottom"  # or "none" to remove the keys' binding
 
-[lsp.rust]                     # rust, python, typescript (also JS/JSX/TSX), json, toml, shellscript
+[lsp.rust]                     # one table per server group, see below
 command = "rust-analyzer"
 args = []
 debounce_ms = 90               # delay between an edit and didChange, 0 to 5000 (default 120)
 ```
+
+`[lsp.*]` groups: `rust`, `python`, `typescript` (also JS/JSX/TSX), `json`, `toml`, `shellscript`, `go`,
+`c` (also C++), `java`, `csharp`, `php`, `ruby`, `lua`, `zig`, `yaml`, `html`, `css` (also SCSS and
+Less), `markdown`, `dockerfile`, `svelte`. With `command` or `args` set, only that server is tried.
 
 Action IDs are listed in `clycody-layout/src/keymap.rs`. In `[lsp.*]`, an absent `command` keeps the
 built-in one; absent `args` keep the built-in ones only while the command is the built-in one.

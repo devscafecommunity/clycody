@@ -570,6 +570,23 @@ fn syntax_highlighting_renders_and_follows_edits() {
 }
 
 #[test]
+fn languages_without_a_grammar_still_get_a_server() {
+    let (mut a, d) = app("lsp-languages");
+    for (name, id, title) in [
+        ("README.md", "markdown", "Markdown"),
+        ("Dockerfile", "dockerfile", "Dockerfile"),
+        ("main.go", "go", "Go"),
+        ("a.jsx", "javascriptreact", "JavaScript"),
+    ] {
+        fs::write(d.join(name), "x\n").unwrap();
+        a.io_out.clear();
+        a.open_path(&d.join(name)).unwrap();
+        assert_eq!(a.io_out[0].language_id, id);
+        assert!(screen(&mut a)[H as usize - 1].contains(title), "{title}");
+    }
+}
+
+#[test]
 fn lsp_sync_and_diagnostics() {
     use crate::app::LSP_DEBOUNCE;
     use crate::theme;

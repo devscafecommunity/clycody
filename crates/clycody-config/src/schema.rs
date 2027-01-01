@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use clycody_layout::{Action, Chord, Keymap, LayoutConfig, Scope};
-use clycody_lsp::SERVER_KEYS;
+use clycody_lsp::SERVERS;
 use serde::de::{Deserialize, Deserializer, Error};
 
 use crate::{Config, EditorSettings, LayoutSettings, LspSettings};
@@ -307,8 +307,9 @@ struct Language(String);
 impl<'de> Deserialize<'de> for Language {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let s = String::deserialize(d)?;
-        if !SERVER_KEYS.contains(&s.as_str()) {
-            let known = SERVER_KEYS.join(", ");
+        if !SERVERS.iter().any(|known| known.key == s) {
+            let known: Vec<&str> = SERVERS.iter().map(|s| s.key).collect();
+            let known = known.join(", ");
             return Err(D::Error::custom(format!(
                 "unknown language `{s}` (expected {known})"
             )));
