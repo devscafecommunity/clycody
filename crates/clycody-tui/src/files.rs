@@ -218,6 +218,7 @@ impl App {
             Purpose::Rename(old) => self.rename_path(old, typed),
             Purpose::Delete(path) => self.delete_path(path),
             Purpose::Search => self.start_search(typed),
+            Purpose::Commit => self.commit(typed),
         };
         if let Err(e) = done {
             // Keep what was typed, so it can be corrected.

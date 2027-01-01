@@ -305,6 +305,8 @@ actions! {
     TerminalNew => "terminal.new", "Terminal: New Terminal";
     AgentsToggle => "agents.toggle", "View: Toggle Agents";
     AgentNew => "agents.new", "Agents: New Agent…";
+    GitToggle => "git.toggle", "View: Toggle Git";
+    GitCommit => "git.commit", "Git: Commit…";
     TerminalCopy => "terminal.copy", "Terminal: Copy Selection";
     TerminalPaste => "terminal.paste", "Terminal: Paste";
     ThemeSelect => "theme.select", "Preferences: Color Theme";
@@ -406,6 +408,7 @@ impl Keymap {
             (g, "alt+shift+t", TerminalNew),
             (g, "alt+a", AgentsToggle),
             (g, "alt+shift+a", AgentNew),
+            (g, "alt+g", GitToggle),
             (g, "ctrl+shift+c", TerminalCopy),
             (g, "ctrl+shift+v", TerminalPaste),
             (g, "f10", SettingsOpen),

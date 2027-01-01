@@ -211,6 +211,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "clycody-git"
+version = "0.0.1"
+
+[[package]]
 name = "clycody-layout"
 version = "0.0.1"
 dependencies = [
@@ -268,6 +272,7 @@ dependencies = [
  "clycody-agent",
  "clycody-config",
  "clycody-core",
+ "clycody-git",
  "clycody-layout",
  "clycody-lsp",
  "clycody-syntax",

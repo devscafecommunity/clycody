@@ -122,6 +122,8 @@ pub enum Purpose {
     Delete(std::path::PathBuf),
     /// Search the workspace for the text typed.
     Search,
+    /// Commit what is staged with the message typed.
+    Commit,
 }
 
 /// An open prompt.

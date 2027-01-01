@@ -4,7 +4,7 @@ The binary runs in a pseudo-terminal; pyte keeps its screen, which is drawn as H
 window frame and photographed with headless Chromium, then trimmed and quantized with ImageMagick.
 
 Needs: a release build (`cargo build --release`), Python with `pyte`, Chromium (the flatpak
-`org.chromium.Chromium` here; change CHROME for another), ImageMagick, and for the `lsp` shot
+`org.chromium.Chromium` by default; set CHROME=chromium for another), ImageMagick, and for the `lsp` shot
 rust-analyzer on the stable toolchain.
 
 Usage: python3 scripts/readme_shots.py docs/assets [hero settings agents markdown lsp themes]
@@ -12,11 +12,11 @@ Usage: python3 scripts/readme_shots.py docs/assets [hero settings agents markdow
 import fcntl, html, os, pty, select, struct, subprocess, sys, termios, time, unicodedata
 import pyte
 
-BIN = os.path.expanduser("~/proj/clycody/target/release/clycody")
-ROOT = os.path.expanduser("~/proj/clycody")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BIN = os.path.join(ROOT, "target/release/clycody")
 OUT = sys.argv[1]
 TMP = os.environ.get("TMPDIR", "/tmp")
-CHROME = ["flatpak", "run", "org.chromium.Chromium", "--headless=new", "--no-sandbox", "--disable-gpu",
+CHROME = os.environ.get("CHROME", "flatpak run org.chromium.Chromium").split() + ["--headless=new", "--no-sandbox", "--disable-gpu",
           "--hide-scrollbars", "--force-device-scale-factor=2"]
 
 ANSI = ["000000", "cd0000", "00cd00", "cdcd00", "0000ee", "cd00cd", "00cdcd", "e5e5e5",
@@ -175,9 +175,10 @@ if "settings" in which:
     shoot("settings", window(g, "cly — settings (prismarine)", bg="0f1e24"), w, h)
 
 if "agents" in which:
-    c, r = 120, 34
+    # A wide window without the explorer puts the agents beside the code.
+    c, r = 150, 34
     g = run(theme("cyberpunk") + ["crates/clycody-agent/src/driver.rs"],
-            [ALT_A, 0.4] + [b"\x1b[1;4A"] * 8 + [0.5], c, r, env_extra={"CLYCODY_NO_LSP": "1"})
+            [b"\x02", 0.3, ALT_A, 0.5], c, r, env_extra={"CLYCODY_NO_LSP": "1"})
     w, h = size(c, r)
     shoot("agents", window(g, "cly — agents (cyberpunk)", bg="0d0221"), w, h)
 

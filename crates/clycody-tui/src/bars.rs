@@ -11,6 +11,7 @@ use clycody_syntax::Highlight;
 
 use crate::app::{App, Focus};
 use crate::editor;
+use crate::git_ui;
 
 /// Columns of the minimap.
 const MAP_WIDTH: u16 = 10;
@@ -36,6 +37,10 @@ pub enum Scrolls {
     Explorer,
     /// The list in the bottom panel.
     Panel,
+    /// The files of the Git tab.
+    GitFiles,
+    /// The diff of the Git tab.
+    GitDiff,
 }
 
 /// A slider placed this frame. Lengths are in cells along its axis.
@@ -341,6 +346,17 @@ impl App {
 
         let last_column = |r: Rect| Rect::new(r.right().saturating_sub(1), r.y, r.w.min(1), r.h);
         for pl in &self.frame.panes {
+            if self.content_in(pl.pane) == Some(TabContent::Git) {
+                let (g, l) = (&self.git, git_ui::layout(pl.body));
+                let lines = g.diff.as_ref().map_or(0, |(_, d)| d.len());
+                for (what, r, total, scroll) in [
+                    (Scrolls::GitFiles, l.list, g.rows.len(), g.scroll),
+                    (Scrolls::GitDiff, l.diff, lines, g.diff_scroll),
+                ] {
+                    bars.extend(Bar::new(what, last_column(r), total, r.h as usize, scroll));
+                }
+                continue;
+            }
             let tab = self.ws.pane(pl.pane).and_then(|p| p.active_tab());
             let Some((tab, p)) = tab.and_then(|t| Some((t.id, self.previews.get(&t.id)?))) else {
                 continue;
@@ -399,6 +415,8 @@ impl App {
                     p.scroll = to;
                 }
             }
+            Scrolls::GitFiles => self.git.scroll = to,
+            Scrolls::GitDiff => self.git.diff_scroll = to,
             Scrolls::Explorer => self.explorer.scroll = to,
             Scrolls::Panel => {
                 self.panel.scroll = to;
@@ -463,6 +481,8 @@ impl App {
             Scrolls::Lines(_, t) => self.views.get(&t).map_or(0, |v| v.scroll_line),
             Scrolls::Columns(_, t) => self.views.get(&t).map_or(0, |v| v.scroll_col),
             Scrolls::Preview(_, t) => self.previews.get(&t).map_or(0, |p| p.scroll),
+            Scrolls::GitFiles => self.git.scroll,
+            Scrolls::GitDiff => self.git.diff_scroll,
             Scrolls::Explorer => self.explorer.scroll,
             Scrolls::Panel => self.panel.scroll,
         };

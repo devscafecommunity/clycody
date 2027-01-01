@@ -29,6 +29,7 @@ use crate::editor::{self, EditorConfig, EditorKey, View};
 use crate::explorer::Explorer;
 use crate::find::Find;
 use crate::folding::{LineShift, ViewFolds};
+use crate::git_ui::GitState;
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
 use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
 use crate::preview::Preview;
@@ -207,6 +208,10 @@ pub struct App {
     pub term_out: Vec<TermRequest>,
     /// Terminal and agent sessions.
     pub terms: Terminals,
+    /// Git requests, drained by the UI loop.
+    pub git_out: Vec<clycody_git::Request>,
+    /// The Git tab.
+    pub git: GitState,
     /// Diagnostics per document, sorted by position.
     pub diagnostics: HashMap<DocId, Vec<Diag>>,
     /// Language-server state for the status bar (progress, else server name).
@@ -296,6 +301,8 @@ impl App {
             io_out: Vec::new(),
             term_out: Vec::new(),
             terms: Terminals::default(),
+            git_out: Vec::new(),
+            git: GitState::default(),
             diagnostics: HashMap::new(),
             lsp_status: None,
             lsp_server: None,
@@ -660,6 +667,7 @@ impl App {
         match buf.save() {
             Ok(()) => {
                 self.info(format!("Saved {shown}"));
+                self.git_refresh();
                 // The server must see the saved text before `didSave`.
                 self.flush_change(doc);
                 self.lsp_request(doc, |path, _| LspCommand::DidSave { path });
@@ -1036,6 +1044,8 @@ impl App {
             Action::TerminalNew => self.new_terminal(),
             Action::AgentsToggle => self.toggle_agents(),
             Action::AgentNew => self.new_agent(),
+            Action::GitToggle => self.toggle_git(),
+            Action::GitCommit => self.ask_commit(),
             Action::TerminalCopy => self.terminal_copy(),
             Action::TerminalPaste => self.terminal_paste(),
             Action::ThemeSelect => self.open_settings_query("color theme"),
@@ -1591,8 +1601,10 @@ impl App {
     }
 
     fn editor_key(&mut self, key: KeyInput) {
-        if self.content_in(self.ws.focused()) == Some(TabContent::Agents) {
-            return self.launcher_key(key);
+        match self.content_in(self.ws.focused()) {
+            Some(TabContent::Agents) => return self.launcher_key(key),
+            Some(TabContent::Git) => return self.git_key(key),
+            _ => {}
         }
         if key.chord.key == Key::Esc && self.active_preview().is_none() {
             if let Some((_, tab, _)) = self.active_editor() {
@@ -1686,7 +1698,7 @@ impl App {
         self.last_click = None;
     }
 
-    fn click_count(&mut self, col: u16, row: u16) -> u8 {
+    pub(crate) fn click_count(&mut self, col: u16, row: u16) -> u8 {
         let now = Instant::now();
         let n = match self.last_click {
             Some((t, c, r, n)) if c == col && r == row && now.duration_since(t) < MULTI_CLICK => {
@@ -1934,6 +1946,9 @@ impl App {
                     h.scroll_by(n);
                 }
             }
+            HitTarget::EditorBody { pane } if self.content_in(pane) == Some(TabContent::Git) => {
+                self.git_wheel(pane, col, row, n);
+            }
             HitTarget::EditorBody { pane } if self.session_in(pane).is_some() => {
                 self.terminal_wheel(pane, col, row, delta < 0);
             }
@@ -2091,6 +2106,7 @@ impl App {
         self.prepare_previews(&bodies);
         self.prepare_panel();
         self.prepare_terminals();
+        self.prepare_git();
         self.prepare_bars();
         self.prepare_hover(area);
         self.prepare_completion(area);

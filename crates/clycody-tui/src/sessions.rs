@@ -21,6 +21,8 @@ const SCROLLBACK: usize = 5000;
 const WHEEL_LINES: isize = 3;
 /// Columns of a session's title on its tab.
 const TITLE_WIDTH: usize = 24;
+/// Screens narrower than this name the status-bar buttons by icon only.
+const FULL_LABELS: u16 = 110;
 /// First launcher row, below the heading.
 const LAUNCHER_TOP: u16 = 2;
 /// A pane smaller than this is not split to make room for a terminal (rows)
@@ -95,6 +97,8 @@ pub enum StatusItem {
     Terminal,
     /// Agents.
     Agents,
+    /// Git changes (shows the branch).
+    Git,
 }
 
 /// All sessions.
@@ -169,6 +173,7 @@ const KEPT: &[Action] = &[
     Action::TerminalNew,
     Action::AgentsToggle,
     Action::AgentNew,
+    Action::GitToggle,
     Action::TerminalCopy,
     Action::TerminalPaste,
     Action::PaletteCommands,
@@ -231,7 +236,7 @@ fn inside(r: Rect, col: u16, row: u16) -> bool {
 }
 
 /// `text` cut to `max` columns.
-fn shorten(text: &str, max: usize) -> String {
+pub(crate) fn shorten(text: &str, max: usize) -> String {
     if text.width() <= max {
         return text.to_string();
     }
@@ -283,7 +288,7 @@ impl App {
         self.focus == Focus::Editor && self.shown_session().is_some()
     }
 
-    fn body_of(&self, pane: PaneId) -> Rect {
+    pub(crate) fn body_of(&self, pane: PaneId) -> Rect {
         self.frame.pane(pane).map_or_else(Rect::default, |p| p.body)
     }
 
@@ -292,6 +297,7 @@ impl App {
         Some(match content {
             TabContent::Document(_) | TabContent::Preview(_) => return None,
             TabContent::Agents => "✦ Agents".into(),
+            TabContent::Git => "± Git".into(),
             TabContent::Session(n) => {
                 let s = self.session(TermId(n))?;
                 let icon = match (&s.exited, &s.kind) {
@@ -357,15 +363,14 @@ impl App {
     }
 
     /// Notes the tab [`leave_tool`](Self::leave_tool) goes back to.
-    fn remember_tab(&mut self) {
-        let tool = |c| matches!(c, TabContent::Session(_) | TabContent::Agents);
-        if let Some(t) = self.ws.active_tab().filter(|t| !tool(t.content)) {
+    pub(crate) fn remember_tab(&mut self) {
+        if let Some(t) = self.ws.active_tab().filter(|t| t.content.doc().is_some()) {
             self.terms.back = Some((self.ws.focused(), t.id));
         }
     }
 
     /// Back to the tab used before the terminal or agent, or any document.
-    fn leave_tool(&mut self) {
+    pub(crate) fn leave_tool(&mut self) {
         let back = self.terms.back.take();
         if back.is_some_and(|(pane, tab)| self.ws.activate(pane, tab)) {
             return;
@@ -670,7 +675,7 @@ impl App {
 
     // ----- mouse ----------------------------------------------------------
 
-    /// A press in the body of a session or launcher tab. Returns whether a
+    /// A press in the body of a tab without a document. Returns whether a
     /// drag may follow.
     pub(crate) fn tool_click(
         &mut self,
@@ -681,6 +686,12 @@ impl App {
     ) -> bool {
         self.ws.focus(pane);
         self.focus = Focus::Editor;
+        if self.content_in(pane) == Some(TabContent::Git) {
+            if button == MouseButton::Left {
+                self.git_click(pane, col, row);
+            }
+            return false;
+        }
         let a = self.body_of(pane);
         let Some(s) = self.session_in(pane) else {
             let entries = 0..agent_entries().len();
@@ -834,18 +845,26 @@ impl App {
                 String::new()
             }
         };
-        let agents_label = if agents > 0 {
-            format!(" ✦ Agents {agents} ")
+        // Names give way to the message and position on a narrow screen.
+        let wide = self.frame.status.w >= FULL_LABELS;
+        let (terminal, agent) = if wide {
+            ("⌨ Terminal", "✦ Agents")
         } else {
-            " ✦ Agents ".into()
+            ("⌨", "✦")
+        };
+        let agents_label = if agents > 0 {
+            format!(" {agent} {agents} ")
+        } else {
+            format!(" {agent} ")
         };
         vec![
             (StatusItem::Problems, format!(" ✖ {e} ⚠ {w} ")),
             (
                 StatusItem::Terminal,
-                format!(" ⌨ Terminal{} ", count(shells)),
+                format!(" {terminal}{} ", count(shells)),
             ),
             (StatusItem::Agents, agents_label),
+            (StatusItem::Git, self.git_label()),
         ]
     }
 
@@ -859,6 +878,7 @@ impl App {
             StatusItem::Problems => self.ws.bottom.open && self.panel.active == Panel::Problems,
             StatusItem::Terminal => shown(App::is_shell),
             StatusItem::Agents => shown(App::is_agent),
+            StatusItem::Git => shown(|_, c| c == TabContent::Git),
         }
     }
 
@@ -891,6 +911,7 @@ impl App {
             StatusItem::Problems => self.show_panel(Panel::Problems),
             StatusItem::Terminal => self.toggle_terminal(),
             StatusItem::Agents => self.toggle_agents(),
+            StatusItem::Git => self.toggle_git(),
         }
         true
     }

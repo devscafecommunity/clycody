@@ -51,6 +51,14 @@ pub const TOKENS: &[(&str, &str)] = &[
     ),
     ("explorer.directory", "Folders in the explorer"),
     ("match", "Characters matched by a search"),
+    // Git
+    ("git.added", "Added files and lines"),
+    ("git.modified", "Modified and renamed files"),
+    (
+        "git.deleted",
+        "Deleted files and lines, and merge conflicts",
+    ),
+    ("git.hunk", "Headings of the parts of a diff"),
     // Status bar
     ("statusBar", "Status bar"),
     ("statusBar.warning", "Warnings in the status bar"),
