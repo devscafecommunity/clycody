@@ -39,6 +39,7 @@ Also planned for Phase 2:
 - [x] Go to definition / references, hover, go back (`Alt+-`)
 - [x] Completion: popup while typing or with `Ctrl+Space`, fuzzy filtering, server trigger characters, auto-imports (`additionalTextEdits`), `editor.auto_complete`
 - [x] Indentation guides, brackets coloured by depth, the pair at the cursor, brackets without a pair marked, indentation detected per file (`clycody-core/src/bracket.rs`, `indent.rs`, `clycody-tui/src/structure.rs`)
+- [x] Brackets, quotes and tags close while typing; Enter and closing brackets indent (`clycody-core/src/pairs.rs`, `clycody-tui/src/autoclose.rs`)
 - [x] Folding: syntax tree (indentation fallback), gutter markers, `Alt+Z`, fold/unfold all, `editor.fold_mode`
 - [x] Config layering + hot reload, keymap overrides
 - [x] Settings window: every setting and shortcut, searchable, edited in place with keys or mouse, saved to the TOML files keeping comments (`clycody-config/src/registry.rs`, `clycody-tui/src/settings_ui.rs`)
@@ -78,7 +79,8 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 
 | Area | Today | Fix |
 |---|---|---|
-| Brackets | found again in the whole file on each key: up to 55 ms at 13,000 lines; of several unclosed ones the outermost is marked; C code with `#if` alternatives can show a wrong mark; no colours without a grammar | update only around the edit; prefer the one whose indentation does not fit |
+| Brackets | files over 2,000 lines are searched again only after a pause in typing, so a new bracket gets its colour 0.3 s later; of several unclosed ones the outermost is marked; C code with `#if` alternatives can show a wrong mark; no colours without a grammar | update only around the edit; prefer the one whose indentation does not fit |
+| Closing tags | no JSX fragments (`<>`); renaming a tag does not rename its other half; Enter goes deeper after brackets, tags and Python or YAML `:`, not after `then`, `do` or `def` | linked editing; indentation queries |
 | Undo/redo + tree-sitter | full re-parse after undo/redo (79 ms on a 9k-line file) | expose undo/redo edits from `DocumentBuffer` and feed them to `Syntax::edit` |
 | Parsing broken code | with a syntax error above thousands of small top-level items, tree-sitter needs 0.1 to 0.2 s per 1000 lines on each key, on the UI thread (valid code: under 10 ms) | parse on a worker with a time limit, keep the old tree meanwhile |
 | Sliders | none for terminals or the settings window; positions count folded lines; the minimap needs a font with braille | expose the scrollback length; map through folds |

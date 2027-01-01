@@ -55,6 +55,8 @@ pub struct EditorSettings {
     pub indent_guides: bool,
     /// Brackets coloured by depth.
     pub bracket_colors: bool,
+    /// Close brackets, quotes and tags while typing.
+    pub auto_close: bool,
 }
 
 /// Source of fold regions (`editor.fold_mode`).
@@ -83,6 +85,7 @@ impl Default for EditorSettings {
             detect_indent: true,
             indent_guides: true,
             bracket_colors: true,
+            auto_close: true,
         }
     }
 }

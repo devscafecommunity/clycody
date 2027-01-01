@@ -5,6 +5,8 @@
 pub struct Bracket {
     /// Char index.
     pub pos: usize,
+    /// It is the opening one.
+    pub opens: bool,
     /// How many pairs are around it.
     pub depth: usize,
     /// The other one of the pair; `None` if it was never closed or opened.
@@ -34,6 +36,7 @@ impl Brackets {
         for (pos, c) in found {
             let mut new = Bracket {
                 pos,
+                opens: closer(c).is_some(),
                 depth: open.len(),
                 partner: None,
             };
@@ -52,6 +55,25 @@ impl Brackets {
         Self(all)
     }
 
+    /// Follows an edit that replaced `old` with `new` chars, until they are
+    /// paired again: those after it move, those in it are gone.
+    pub fn shift(&mut self, old: std::ops::Range<usize>, new: usize) {
+        let moved = |pos: usize| match pos {
+            p if p < old.start => Some(p),
+            p if p >= old.end => Some(p - old.len() + new),
+            _ => None,
+        };
+        self.0.retain_mut(|b| {
+            let Some(pos) = moved(b.pos) else {
+                return false;
+            };
+            b.pos = pos;
+            // One that lost its partner is not marked before it is certain.
+            b.partner = b.partner.map(|p| moved(p).unwrap_or(pos));
+            true
+        });
+    }
+
     /// Brackets in `chars`.
     pub fn within(&self, chars: std::ops::Range<usize>) -> &[Bracket] {
         let first = self.0.partition_point(|b| b.pos < chars.start);
@@ -68,6 +90,13 @@ impl Brackets {
     /// The bracket a cursor at `pos` is on, else the one just before it.
     pub fn beside(&self, pos: usize) -> Option<Bracket> {
         self.at(pos).or_else(|| self.at(pos.checked_sub(1)?))
+    }
+
+    /// The last one opened before `pos` and not closed before it.
+    pub fn open_at(&self, pos: usize) -> Option<Bracket> {
+        let before = &self.0[..self.0.partition_point(|b| b.pos < pos)];
+        let open = |b: &&Bracket| b.opens && b.partner.is_none_or(|p| p >= pos);
+        before.iter().rev().find(open).copied()
     }
 
     /// The one that opens the innermost pair around `pos`.
@@ -110,6 +139,20 @@ mod tests {
     }
 
     #[test]
+    fn follow_an_edit() {
+        let mut b = pair("(a) [b]");
+        b.shift(1..2, 3);
+        let all: Vec<_> = b.within(0..99).iter().map(|b| (b.pos, b.partner)).collect();
+        assert_eq!(
+            all,
+            [(0, Some(4)), (4, Some(0)), (6, Some(8)), (8, Some(6))]
+        );
+        b.shift(8..9, 0);
+        assert_eq!(b.within(0..99).len(), 3);
+        assert_eq!(b.at(6).unwrap().partner, Some(6));
+    }
+
+    #[test]
     fn beside_and_around_a_cursor() {
         let b = pair("(a (b) c)");
         assert_eq!(b.beside(3).unwrap().pos, 3);
@@ -118,5 +161,8 @@ mod tests {
         assert_eq!(b.around(4).unwrap().pos, 3);
         assert_eq!(b.around(7).unwrap().pos, 0);
         assert!(b.around(0).is_none() && b.around(9).is_none());
+        let b = pair("( [ ] { ");
+        assert_eq!(b.open_at(6).unwrap().pos, 0);
+        assert_eq!(b.open_at(8).unwrap().pos, 6, "closed or not");
     }
 }

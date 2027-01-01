@@ -112,3 +112,23 @@ fn tab_indents_like_the_file() {
         assert_eq!(active_text(&a), format!("{want}{text}"), "{name}");
     }
 }
+
+#[test]
+fn long_files_wait_for_a_pause() {
+    let text = "fn f() {}\n".repeat(2_500);
+    let mut a = open("br-long", "a.rs", &text);
+    let level = theme::bracket(0, true).fg.unwrap();
+    key(&mut a, "enter");
+    key(&mut a, "[");
+    let (_, _, doc) = a.active_editor().unwrap();
+    let at = |a: &App, pos| a.structure[&doc].brackets.at(pos);
+    assert!(at(&a, 1).is_none(), "not looked at yet");
+    assert_eq!(at(&a, 6).unwrap().partner, Some(7), "moved along");
+    assert_eq!(color(&mut a, "{", 0), level);
+    assert!(a.next_deadline().is_some());
+    std::thread::sleep(std::time::Duration::from_millis(320));
+    assert!(a.tick(std::time::Instant::now()));
+    a.prepare(Rect::new(0, 0, W, H));
+    assert!(at(&a, 1).is_some());
+    assert!(a.structure_deadline().is_none());
+}
