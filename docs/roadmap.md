@@ -78,7 +78,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 
 | Area | Today | Fix |
 |---|---|---|
-| Brackets | found again in the whole file on each key: up to 55 ms at 13,000 lines; of several unclosed ones the outermost is marked; C code with `#if` alternatives can show a wrong mark; no colours without a grammar | update only around the edit; prefer the one whose indentation does not fit |
+| Brackets | files over 2,000 lines are searched again only after a pause in typing, so a new bracket gets its colour 0.3 s later; of several unclosed ones the outermost is marked; C code with `#if` alternatives can show a wrong mark; no colours without a grammar | update only around the edit; prefer the one whose indentation does not fit |
 | Undo/redo + tree-sitter | full re-parse after undo/redo (79 ms on a 9k-line file) | expose undo/redo edits from `DocumentBuffer` and feed them to `Syntax::edit` |
 | Parsing broken code | with a syntax error above thousands of small top-level items, tree-sitter needs 0.1 to 0.2 s per 1000 lines on each key, on the UI thread (valid code: under 10 ms) | parse on a worker with a time limit, keep the old tree meanwhile |
 | Sliders | none for terminals or the settings window; positions count folded lines; the minimap needs a font with braille | expose the scrollback length; map through folds |
