@@ -25,6 +25,7 @@ use crate::arrange::{Border, HIGHLIGHT_TTL, TabDrag};
 use crate::bars::{BarDrag, Bars};
 use crate::clipboard;
 use crate::completion::Completion;
+use crate::docker_ui::{DockerRequest, DockerState};
 use crate::editor::{self, EditorConfig, EditorKey, View};
 use crate::explorer::Explorer;
 use crate::find::Find;
@@ -254,6 +255,10 @@ pub struct App {
     pub git: GitState,
     /// Tunnels tab.
     pub tunnels: TunnelState,
+    /// Docker tab.
+    pub docker: DockerState,
+    /// Docker work for the UI loop.
+    pub docker_out: Vec<DockerRequest>,
     /// Diagnostics per document, sorted by position.
     pub diagnostics: HashMap<DocId, Vec<Diag>>,
     /// Running servers and linters by id: name, and progress text if busy.
@@ -360,6 +365,8 @@ impl App {
             git_out: Vec::new(),
             git: GitState::default(),
             tunnels: TunnelState::default(),
+            docker: DockerState::default(),
+            docker_out: Vec::new(),
             diagnostics: HashMap::new(),
             lsp_servers: BTreeMap::new(),
             problem_selected: 0,
@@ -545,6 +552,7 @@ impl App {
         if due.iter().flatten().any(|t| *t <= now) {
             return true;
         }
+        self.docker_tick(now);
         if self.format_tick(now) || self.search_tick(now) || self.check_theme_file(now) {
             return true;
         }
@@ -1171,6 +1179,7 @@ impl App {
             Action::AgentNew => self.new_agent(),
             Action::GitToggle => self.toggle_git(),
             Action::TunnelsToggle => self.toggle_tunnels(),
+            Action::DockerToggle => self.toggle_docker(),
             Action::GitCommit => self.ask_commit(),
             Action::TerminalCopy => self.terminal_copy(),
             Action::TerminalPaste => self.terminal_paste(),
@@ -1310,6 +1319,7 @@ impl App {
             self.structure_deadline(),
             self.search_deadline(),
             self.format_deadline(),
+            self.docker_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -1778,6 +1788,7 @@ impl App {
             Some(TabContent::Agents) => return self.launcher_key(key),
             Some(TabContent::Git) => return self.git_key(key),
             Some(TabContent::Tunnels) => return self.tunnels_key(key),
+            Some(TabContent::Docker) => return self.docker_key(key),
             _ => {}
         }
         if key.chord.key == Key::Esc && self.active_preview().is_none() {
@@ -2139,6 +2150,9 @@ impl App {
             HitTarget::EditorBody { pane } if self.content_in(pane) == Some(TabContent::Git) => {
                 self.git_wheel(pane, col, row, n);
             }
+            HitTarget::EditorBody { pane } if self.content_in(pane) == Some(TabContent::Docker) => {
+                self.docker.pos.wheel(n);
+            }
             HitTarget::EditorBody { pane }
                 if self.content_in(pane) == Some(TabContent::Tunnels) =>
             {
@@ -2303,6 +2317,7 @@ impl App {
         self.prepare_git();
         self.prepare_search();
         self.prepare_tunnels();
+        self.prepare_docker();
         self.prepare_bars();
         self.prepare_hover(area);
         self.prepare_completion(area);

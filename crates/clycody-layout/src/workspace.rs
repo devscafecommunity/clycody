@@ -33,6 +33,8 @@ pub enum TabContent {
     Search,
     /// Servers and tunnels.
     Tunnels,
+    /// Docker containers, images and volumes.
+    Docker,
 }
 
 impl TabContent {
@@ -40,7 +42,12 @@ impl TabContent {
     pub fn doc(self) -> Option<DocId> {
         match self {
             Self::Document(d) | Self::Preview(d) => Some(d),
-            Self::Session(_) | Self::Agents | Self::Git | Self::Search | Self::Tunnels => None,
+            Self::Session(_)
+            | Self::Agents
+            | Self::Git
+            | Self::Search
+            | Self::Tunnels
+            | Self::Docker => None,
         }
     }
 }

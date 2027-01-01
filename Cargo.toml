@@ -9,6 +9,7 @@ members = [
     "crates/clycody-agent",
     "crates/clycody-term",
     "crates/clycody-git",
+    "crates/clycody-docker",
     "crates/clycody-ssh",
     "crates/clycody-theme",
     "crates/clycody-tui",
@@ -33,6 +34,7 @@ clycody-config = { path = "crates/clycody-config" }
 clycody-agent = { path = "crates/clycody-agent" }
 clycody-term = { path = "crates/clycody-term" }
 clycody-git = { path = "crates/clycody-git" }
+clycody-docker = { path = "crates/clycody-docker" }
 clycody-ssh = { path = "crates/clycody-ssh" }
 clycody-theme = { path = "crates/clycody-theme" }
 clycody-tui = { path = "crates/clycody-tui" }

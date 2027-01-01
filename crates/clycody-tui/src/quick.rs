@@ -31,6 +31,7 @@ pub const QUICK: &[Quick] = &[
     quick("terminal", "New terminal", Action::TerminalNew),
     quick("agents", "Agents", Action::AgentsFocus),
     quick("tunnels", "Servers and tunnels", Action::TunnelsToggle),
+    quick("docker", "Docker", Action::DockerToggle),
 ];
 
 /// Columns of the bar, with the line beside it.

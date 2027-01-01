@@ -27,6 +27,7 @@ clycody-cli ──► clycody-tui ──► clycody-layout ──► clycody-cor
 | `clycody-config` | TOML schema, layer merge, validation, change detection | tui, agent |
 | `clycody-agent` | Driver trait, redaction, `ContextManifest`, approval & sandbox | tui cell/ANSI types |
 | `clycody-ssh` | Reads the SSH configuration and builds `ssh` command lines; starts nothing | tui, ratatui, crossterm |
+| `clycody-docker` | Runs the `docker` program and reads its output (blocking; called from threads of their own) | tui, ratatui, crossterm |
 | `clycody-git` | Runs the `git` program and reads its output (blocking; called from a worker thread) | tui, ratatui, crossterm |
 | `clycody-term` | PTY processes (own threads, events through a callback), terminal emulator, key/paste/mouse encoding | tui, ratatui, crossterm |
 | `clycody-tui` | Terminal reader, `AppEvent`/`IoCommand` channels, rendering, diff review UI | LSP wire types, raw shell exec |

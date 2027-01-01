@@ -16,6 +16,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 use crate::app::{App, IndexRequest};
+use crate::docker_ui::{self, DockerEvent, DockerRequest};
 use crate::format::{self, FormatError, FormatJob};
 use crate::input::{InputEvent, MouseKind, translate};
 use crate::search::{self, SearchBatch, SearchRequest};
@@ -34,6 +35,8 @@ pub enum AppEvent {
     Lsp(LspEvent),
     /// Workspace search results.
     Search(SearchBatch),
+    /// Docker answered.
+    Docker(DockerEvent),
     /// A formatter finished.
     Format(FormatJob, Result<String, FormatError>),
     /// The config files changed.
@@ -99,6 +102,14 @@ fn spawn_indexer(tx: Sender<AppEvent>, root: std::path::PathBuf, req: IndexReque
 }
 
 /// Runs a workspace search; starting another one cancels it.
+fn spawn_docker(tx: Sender<AppEvent>, req: DockerRequest) {
+    let _ = thread::Builder::new()
+        .name("clycody-docker".into())
+        .spawn(move || {
+            let _ = tx.send(AppEvent::Docker(docker_ui::run(req)));
+        });
+}
+
 fn spawn_format(tx: Sender<AppEvent>, job: FormatJob) {
     let _ = thread::Builder::new()
         .name("clycody-format".into())
@@ -173,6 +184,7 @@ fn apply(app: &mut App, ev: AppEvent, pending_drag: &mut Option<InputEvent>) {
         }
         AppEvent::ConfigReloaded(loaded) => app.reload_config(*loaded),
         AppEvent::Git(ev) => app.git_event(ev),
+        AppEvent::Docker(ev) => app.docker_event(ev),
         AppEvent::Term(ev) => app.term_event(ev),
         AppEvent::InputClosed => app.should_quit = true,
     }
@@ -256,6 +268,9 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
         }
         if let Some(req) = app.index_out.take() {
             spawn_indexer(tx.clone(), app.root.clone(), req);
+        }
+        for req in app.docker_out.drain(..) {
+            spawn_docker(tx.clone(), req);
         }
         if let Some(job) = app.format_out.take() {
             spawn_format(tx.clone(), job);

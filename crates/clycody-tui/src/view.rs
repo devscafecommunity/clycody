@@ -508,6 +508,7 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         TabContent::Git => return draw_git(buf, app, pl),
         TabContent::Search => return draw_search(buf, app, pl),
         TabContent::Tunnels => return draw_tunnels(buf, app, pl),
+        TabContent::Docker => return draw_docker(buf, app, pl),
     }
     let Some(doc) = app.doc_of(tab.id) else {
         return;
@@ -1356,6 +1357,95 @@ fn draw_tunnels(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             "Enter connect or disconnect · T terminal · N new tunnel · X forget"
         }
         _ => "Enter terminal · N new tunnel · A add server · X forget",
+    };
+    put(
+        buf,
+        l.hint.x + 1,
+        l.hint.y,
+        l.hint.right(),
+        keys,
+        theme::dim(),
+    );
+}
+
+fn draw_docker(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
+    use crate::docker_ui::{BUTTONS, Row};
+    let (d, l) = (&app.docker, list::layout(pl.body));
+    let buttons = list::buttons(l.top, &BUTTONS);
+    let max = buttons.first().map_or(l.top.right(), |b| b.1.x);
+    put(buf, l.top.x + 1, l.top.y, max, "▣ Docker", theme::header());
+    for (_, r, label) in buttons {
+        put(buf, r.x, r.y, r.right(), label, theme::tab_active());
+    }
+    let (x, right) = (l.list.x + 1, l.list.right());
+    let message = match &d.error {
+        Some(e) => Some(e.as_str()),
+        None if !d.loaded => Some("Asking Docker…"),
+        None => None,
+    };
+    if let Some(text) = message {
+        put(buf, x, l.list.y, right, text, theme::dim());
+        return;
+    }
+    // Names in one column, as wide as needed but not more than half.
+    let names = d.all.containers.iter().map(|c| c.name.width());
+    let column = names.max().unwrap_or(0).min(l.list.w as usize / 2) as u16;
+    let focused = app.tab_has_keys(TabContent::Docker) && app.palette.is_none();
+    for (y, i) in (l.list.y..l.list.bottom()).zip(d.pos.scroll..d.rows.len()) {
+        let selected = i == d.pos.selected && !matches!(d.rows[i], Row::Title(..));
+        let base = match selected {
+            true => theme::list_selected(focused),
+            false => theme::text(),
+        };
+        fill(buf, Rect::new(l.list.x, y, l.list.w, 1), " ", base);
+        let on = |style: Style| style.patch(bg_of(base));
+        let dim = on(theme::dim());
+        match &d.rows[i] {
+            Row::Title(title, n) => {
+                let text = format!("{title} {n}");
+                put(buf, x, y, right, &text, theme::header());
+            }
+            Row::Project(name) => {
+                put(
+                    buf,
+                    x + 1,
+                    y,
+                    right,
+                    name,
+                    base.add_modifier(Modifier::BOLD),
+                );
+            }
+            Row::Container(n) => {
+                let c = &d.all.containers[*n];
+                let (mark, style) = match c.running {
+                    true => ("●", theme::link_up()),
+                    false => ("○", theme::dim()),
+                };
+                let x = x + if c.project.is_empty() { 1 } else { 3 };
+                put(buf, x, y, right, mark, on(style));
+                let end = x + 2 + column;
+                put(buf, x + 2, y, end.min(right), &c.name, base);
+                let busy = d.busy.get(&c.id).map(|v| v.doing());
+                let (status, style) = match busy {
+                    Some(doing) => (doing, on(theme::matched())),
+                    None => (c.status.as_str(), dim),
+                };
+                let x = put(buf, end + 2, y, right, status, style);
+                let x = put(buf, x + 2, y, right, &c.ports, base);
+                put(buf, x + 2, y, right, &c.image, dim);
+            }
+            Row::Image(n) => {
+                let image = &d.all.images[*n];
+                let x = put(buf, x + 3, y, right, &image.name, base);
+                put(buf, x + 2, y, right, &image.size, dim);
+            }
+            Row::Volume(n) => drop(put(buf, x + 3, y, right, &d.all.volumes[*n], base)),
+        }
+    }
+    let keys = match d.rows.get(d.pos.selected) {
+        Some(Row::Image(_) | Row::Volume(_)) => "X remove · U compose up",
+        Some(Row::Project(_)) => "S start or stop all · R restart all · U compose up",
+        _ => "Enter log · S start or stop · R restart · T shell · X remove · U compose up",
     };
     put(
         buf,

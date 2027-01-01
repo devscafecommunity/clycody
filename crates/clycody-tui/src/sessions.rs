@@ -72,6 +72,8 @@ pub enum SessionKind {
     Agent(String),
     /// A shell on this server.
     Remote(String),
+    /// The log of a container, or a shell in it.
+    Docker,
     /// A tunnel. It has a tab only while it asks for something.
     Tunnel(Saved),
 }
@@ -79,7 +81,7 @@ pub enum SessionKind {
 impl SessionKind {
     /// A terminal to work in, here or on a server.
     fn is_shell(&self) -> bool {
-        matches!(self, Self::Shell | Self::Remote(_))
+        matches!(self, Self::Shell | Self::Remote(_) | Self::Docker)
     }
 
     fn is_agent(&self) -> bool {
@@ -197,6 +199,7 @@ const KEPT: &[Action] = &[
     Action::AgentNew,
     Action::GitToggle,
     Action::TunnelsToggle,
+    Action::DockerToggle,
     Action::TerminalCopy,
     Action::TerminalPaste,
     Action::PaletteCommands,
@@ -330,12 +333,14 @@ impl App {
             TabContent::Git => "± Git".into(),
             TabContent::Search => "⌕ Search".into(),
             TabContent::Tunnels => "⇄ Tunnels".into(),
+            TabContent::Docker => "▣ Docker".into(),
             TabContent::Session(n) => {
                 let s = self.session(TermId(n))?;
                 let icon = match (&s.exited, &s.kind) {
                     (Some(_), _) => "◌",
                     (None, SessionKind::Shell) => "⌨",
                     (None, SessionKind::Agent(_)) => "✦",
+                    (None, SessionKind::Docker) => "▣",
                     (None, SessionKind::Remote(_) | SessionKind::Tunnel(_)) => "⇄",
                 };
                 format!("{icon} {}", shorten(&s.label, TITLE_WIDTH))
@@ -744,6 +749,7 @@ impl App {
             Some(TabContent::Git) => Some(App::git_click),
             Some(TabContent::Search) => Some(App::search_click),
             Some(TabContent::Tunnels) => Some(App::tunnels_click),
+            Some(TabContent::Docker) => Some(App::docker_click),
             _ => None,
         };
         if let Some(click) = click {
