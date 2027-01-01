@@ -198,3 +198,85 @@ fn matches_are_marked_on_the_scrollbar() {
         .collect();
     assert_eq!(marked, [b.rect.h / 2]);
 }
+
+fn wheel(a: &mut App, kind: MouseKind, at: (u16, u16), mods: Mods) {
+    a.handle(InputEvent::Mouse(MouseInput {
+        kind,
+        col: at.0,
+        row: at.1,
+        mods,
+    }));
+    a.prepare(Rect::new(0, 0, W, H));
+}
+
+#[test]
+fn wide_tables_and_code_scroll_sideways_in_previews() {
+    let cells = "abcdefghij ".repeat(12);
+    let long = format!("{}LAST", "-".repeat(150));
+    let text = format!("words\n\n| A | B |\n|---|---|\n| 1 | {cells}END |\n\n```\n{long}\n```\n");
+    let mut a = editing("bars-md-wide", "t.md", &text, W);
+    a.run(clycody_layout::Action::MarkdownPreview);
+    a.prepare(Rect::new(0, 0, W, H));
+    let sideways = |s: Scrolls| matches!(s, Scrolls::PreviewColumns(..));
+    let b = bar(&a, false, sideways).unwrap();
+    let body = a.frame.panes[0].body;
+    assert_eq!((b.rect.y, b.rect.w), (body.bottom(), body.w));
+    let tab = a.ws.active_tab().unwrap().id;
+    assert!(!screen(&mut a).concat().contains("LAST"));
+
+    // Drag to the end, and back with the keys.
+    mouse(&mut a, PRESS, b.rect.x, b.rect.y, W);
+    mouse(&mut a, DRAG, b.rect.right() + 9, b.rect.y, W);
+    mouse(&mut a, RELEASE, b.rect.right() + 9, b.rect.y, W);
+    assert_eq!(a.previews[&tab].col, b.max);
+    assert!(screen(&mut a).concat().contains("LAST"));
+    key(&mut a, "right");
+    assert_eq!(a.previews[&tab].col, b.max, "not past the end");
+    key(&mut a, "left");
+    assert_eq!(a.previews[&tab].col, b.max - 4);
+
+    // What is selected is what is under the pointer.
+    key(&mut a, "right");
+    let rows = screen(&mut a);
+    let row = rows.iter().position(|r| r.contains("LAST")).unwrap();
+    let at = rows[row].find("LAST").unwrap();
+    let col = rows[row][..at].chars().count() as u16;
+    for _ in 0..2 {
+        mouse(&mut a, PRESS, col + 1, row as u16, W);
+        mouse(&mut a, RELEASE, col + 1, row as u16, W);
+    }
+    assert_eq!(a.preview_selection(tab).as_deref(), Some("LAST"));
+
+    // The wheel, tilted or with Shift.
+    let at = (body.x + 3, body.y + 3);
+    let before = a.previews[&tab].col;
+    wheel(&mut a, MouseKind::ScrollLeft, at, Mods::NONE);
+    let tilted = a.previews[&tab].col;
+    assert!(tilted < before);
+    let shift = Mods {
+        shift: true,
+        ..Mods::NONE
+    };
+    wheel(&mut a, MouseKind::ScrollUp, at, shift);
+    assert!(a.previews[&tab].col < tilted);
+}
+
+#[test]
+fn previews_that_fit_have_no_horizontal_bar() {
+    let mut a = editing("bars-md-fit", "t.md", &"many words ".repeat(60), W);
+    a.run(clycody_layout::Action::MarkdownPreview);
+    a.prepare(Rect::new(0, 0, W, H));
+    assert!(bar(&a, false, |s| s.sideways()).is_none());
+}
+
+#[test]
+fn shift_and_the_wheel_scroll_editors_sideways() {
+    let mut a = editing("bars-shift", "t.txt", &"x".repeat(400), W);
+    let body = a.frame.panes[0].body;
+    let shift = Mods {
+        shift: true,
+        ..Mods::NONE
+    };
+    wheel(&mut a, MouseKind::ScrollDown, (body.x + 9, body.y), shift);
+    assert!(scroll(&a).1 > 0);
+}
