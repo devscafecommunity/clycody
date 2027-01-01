@@ -30,6 +30,7 @@ are optional, never required.
 | Global | `Alt+A` / `Alt+Shift+A` | `agents.toggle` / `agents.new` |
 | Global | `Alt+U` | `tunnels.toggle` |
 | Global | `Alt+S` | `databases.toggle` |
+| Global | `F5` | `databases.run` (also `Ctrl+Enter` in the SQL editor) |
 | Global | `Alt+D` | `docker.toggle` |
 | Global | `Alt+G` | `git.toggle` (`git.commit` has no default key) |
 | Split/Tab | `Ctrl+W` / `Alt+Shift+W` | `tab.close_or_pane` (prompts if dirty) |

@@ -27,7 +27,7 @@ fn quotes(lang: Option<Lang>) -> (&'static str, &'static str) {
 
 impl App {
     fn lang_of(&self, doc: DocId) -> Option<Lang> {
-        self.docs.get(&doc)?.path().and_then(Lang::from_path)
+        self.lang(doc)
     }
 
     /// Tags are closed at char `pos` of `doc`.

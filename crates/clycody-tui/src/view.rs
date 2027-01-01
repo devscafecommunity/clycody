@@ -511,18 +511,23 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         TabContent::Docker => return draw_docker(buf, app, pl),
         TabContent::Databases => return draw_databases(buf, app, pl),
     }
-    let Some(doc) = app.doc_of(tab.id) else {
+    draw_text(buf, app, tab.id, body, pl.focused);
+}
+
+/// The document edited in `tab`, in `body`.
+fn draw_text(buf: &mut Buffer, app: &App, tab: clycody_layout::TabId, body: Rect, focused: bool) {
+    let Some(doc) = app.doc_of(tab) else {
         return;
     };
-    let (Some(text), Some(view)) = (app.docs.get(&doc), app.views.get(&tab.id)) else {
+    let (Some(text), Some(view)) = (app.docs.get(&doc), app.views.get(&tab)) else {
         return;
     };
     let gutter = editor::gutter_width(text.len_lines());
     let cursor_line = text.char_to_line(view.sel.head);
-    let folds = app.folds(tab.id);
+    let folds = app.folds(tab);
     let lines = visible_lines(
         app,
-        tab.id,
+        tab,
         view.scroll_line,
         body.h as usize,
         text.len_lines(),
@@ -554,7 +559,7 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     let chars = shown.clone().unwrap_or_default();
     let pair = app.bracket_pair(doc, view.sel);
     let found = match shown {
-        Some(chars) if pl.focused && app.find.open => app.find.visible(chars),
+        Some(chars) if focused && app.find.open => app.find.visible(chars),
         _ => &[],
     };
     let hl = Highlights {
@@ -562,11 +567,11 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         diags,
         found,
         brackets: app.colored_brackets(doc, chars),
-        pair: pair.filter(|_| pl.focused),
+        pair: pair.filter(|_| focused),
     };
     let guides = app.guides(doc);
     let visible = lines.first().zip(lines.last());
-    let active = guides.zip(visible).filter(|_| pl.focused);
+    let active = guides.zip(visible).filter(|_| focused);
     let active = active.and_then(|(g, (a, b))| g.active(cursor_line, *a..*b + 1));
     for (row, &line) in lines.iter().enumerate() {
         let y = body.y + row as u16;
@@ -1459,7 +1464,7 @@ fn draw_docker(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
 }
 
 fn draw_databases(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
-    use crate::db_ui::{BUTTONS, Link, Row, Source};
+    use crate::db_ui::{Area, BUTTONS, Link, Row, Source};
     let (d, l) = (&app.db, app.db.layout(pl.body));
     let buttons = list::buttons(l.top, &BUTTONS);
     let max = buttons.first().map_or(l.top.right(), |b| b.1.x);
@@ -1480,7 +1485,7 @@ fn draw_databases(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     for (y, i) in (l.list.y..l.list.bottom()).zip(d.pos.scroll..d.rows.len()) {
         let selected = i == d.pos.selected;
         let base = match selected {
-            true => theme::list_selected(keys && !d.in_rows),
+            true => theme::list_selected(keys && d.area == Area::List),
             false => theme::text(),
         };
         fill(buf, Rect::new(l.list.x, y, l.list.w, 1), " ", base);
@@ -1544,7 +1549,8 @@ fn draw_databases(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
                 format!(" rows {}-{}{more} ", from + 1, from + g.rows.len())
             });
         let end = title.right().saturating_sub(count.width() as u16);
-        put(buf, title.x + 1, title.y, end, name, theme::header());
+        let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
+        put(buf, title.x + 1, title.y, end, &name, theme::header());
         put(buf, end, title.y, title.right(), &count, theme::dim());
         match &s.grid {
             None => drop(put(
@@ -1564,11 +1570,30 @@ fn draw_databases(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
                     put(buf, l.head.x + 1, y, l.head.right(), &line, error);
                 }
             }
-            Some(Ok(_)) => draw_sheet(buf, s, l.head, l.body, keys && d.in_rows),
+            Some(Ok(_)) => draw_sheet(buf, s, l.head, l.body, keys && d.area == Area::Rows),
         }
-        if d.in_rows {
+        if d.area == Area::Rows {
             hint = "Enter change value · N set to NULL · X delete row · R read again · Q query · Esc list";
         }
+    }
+    if let Some(tab) = app.ws.pane(pl.pane).and_then(|p| p.active_tab()) {
+        if !l.sql_head.is_empty() {
+            fill(buf, l.sql_head, "─", theme::border());
+            let title = format!(" SQL on {} ", d.sql_place().unwrap_or_default());
+            let head = l.sql_head;
+            put(
+                buf,
+                head.x + 1,
+                head.y,
+                head.right(),
+                &title,
+                theme::header(),
+            );
+            draw_text(buf, app, tab.id, l.sql, pl.focused && d.area == Area::Sql);
+        }
+    }
+    if d.area == Area::Sql {
+        hint = "Ctrl+Enter or F5 run the statement at the cursor, or the selection · Esc results";
     }
     put(
         buf,
@@ -2155,24 +2180,18 @@ pub fn cursor_position(app: &App) -> Option<(u16, u16)> {
         return (!field.is_empty()).then_some((field.x + col as u16, field.y));
     }
     let (pane, tab, doc) = app.active_editor()?;
-    let pl = app.frame.pane(pane)?;
+    let body = app.text_rect(pane);
     let (buf, view) = (app.docs.get(&doc)?, app.views.get(&tab)?);
     let (line, col) = buf.char_to_line_col(view.sel.head);
     let dcol = editor::display_col(&buf.line_text(line), col, app.cfg.tab_width);
     if line < view.scroll_line || dcol < view.scroll_col {
         return None;
     }
-    let x = pl.body.x as usize + editor::gutter_width(buf.len_lines()) as usize + dcol
-        - view.scroll_col;
-    let rows = visible_lines(
-        app,
-        tab,
-        view.scroll_line,
-        pl.body.h as usize,
-        buf.len_lines(),
-    );
-    let y = pl.body.y as usize + rows.iter().position(|l| *l == line)?;
-    (x < pl.body.right() as usize && y < pl.body.bottom() as usize).then_some((x as u16, y as u16))
+    let x =
+        body.x as usize + editor::gutter_width(buf.len_lines()) as usize + dcol - view.scroll_col;
+    let rows = visible_lines(app, tab, view.scroll_line, body.h as usize, buf.len_lines());
+    let y = body.y as usize + rows.iter().position(|l| *l == line)?;
+    (x < body.right() as usize && y < body.bottom() as usize).then_some((x as u16, y as u16))
 }
 
 fn truncate(s: &str, max: usize) -> String {

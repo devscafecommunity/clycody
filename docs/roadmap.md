@@ -58,6 +58,7 @@ Also planned for Phase 2:
 - [x] Databases tab: MySQL, MariaDB, PostgreSQL, SQLite; tables, rows, changing values, queries (`clycody-db`, `clycody-tui/src/db_ui.rs`)
 - [x] Reload the active tab (magic key, `L`): files from disk, programs from the start, lists again (`clycody-tui/src/reload.rs`)
 - [x] Auto save (`files.auto_save`): half a second after the last key, never over a file changed from outside (`clycody-tui/src/autosave.rs`)
+- [x] SQL editor in the Databases tab, and colours for `.sql` files (`clycody-tui/src/db_ui.rs`)
 - [ ] Open and edit the files of a server
 - [x] Magic key (`Ctrl+T`): move the active tab with the arrows, previewing where it lands; close, full screen, swap, resize (`clycody-tui/src/magic.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
@@ -97,7 +98,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Search | no replace across files; the first 5000 results only; files over 4 MB are skipped; results do not follow later edits until `Enter` searches again | replace preview |
 | Terminal | no find in the terminal; selection is lost when the program redraws past it; no shell setting (uses `$SHELL`); Windows untested | `terminal.shell` setting, search |
 | Tunnels | they end with the editor and do not reconnect by themselves; remote files only through a terminal; a question of `ssh` is recognised by its last line ending in `:` or `?`; `Include` takes `*` only in file names | reconnect; remote files over SFTP |
-| Databases | only on this machine or through a tunnel, as connections are not encrypted; queries on one line, not kept between sessions, and they cannot be stopped; in PostgreSQL, only the database in the address is listed, not the others of the server; no adding rows or changing tables except with SQL; no filter or sorting | run SQL from a `.sql` file; TLS |
+| Databases | only on this machine or through a tunnel, as connections are not encrypted; the SQL editor is one for all connections, its text is lost when clycody closes, and a running query cannot be stopped; columns are suggested only for the table on screen; in PostgreSQL, only the database in the address is listed, not the others of the server; no adding rows or changing tables except with SQL; no filter or sorting | run SQL from a `.sql` file; TLS |
 | Docker | no networks, no creating containers except through Compose, no memory and CPU figures | `docker stats` beside each container |
 | Git | no push, pull, branch switching, discarding or staging of single hunks (use a terminal tab); one-line commit messages; diffs are cut at 512 KB; a commit that needs a passphrase typed in the terminal fails | add them to `clycody-git`; prompts through the UI |
 | Markdown preview | re-renders the whole document on each change (fine for docs, slow for huge files); no images, math is shown as code, HTML as raw text; no Markdown highlighting in the editor (no grammar compiled in) | incremental rendering; a markdown tree-sitter grammar |

@@ -7,8 +7,8 @@ use clycody_layout::{Action, Rect, TabContent};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::app::App;
-use crate::app_tests::{H, W, app, key, screen, status, typ};
-use crate::db_ui::{Answer, DbEvent, DbRequest, Job, Link, Pool};
+use crate::app_tests::{H, W, app, click, key, screen, status, typ};
+use crate::db_ui::{Answer, Area, BUTTONS, DbEvent, DbRequest, Job, Link, Pool};
 
 /// The connections, and where their answers arrive.
 struct Threads {
@@ -154,12 +154,9 @@ fn queries_and_the_question_before_harm() {
     let (mut a, mut pool, _) = open("db-query");
     let run = |a: &mut App, sql: &str| {
         key(a, "q");
-        key(a, "end");
-        for _ in 0..80 {
-            key(a, "backspace");
-        }
+        key(a, "ctrl+a");
         typ(a, sql);
-        key(a, "enter");
+        key(a, "f5");
     };
     run(&mut a, "select name from users where age > 1");
     work(&mut a, &mut pool);
@@ -264,9 +261,9 @@ fn databases_without_tables_are_listed_and_queries_run_in_them() {
     // One more above it: the same one stays selected.
     a.db_event(answer(&["another", "shop", "vollink"]));
     key(&mut a, "enter");
-    assert!(a.prompt.as_ref().unwrap().title.contains("SQL on vollink"));
+    assert!(screen(&mut a).concat().contains("SQL on vollink"));
     typ(&mut a, "drop table a");
-    key(&mut a, "enter");
+    key(&mut a, "ctrl+enter");
     assert!(a.prompt.as_ref().unwrap().title.contains("on vollink?"));
     key(&mut a, "enter");
     let job = Job::Query("vollink".into(), "drop table a".into());
@@ -288,4 +285,73 @@ fn tables_made_elsewhere_appear() {
     a.run(Action::DatabasesToggle);
     work(&mut a, &mut pool);
     assert!(screen(&mut a).concat().contains("later"));
+}
+
+#[test]
+fn the_sql_editor_opens_with_the_button_only() {
+    let (mut a, mut pool, _) = open("db-sql");
+    open_table(&mut a, &mut pool, 3);
+    assert!(a.active_editor().is_none());
+    assert!(!screen(&mut a).concat().contains("SQL on"));
+    let body = a.body_of(a.ws.focused());
+    let query = crate::list::buttons(crate::list::layout(body).top, &BUTTONS)[0].1;
+    click(&mut a, query.x + 1, query.y);
+    assert!(screen(&mut a).concat().contains("SQL on shop.db"));
+    // Lines, suggestions with the names of the database, and undo.
+    typ(&mut a, "select name");
+    key(&mut a, "enter");
+    typ(&mut a, "from us");
+    let c = a.completion.as_ref().expect("suggestions");
+    assert!((0..c.shown.len()).any(|i| c.item(i).unwrap().label == "users"));
+    key(&mut a, "tab");
+    typ(&mut a, ";");
+    key(&mut a, "enter");
+    key(&mut a, "enter");
+    typ(&mut a, "select 7 as seven;");
+    let (_, _, doc) = a.active_editor().unwrap();
+    let typed = "select name\nfrom users;\n\nselect 7 as seven;";
+    assert_eq!(a.docs[&doc].text(), typed);
+    // The statement at the cursor only; the keyboard stays.
+    key(&mut a, "f5");
+    work(&mut a, &mut pool);
+    assert_eq!(cell(&a, 0, 0), text("7"));
+    key(&mut a, "ctrl+home");
+    key(&mut a, "ctrl+enter");
+    work(&mut a, &mut pool);
+    assert_eq!(cell(&a, 0, 0), text("Ana"));
+    assert!(a.active_editor().is_some());
+    // Out of the editor, closed, and back with the same text.
+    key(&mut a, "esc");
+    assert_eq!(a.db.area, Area::Rows);
+    key(&mut a, "esc");
+    key(&mut a, "esc");
+    assert!(!screen(&mut a).concat().contains("SQL on"));
+    key(&mut a, "q");
+    assert_eq!(a.docs[&doc].text(), typed);
+    assert!(a.active_editor().is_some());
+    // It is no file: nothing to save, and no reason not to quit.
+    key(&mut a, "ctrl+s");
+    assert!(!status(&a).1);
+    a.run(Action::AppQuit);
+    assert!(a.should_quit);
+}
+
+#[test]
+fn the_mouse_works_in_the_sql_editor() {
+    let (mut a, _, _) = open("db-sql-mouse");
+    key(&mut a, "q");
+    typ(&mut a, "select 1");
+    key(&mut a, "esc");
+    assert!(a.active_editor().is_none());
+    let rect = a.text_rect(a.ws.focused());
+    let gutter = crate::editor::gutter_width(1);
+    click(&mut a, rect.x + gutter + 6, rect.y);
+    let (_, tab, _) = a.active_editor().unwrap();
+    assert_eq!(a.views[&tab].sel.head, 6);
+    assert_eq!(
+        crate::view::cursor_position(&a),
+        Some((rect.x + gutter + 6, rect.y))
+    );
+    a.run(Action::TabClose);
+    assert!(!a.ws.tabs().any(|(_, t)| t.content == TabContent::Databases));
 }

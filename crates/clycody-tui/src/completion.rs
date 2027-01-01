@@ -81,9 +81,15 @@ impl Completion {
             })
             .collect();
         let items = &self.items;
+        // Names of a database that start like this go before keywords.
+        let (words, start) = (self.words, typed.to_lowercase());
+        let first =
+            |i: &CompletionItem| words && i.preselect && i.label.to_lowercase().starts_with(&start);
         ranked.sort_by(|a, b| {
             let (x, y) = (&items[a.1], &items[b.1]);
-            b.0.cmp(&a.0)
+            first(y)
+                .cmp(&first(x))
+                .then(b.0.cmp(&a.0))
                 .then(y.preselect.cmp(&x.preselect))
                 .then_with(|| x.sort_text.cmp(&y.sort_text))
                 .then_with(|| x.label.cmp(&y.label))

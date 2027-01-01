@@ -316,6 +316,7 @@ actions! {
     AgentsFocus => "agents.focus", "Agents: Go to Agents";
     AgentNew => "agents.new", "Agents: New Agent…";
     TunnelsToggle => "tunnels.toggle", "View: Toggle Tunnels";
+    DatabasesRun => "databases.run", "Databases: Run SQL";
     DatabasesToggle => "databases.toggle", "View: Toggle Databases";
     DockerToggle => "docker.toggle", "View: Toggle Docker";
     GitToggle => "git.toggle", "View: Toggle Git";
@@ -429,6 +430,7 @@ impl Keymap {
             (g, "alt+u", TunnelsToggle),
             (g, "alt+d", DockerToggle),
             (g, "alt+s", DatabasesToggle),
+            (g, "f5", DatabasesRun),
             (g, "ctrl+shift+c", TerminalCopy),
             (g, "ctrl+shift+v", TerminalPaste),
             (g, "f10", SettingsOpen),

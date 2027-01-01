@@ -25,7 +25,7 @@ use crate::arrange::{Border, HIGHLIGHT_TTL, TabDrag};
 use crate::bars::{BarDrag, Bars};
 use crate::clipboard;
 use crate::completion::Completion;
-use crate::db_ui::{DbRequest, DbState};
+use crate::db_ui::{Area, DbRequest, DbState};
 use crate::docker_ui::{DockerRequest, DockerState};
 use crate::editor::{self, EditorConfig, EditorKey, View};
 use crate::explorer::Explorer;
@@ -428,6 +428,9 @@ impl App {
         let tab = self.ws.active_tab()?;
         match tab.content {
             TabContent::Document(doc) => Some((pane, tab.id, doc)),
+            TabContent::Databases if self.db.area == Area::Sql => {
+                Some((pane, tab.id, self.db.sql_doc()?))
+            }
             _ => None,
         }
     }
@@ -439,6 +442,7 @@ impl App {
             .find(|(_, t)| t.id == tab)
             .and_then(|(_, t)| match t.content {
                 TabContent::Document(d) => Some(d),
+                TabContent::Databases => self.db.sql_doc(),
                 _ => None,
             })
     }
@@ -523,13 +527,17 @@ impl App {
 
     /// Language of a document, if known.
     pub fn lang(&self, doc: DocId) -> Option<Lang> {
-        Lang::from_path(self.docs.get(&doc)?.path()?)
+        match self.docs.get(&doc)?.path() {
+            Some(path) => Lang::from_path(path),
+            // Text that is no file has the language it was given.
+            None => self.syntax.get(&doc).map(|s| s.syntax.lang()),
+        }
     }
 
     fn dirty_docs(&self) -> Vec<DocId> {
         self.docs
             .iter()
-            .filter(|(_, b)| b.is_dirty())
+            .filter(|(_, b)| b.is_dirty() && b.path().is_some())
             .map(|(id, _)| *id)
             .collect()
     }
@@ -783,6 +791,18 @@ impl App {
         });
     }
 
+    /// A new text that is no file, in `lang`.
+    pub(crate) fn new_text(&mut self, lang: Lang) -> DocId {
+        let id = DocId(self.next_doc);
+        self.next_doc += 1;
+        self.docs.insert(id, DocumentBuffer::new(id));
+        if let Some(syntax) = Syntax::new(lang) {
+            let parsed = None;
+            self.syntax.insert(id, DocSyntax { syntax, parsed });
+        }
+        id
+    }
+
     /// Makes the next [`close_tab`](Self::close_tab) of `tab` discard changes.
     pub(crate) fn arm_close(&mut self, tab: TabId) {
         self.armed = Some(Armed::Close(tab));
@@ -831,7 +851,10 @@ impl App {
             self.previews.remove(&tab);
             return;
         }
-        let Some(doc) = self.doc_of(tab) else {
+        let mut tabs = self.ws.tabs();
+        let content = tabs.find(|(_, t)| t.id == tab).map(|(_, t)| t.content);
+        drop(tabs);
+        let Some(doc) = content.and_then(TabContent::doc) else {
             return self.close_tool(pane, tab);
         };
         let shared = self
@@ -1016,6 +1039,9 @@ impl App {
             Action::PaletteGotoLine => self.open_palette(":"),
             Action::CommandCenter => self.open_palette_with(Palette::everything()),
             Action::FileSave => match editor {
+                Some((_, _, doc)) if self.db.sql_doc() == Some(doc) => {
+                    self.info("The SQL stays here until clycody closes");
+                }
                 Some((_, _, doc)) => self.save_formatted(doc),
                 None => self.warn("Nothing to save"),
             },
@@ -1211,6 +1237,7 @@ impl App {
             Action::GitToggle => self.toggle_git(),
             Action::TunnelsToggle => self.toggle_tunnels(),
             Action::DockerToggle => self.toggle_docker(),
+            Action::DatabasesRun => self.db_run(),
             Action::DatabasesToggle => self.toggle_databases(),
             Action::GitCommit => self.ask_commit(),
             Action::TerminalCopy => self.terminal_copy(),
@@ -1823,7 +1850,19 @@ impl App {
             Some(TabContent::Git) => return self.git_key(key),
             Some(TabContent::Tunnels) => return self.tunnels_key(key),
             Some(TabContent::Docker) => return self.docker_key(key),
-            Some(TabContent::Databases) => return self.db_key(key),
+            // Ctrl+Enter is not bound: it is a plain Enter everywhere else.
+            Some(TabContent::Databases)
+                if key.chord.key == Key::Enter
+                    && key.chord.mods.ctrl
+                    && self.db.area == Area::Sql =>
+            {
+                return self.db_run();
+            }
+            Some(TabContent::Databases)
+                if self.db.area != Area::Sql || key.chord.key == Key::Esc =>
+            {
+                return self.db_key(key);
+            }
             _ => {}
         }
         if key.chord.key == Key::Esc && self.active_preview().is_none() {
@@ -1842,11 +1881,7 @@ impl App {
         let Some((pane, tab, doc)) = self.active_editor() else {
             return;
         };
-        let page = self
-            .frame
-            .pane(pane)
-            .map_or(20, |p| p.body.h as usize)
-            .saturating_sub(1);
+        let page = (self.text_rect(pane).h as usize).saturating_sub(1);
         let sel = self.views.get(&tab).map(|v| v.sel).unwrap_or_default();
         if let Some(change) = self.pair_key(doc, sel, key) {
             if change.edits.is_empty() {
@@ -2008,7 +2043,8 @@ impl App {
             self.completion = None;
         }
         if let HitTarget::EditorBody { pane } = hit.target {
-            if self.content_in(pane).is_some_and(|c| c.doc().is_none()) {
+            let text = self.press_sql(pane, m.col, m.row);
+            if !text && self.content_in(pane).is_some_and(|c| c.doc().is_none()) {
                 let b = match button {
                     Button::Left => clycody_term::MouseButton::Left,
                     Button::Middle => clycody_term::MouseButton::Middle,
@@ -2085,7 +2121,7 @@ impl App {
                     return;
                 };
                 // The gutter's fold marker column.
-                let body_x = self.frame.pane(pane).map_or(0, |p| p.body.x);
+                let body_x = self.text_rect(pane).x;
                 let marker = body_x + editor::gutter_width(self.docs[&doc].len_lines()) - 2;
                 if m.col == marker {
                     let line = self.docs[&doc].char_to_line_col(pos).0;
@@ -2146,9 +2182,7 @@ impl App {
             }
             Some(Drag::Select { pane, tab }) => {
                 let Some(doc) = self.doc_of(tab) else { return };
-                let Some(body) = self.frame.pane(pane).map(|p| p.body) else {
-                    return;
-                };
+                let body = self.text_rect(pane);
                 // Dragging past the edges scrolls.
                 if m.row < body.y {
                     self.scroll_view(tab, doc, -1);
@@ -2255,7 +2289,7 @@ impl App {
     }
 
     /// Scrolls `tab` by `n` visible lines.
-    fn scroll_view(&mut self, tab: TabId, doc: DocId, n: isize) {
+    pub(crate) fn scroll_view(&mut self, tab: TabId, doc: DocId, n: isize) {
         let total = self.docs[&doc].len_lines();
         let Some(v) = self.views.get(&tab).copied() else {
             return;
@@ -2274,7 +2308,7 @@ impl App {
 
     /// Document position under the cell `(col, row)` of `pane`'s body.
     fn pos_at(&self, pane: PaneId, tab: TabId, doc: DocId, col: u16, row: u16) -> Option<usize> {
-        let body = self.frame.pane(pane)?.body;
+        let body = self.text_rect(pane);
         let buf = self.docs.get(&doc)?;
         let view = self.views.get(&tab)?;
         let gutter = editor::gutter_width(buf.len_lines());
@@ -2322,6 +2356,7 @@ impl App {
             let Some(doc) = self.doc_of(tab) else {
                 continue;
             };
+            let body = self.text_rect(pl.pane);
             self.sync_syntax(doc);
             let buf = &self.docs[&doc];
             {
@@ -2341,8 +2376,8 @@ impl App {
             }
             if view.reveal {
                 let gutter = editor::gutter_width(buf.len_lines());
-                let w = pl.body.w.saturating_sub(gutter) as usize;
-                editor::reveal(view, buf, w, pl.body.h as usize, &self.cfg, folds);
+                let w = body.w.saturating_sub(gutter) as usize;
+                editor::reveal(view, buf, w, body.h as usize, &self.cfg, folds);
                 view.reveal = false;
             }
         }

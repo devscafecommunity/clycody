@@ -116,10 +116,8 @@ impl App {
             return setting;
         }
         let detected = self.structure.get(&doc).and_then(|s| s.indent);
-        let path = self.docs.get(&doc).and_then(|b| b.path());
         let usual = || {
-            let lang = path.and_then(clycody_syntax::Lang::from_path)?;
-            lang.usual_indent().map(|n| match n {
+            self.lang(doc)?.usual_indent().map(|n| match n {
                 0 => Indent::Tab,
                 n => Indent::Spaces(n),
             })
