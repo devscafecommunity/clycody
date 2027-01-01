@@ -1,16 +1,15 @@
-//! End-to-end tests of find, replace and the workspace search.
+//! End-to-end tests of find and replace.
 
 use std::fs;
-use std::sync::atomic::AtomicU64;
 
 use clycody_layout::Rect;
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 
-use crate::app::{App, Focus};
+use crate::app::App;
 use crate::app_tests::{H, W, active_text, app, click, key, screen, status, typ};
 use crate::input::InputEvent;
-use crate::{search, theme, view};
+use crate::{theme, view};
 
 fn has(a: &mut App, text: &str) -> bool {
     screen(a).iter().any(|l| l.contains(text))
@@ -164,61 +163,4 @@ fn the_selected_text_is_the_query() {
     let (mut b, _) = app("find-none");
     key(&mut b, "ctrl+f");
     assert!(!b.find.open && status(&b).0.contains("Open a file"));
-}
-
-/// Does what the UI loop does with a queued search.
-fn finish_search(a: &mut App) {
-    let req = a.search_out.take().expect("a search was queued");
-    let mut batches = Vec::new();
-    search::run(&req, &AtomicU64::new(req.id), |b| {
-        batches.push(b);
-        true
-    });
-    for b in batches {
-        a.search_batch(b);
-    }
-    a.prepare(Rect::new(0, 0, W, H));
-}
-
-#[test]
-fn search_the_workspace() {
-    let mut a = editing("search", "saved\n");
-    typ(&mut a, "gamma ray ");
-    key(&mut a, "alt+f");
-    assert!(has(&mut a, "Search in Workspace") && has(&mut a, "match case: off"));
-    key(&mut a, "enter");
-    assert!(has(&mut a, "type what to search for"));
-    key(&mut a, "alt+c");
-    assert!(has(&mut a, "match case: on"));
-    key(&mut a, "alt+c");
-    typ(&mut a, "GAMMA");
-    key(&mut a, "enter");
-    assert!(a.prompt.is_none());
-    finish_search(&mut a);
-    assert_eq!(a.focus, Focus::Panel);
-    assert_eq!(status(&a).0, "2 results for \"GAMMA\"");
-    assert!(has(&mut a, "SEARCH 2"));
-    assert!(has(&mut a, "notes.txt:2:1  gamma"));
-    assert!(has(&mut a, "t.txt:1:1  gamma ray"), "unsaved text counts");
-    key(&mut a, "enter");
-    assert!(active_text(&a).starts_with("alpha"));
-    assert_eq!(selection(&a), (11, 16), "the match is selected");
-
-    // Late results of an older search are dropped.
-    let late = search::SearchBatch {
-        id: 0,
-        hits: a.places.rows.clone(),
-        done: true,
-    };
-    key(&mut a, "alt+f");
-    for _ in 0..8 {
-        key(&mut a, "backspace");
-    }
-    typ(&mut a, "nothing like this");
-    key(&mut a, "enter");
-    a.search_batch(late);
-    finish_search(&mut a);
-    assert!(a.places.rows.is_empty());
-    assert!(status(&a).0.starts_with("No results"));
-    assert_eq!(a.focus, Focus::Editor);
 }

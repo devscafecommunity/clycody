@@ -225,10 +225,7 @@ fn arrows_reach_the_quick_actions() {
     assert_eq!(selected(&a).1, PaletteAction::Run(Action::SplitVertical));
     key(&mut a, "right");
     key(&mut a, "enter");
-    assert!(
-        a.palette.is_none() && a.prompt.is_some(),
-        "asks what to find"
-    );
+    assert!(a.palette.is_none() && a.search_has_keys());
 }
 
 #[test]

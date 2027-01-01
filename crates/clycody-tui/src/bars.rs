@@ -41,6 +41,8 @@ pub enum Scrolls {
     GitFiles,
     /// The diff of the Git tab.
     GitDiff,
+    /// The matches in the Search tab.
+    Search,
 }
 
 /// A slider placed this frame. Lengths are in cells along its axis.
@@ -357,6 +359,12 @@ impl App {
                 }
                 continue;
             }
+            if self.content_in(pl.pane) == Some(TabContent::Search) {
+                let (s, r) = (&self.search, crate::search_ui::layout(pl.body).list);
+                let (what, rows) = (Scrolls::Search, s.rows.len());
+                bars.extend(Bar::new(what, last_column(r), rows, r.h as usize, s.scroll));
+                continue;
+            }
             let tab = self.ws.pane(pl.pane).and_then(|p| p.active_tab());
             let Some((tab, p)) = tab.and_then(|t| Some((t.id, self.previews.get(&t.id)?))) else {
                 continue;
@@ -417,6 +425,7 @@ impl App {
             }
             Scrolls::GitFiles => self.git.scroll = to,
             Scrolls::GitDiff => self.git.diff_scroll = to,
+            Scrolls::Search => self.search.scroll = to,
             Scrolls::Explorer => self.explorer.scroll = to,
             Scrolls::Panel => {
                 self.panel.scroll = to;
@@ -483,6 +492,7 @@ impl App {
             Scrolls::Preview(_, t) => self.previews.get(&t).map_or(0, |p| p.scroll),
             Scrolls::GitFiles => self.git.scroll,
             Scrolls::GitDiff => self.git.diff_scroll,
+            Scrolls::Search => self.search.scroll,
             Scrolls::Explorer => self.explorer.scroll,
             Scrolls::Panel => self.panel.scroll,
         };

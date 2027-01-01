@@ -229,7 +229,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Ctrl+F` / `Ctrl+H` | Find / replace in the file: `Enter` or `↓` next, `↑` previous, `Tab` switches field, `Enter` in *Replace* replaces one, `Alt+Enter` all |
 | `Alt+C` / `Alt+W` / `Alt+R` while searching | Match case / whole word / regular expression (`$1` in the replacement) |
 | `F3` / `Shift+F3` | Next / previous match, also with the find bar closed |
-| `Alt+F` (`Ctrl+Shift+F`) | Search in the workspace; results open in the bottom panel |
+| `Alt+F` (`Ctrl+Shift+F`) | Search tab: finds as you type in the whole workspace, by file. `Tab` goes to *Files* (`*.php, !vendor`) and to the results; there `Enter` opens, `←` / `→` fold a file |
 | *Hide Files Ignored by Git* in the settings | Off by default: the explorer, `Ctrl+P` and the search show every file except `.git`; ignored ones are dimmed in the explorer |
 | `Alt+M` | Show / hide the minimap (*Minimap* in the settings keeps the choice) |
 | Drag or click a scrollbar or the minimap | Scroll; marks on the bar show matches and problems |

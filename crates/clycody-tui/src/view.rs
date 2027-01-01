@@ -19,6 +19,7 @@ use crate::magic::MagicMode;
 use crate::nav::{Hover, Panel, Place};
 use crate::prompt::Prompt;
 use crate::quick::{self, QUICK};
+use crate::search_ui::{self, Area, Row};
 use crate::theme::{self, DrawnIcon};
 
 fn r(rect: Rect) -> ratatui::layout::Rect {
@@ -502,6 +503,7 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         TabContent::Session(_) => return draw_session(buf, app, pl),
         TabContent::Agents => return draw_launcher(buf, app, pl),
         TabContent::Git => return draw_git(buf, app, pl),
+        TabContent::Search => return draw_search(buf, app, pl),
     }
     let Some(doc) = app.doc_of(tab.id) else {
         return;
@@ -1229,10 +1231,94 @@ fn draw_problem(buf: &mut Buffer, app: &App, line: Rect, base: Style, problem: &
     }
 }
 
+fn draw_search(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
+    let (s, l) = (&app.search, search_ui::layout(pl.body));
+    let fields = [
+        ("Search", &s.query, l.query, ""),
+        ("Files", &s.files, l.files, "*.php, !vendor"),
+    ];
+    for (label, input, rect, example) in fields {
+        put(buf, pl.body.x + 1, rect.y, rect.x, label, theme::text());
+        fill(buf, rect, " ", theme::search_box());
+        let (text, style) = match input.window(rect.w as usize).0 {
+            "" => (example, theme::dim().patch(bg_of(theme::search_box()))),
+            text => (text, theme::search_box()),
+        };
+        put(buf, rect.x, rect.y, rect.right(), text, style);
+    }
+    for (rect, label, on) in search_ui::toggles(l, app.find.options) {
+        let style = if on {
+            theme::list_selected(true)
+        } else {
+            theme::dim()
+        };
+        put(buf, rect.x, rect.y, rect.right(), label, style);
+    }
+    let (summary, failed) = s.summary();
+    let style = if failed {
+        theme::severity(clycody_lsp::Severity::Error)
+    } else {
+        theme::dim()
+    };
+    let sum = l.summary;
+    put(buf, sum.x + 1, sum.y, sum.right(), &summary, style);
+
+    let focused = app.search_has_keys() && app.palette.is_none() && s.area == Area::Results;
+    for (y, i) in (l.list.y..l.list.bottom()).zip(s.scroll..s.rows.len()) {
+        let line = Rect::new(l.list.x, y, l.list.w, 1);
+        let selected = i == s.selected;
+        let base = if selected {
+            theme::list_selected(focused)
+        } else {
+            theme::text()
+        };
+        fill(buf, line, " ", base);
+        let dim = theme::dim().patch(bg_of(base));
+        match s.rows[i] {
+            Row::File(g) => {
+                let g = &s.groups[g];
+                let path = app.relative(&g.path);
+                let (dir, name) = path.rsplit_once('/').unwrap_or(("", &path));
+                let max = line.right();
+                let x = put(
+                    buf,
+                    line.x + 1,
+                    y,
+                    max,
+                    if g.open { "▾ " } else { "▸ " },
+                    dim,
+                );
+                let x = put_icon(buf, (x, y), max, theme::file_icon(name), base, selected);
+                let x = put(buf, x, y, max, name, base.add_modifier(Modifier::BOLD));
+                let x = put(
+                    buf,
+                    x + 1,
+                    y,
+                    max,
+                    &g.hits.len().to_string(),
+                    theme::matched().patch(bg_of(base)),
+                );
+                put(buf, x + 1, y, max, dir, dim);
+            }
+            Row::Hit(g, h) => {
+                let hit = &s.groups[g].hits[h];
+                let number = format!("{:>7}  ", hit.line + 1);
+                let x = put(buf, line.x, y, line.right(), &number, dim);
+                draw_match(buf, Rect::new(x, y, line.right() - x, 1), base, hit);
+            }
+        }
+    }
+}
+
 fn draw_place(buf: &mut Buffer, app: &App, line: Rect, base: Style, p: &Place) {
     let dim = theme::dim().patch(bg_of(base));
     let loc = format!("{}:{}:{}  ", app.relative(&p.path), p.line + 1, p.col + 1);
     let x = put(buf, line.x + 1, line.y, line.right(), &loc, dim);
+    draw_match(buf, Rect::new(x, line.y, line.right() - x, 1), base, p);
+}
+
+/// Text of a line with what matched marked.
+fn draw_match(buf: &mut Buffer, line: Rect, base: Style, p: &Place) {
     let bytes = |chars: usize| {
         p.text
             .char_indices()
@@ -1241,7 +1327,7 @@ fn draw_place(buf: &mut Buffer, app: &App, line: Rect, base: Style, p: &Place) {
     };
     let (from, to) = (bytes(p.mark.start), bytes(p.mark.end));
     let marked = theme::matched().patch(bg_of(base));
-    let x = put(buf, x, line.y, line.right(), &p.text[..from], base);
+    let x = put(buf, line.x, line.y, line.right(), &p.text[..from], base);
     let x = put(buf, x, line.y, line.right(), &p.text[from..to], marked);
     put(buf, x, line.y, line.right(), &p.text[to..], base);
 }
@@ -1650,6 +1736,19 @@ pub fn cursor_position(app: &App) -> Option<(u16, u16)> {
         };
         let (_, col) = input.window(field.w as usize);
         return (!field.is_empty()).then_some((field.x + col as u16, y));
+    }
+    if app.search_has_keys() {
+        let (s, l) = (
+            &app.search,
+            search_ui::layout(app.body_of(app.ws.focused())),
+        );
+        let (input, field) = match s.area {
+            Area::Query => (&s.query, l.query),
+            Area::Files => (&s.files, l.files),
+            Area::Results => return None,
+        };
+        let (_, col) = input.window(field.w as usize);
+        return (!field.is_empty()).then_some((field.x + col as u16, field.y));
     }
     let (pane, tab, doc) = app.active_editor()?;
     let pl = app.frame.pane(pane)?;

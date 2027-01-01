@@ -181,9 +181,6 @@ impl App {
 
     /// Handles a key while a prompt is open.
     pub(crate) fn prompt_key(&mut self, key: KeyInput) {
-        if self.search_option_key(key) {
-            return;
-        }
         let Some(prompt) = self.prompt.as_mut() else {
             return;
         };
@@ -217,7 +214,6 @@ impl App {
             Purpose::Create { folder } => self.create_path(typed, *folder),
             Purpose::Rename(old) => self.rename_path(old, typed),
             Purpose::Delete(path) => self.delete_path(path),
-            Purpose::Search => self.start_search(typed),
             Purpose::Commit => self.commit(typed),
         };
         if let Err(e) = done {

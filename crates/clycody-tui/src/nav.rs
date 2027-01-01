@@ -29,7 +29,7 @@ pub enum Panel {
     /// Diagnostics.
     #[default]
     Problems,
-    /// Places found by the last search.
+    /// Definitions or references found.
     Places,
 }
 
@@ -312,6 +312,7 @@ impl App {
                 *path = to;
             }
         }
+        self.search.moved(old, new);
     }
 
     /// Returns to where the last jump started.
@@ -331,7 +332,7 @@ impl App {
     /// Shows a list in the bottom dock and focuses it.
     pub(crate) fn show_panel(&mut self, panel: Panel) {
         if panel == Panel::Places && self.places.rows.is_empty() {
-            self.info("No search results yet");
+            self.info("No references yet (Shift+F12)");
             return;
         }
         self.panel.active = panel;
@@ -366,14 +367,19 @@ impl App {
                     return;
                 };
                 self.places.selected = row;
-                self.jump(&place.path, |buf| {
-                    let anchor = buf.line_col_to_char(place.line, place.col);
-                    let end = place.col + place.mark.len();
-                    let head = buf.line_col_to_char(place.line, end);
-                    Selection::new(anchor, head)
-                });
+                self.jump_to_place(&place);
             }
         }
+    }
+
+    /// Opens `place` with its match selected.
+    pub(crate) fn jump_to_place(&mut self, place: &Place) {
+        self.jump(&place.path, |buf| {
+            let anchor = buf.line_col_to_char(place.line, place.col);
+            let end = place.col + place.mark.len();
+            let head = buf.line_col_to_char(place.line, end);
+            Selection::new(anchor, head)
+        });
     }
 
     pub(crate) fn panel_key(&mut self, key: KeyInput) {

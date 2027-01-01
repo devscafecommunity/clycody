@@ -284,7 +284,7 @@ actions! {
     ProblemNext => "problem.next", "Go to Next Problem";
     ProblemPrev => "problem.prev", "Go to Previous Problem";
     PanelProblems => "panel.problems", "View: Show Problems";
-    PanelPlaces => "panel.places", "View: Show Search Results";
+    PanelPlaces => "panel.places", "View: Show References";
     LspGotoDef => "lsp.goto_def", "Go to Definition";
     LspRefs => "lsp.refs", "Find All References";
     LspHover => "lsp.hover", "Show Type and Documentation";

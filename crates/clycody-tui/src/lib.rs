@@ -6,6 +6,7 @@
 //! - [`files`] creates, renames and deletes files, asking through a [`prompt`].
 //! - [`bars`] places scrollbars and the minimap.
 //! - [`find`] finds and replaces in a file, [`search`] looks in the whole workspace.
+//! - [`search_ui`] is the tab that shows what it found.
 //! - [`sessions`] runs terminals and agent CLIs in the bottom panel (through the UI loop).
 //! - [`view`] renders an [`app::App`] into a ratatui buffer.
 //! - [`ui_loop`] wires the terminal reader thread, frame pacing and rendering.
@@ -33,6 +34,7 @@ pub mod preview;
 pub mod prompt;
 pub mod quick;
 pub mod search;
+pub mod search_ui;
 pub mod sessions;
 pub mod settings_ui;
 pub mod terminal;
@@ -55,6 +57,8 @@ mod find_tests;
 mod git_tests;
 #[cfg(test)]
 mod magic_tests;
+#[cfg(test)]
+mod search_tests;
 #[cfg(test)]
 mod sessions_tests;
 

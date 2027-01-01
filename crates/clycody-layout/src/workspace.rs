@@ -29,6 +29,8 @@ pub enum TabContent {
     Agents,
     /// Changes of the Git repository.
     Git,
+    /// Search in the workspace.
+    Search,
 }
 
 impl TabContent {
@@ -36,7 +38,7 @@ impl TabContent {
     pub fn doc(self) -> Option<DocId> {
         match self {
             Self::Document(d) | Self::Preview(d) => Some(d),
-            Self::Session(_) | Self::Agents | Self::Git => None,
+            Self::Session(_) | Self::Agents | Self::Git | Self::Search => None,
         }
     }
 }
@@ -285,7 +287,7 @@ impl Workspace {
 
     /// Splits the focused pane; the new pane shows the same content as the
     /// active tab and receives focus. It is empty if there is no tab, or if
-    /// it is a session or Git.
+    /// it is a tool there is only one of.
     pub fn split_focused(&mut self, axis: Axis) -> PaneId {
         let new = PaneId(self.next_pane);
         self.next_pane += 1;
@@ -298,10 +300,13 @@ impl Workspace {
                 active: 0,
             },
         );
-        let content = self
-            .active_tab()
-            .map(|t| t.content)
-            .filter(|c| !matches!(c, TabContent::Session(_) | TabContent::Git));
+        let once = |c: &TabContent| {
+            matches!(
+                c,
+                TabContent::Session(_) | TabContent::Git | TabContent::Search
+            )
+        };
+        let content = self.active_tab().map(|t| t.content).filter(|c| !once(c));
         self.focused = new;
         if let Some(c) = content {
             self.open(new, c);

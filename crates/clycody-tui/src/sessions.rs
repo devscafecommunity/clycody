@@ -305,6 +305,7 @@ impl App {
             TabContent::Document(_) | TabContent::Preview(_) => return None,
             TabContent::Agents => "✦ Agents".into(),
             TabContent::Git => "± Git".into(),
+            TabContent::Search => "⌕ Search".into(),
             TabContent::Session(n) => {
                 let s = self.session(TermId(n))?;
                 let icon = match (&s.exited, &s.kind) {
@@ -706,9 +707,14 @@ impl App {
     ) -> bool {
         self.ws.focus(pane);
         self.focus = Focus::Editor;
-        if self.content_in(pane) == Some(TabContent::Git) {
+        let click: Option<fn(&mut App, PaneId, u16, u16)> = match self.content_in(pane) {
+            Some(TabContent::Git) => Some(App::git_click),
+            Some(TabContent::Search) => Some(App::search_click),
+            _ => None,
+        };
+        if let Some(click) = click {
             if button == MouseButton::Left {
-                self.git_click(pane, col, row);
+                click(self, pane, col, row);
             }
             return false;
         }
