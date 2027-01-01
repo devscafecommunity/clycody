@@ -70,6 +70,7 @@ struct PartialFormat {
 #[serde(deny_unknown_fields, default)]
 struct PartialFiles {
     hide_ignored: Option<bool>,
+    auto_save: Option<bool>,
 }
 
 /// A theme id: letters, digits, `-` and `_` (file names of the themes folder).
@@ -215,6 +216,7 @@ impl PartialConfig {
         );
         set(&mut config.appearance.icons, self.appearance.icons);
         set(&mut config.files.hide_ignored, self.files.hide_ignored);
+        set(&mut config.files.auto_save, self.files.auto_save);
         let format = self.format;
         set(&mut config.format.on_save, format.on_save);
         set(&mut config.format.run_project_code, format.run_project_code);

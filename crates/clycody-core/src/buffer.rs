@@ -3,6 +3,7 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 use ropey::Rope;
 
@@ -76,6 +77,16 @@ pub struct DocumentBuffer {
     /// Undo-stack depth matching the file on disk; `None` if unreachable.
     clean_depth: Option<usize>,
     next_group: GroupId,
+    /// The file when it was last read or written; `None` if there was none.
+    stamp: Option<Stamp>,
+}
+
+/// Tells whether a file changed: time and size.
+type Stamp = (SystemTime, u64);
+
+fn stamp(path: &Path) -> Option<Stamp> {
+    let meta = fs::metadata(path).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
 }
 
 impl DocumentBuffer {
@@ -98,12 +109,15 @@ impl DocumentBuffer {
             redo: Vec::new(),
             clean_depth: Some(0),
             next_group: 1,
+            stamp: None,
         }
     }
 
     /// Loads `path`. A missing file yields an empty buffer bound to that path.
     pub fn open(id: DocId, path: impl Into<PathBuf>) -> Result<Self, BufferError> {
         let path = path.into();
+        // Before reading: a change in between is noticed later.
+        let stamp = stamp(&path);
         let text = match fs::read(&path) {
             Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
@@ -111,6 +125,7 @@ impl DocumentBuffer {
         };
         let mut buf = Self::from_text(id, &text);
         buf.path = Some(path);
+        buf.stamp = stamp;
         Ok(buf)
     }
 
@@ -367,7 +382,14 @@ impl DocumentBuffer {
         }
         write_atomic(&path, text.as_bytes())?;
         self.clean_depth = Some(self.undo.len());
+        self.stamp = stamp(&path);
         Ok(())
+    }
+
+    /// Something else wrote, made or removed the file since it was last read
+    /// or saved here.
+    pub fn changed_on_disk(&self) -> bool {
+        self.path.as_deref().is_some_and(|p| stamp(p) != self.stamp)
     }
 
     /// The text is now what `disk`, just read from the same file, holds: not
@@ -375,6 +397,7 @@ impl DocumentBuffer {
     pub fn mark_read(&mut self, disk: &Self) {
         debug_assert_eq!(self.rope, disk.rope);
         self.line_ending = disk.line_ending;
+        self.stamp = disk.stamp;
         self.clean_depth = Some(self.undo.len());
     }
 
