@@ -47,7 +47,7 @@ Also planned for Phase 2:
 - [x] Settings window: every setting and shortcut, searchable, edited in place with keys or mouse, saved to the TOML files keeping comments (`clycody-config/src/registry.rs`, `clycody-tui/src/settings_ui.rs`)
 - [x] Colour themes: JSON files with inheritance, palettes and dotted-token fallback, 17 built-in (incl. 8 colour-vision themes), live reload, settings preview (`clycody-theme`, `docs/themes.md`)
 - [x] File icons in the explorer, tabs and file palette; Nerd Font or Unicode, part of themes (`clycody-theme/src/icons.rs`)
-- [x] Minimap (braille, in syntax colours) and scrollbars to drag: editor (both axes), preview, explorer, lists; matches and problems marked (`clycody-tui/src/bars.rs`)
+- [x] Minimap (braille, in syntax colours) and scrollbars to drag: editor and preview (both axes), explorer, lists; matches and problems marked (`clycody-tui/src/bars.rs`)
 - [ ] Full command palette (`>`, `@`, `:`)
 - [ ] Session snapshot + WAL recovery
 - [ ] `vim-lite` preset
@@ -59,6 +59,7 @@ Also planned for Phase 2:
 - [x] Reload the active tab (magic key, `L`): files from disk, programs from the start, lists again (`clycody-tui/src/reload.rs`)
 - [x] Auto save (`files.auto_save`): half a second after the last key, never over a file changed from outside (`clycody-tui/src/autosave.rs`)
 - [x] SQL editor in the Databases tab, and colours for `.sql` files (`clycody-tui/src/db_ui.rs`)
+- [x] Tab strips that do not fit scroll with arrows and the wheel (`clycody-layout/src/frame.rs`)
 - [ ] Open and edit the files of a server
 - [x] Magic key (`Ctrl+T`): move the active tab with the arrows, previewing where it lands; close, full screen, swap, resize (`clycody-tui/src/magic.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)

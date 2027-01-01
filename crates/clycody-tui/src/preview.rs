@@ -16,11 +16,16 @@ const RENDER_DEBOUNCE_LINES: usize = 1000;
 /// Pause before re-rendering a large document.
 pub(crate) const RENDER_DEBOUNCE: Duration = Duration::from_millis(150);
 
+/// Cells that an arrow key scrolls sideways.
+const SIDE_STEP: isize = 4;
+
 /// State of one preview tab.
 #[derive(Debug, Clone, Default)]
 pub struct Preview {
     /// First visible rendered line.
     pub scroll: usize,
+    /// Cells hidden on the left.
+    pub col: usize,
     /// Rendering, and the document version and width it was made for.
     pub cache: Option<(DocVersion, u16, Rendered)>,
     /// When the rendering went out of date (large documents only).
@@ -54,6 +59,22 @@ fn cells(line: &str, first: usize, end: usize) -> String {
         let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
         if col >= first && col < end {
             out.push(c);
+        }
+        col += w;
+    }
+    out
+}
+
+/// `text` without its first `n` cells. Half a wide character is a blank.
+pub(crate) fn skip_cells(text: &str, n: usize) -> String {
+    let mut out = String::new();
+    let mut col = 0;
+    for c in text.chars() {
+        let w = unicode_width::UnicodeWidthChar::width(c).unwrap_or(0);
+        if col >= n {
+            out.push(c);
+        } else if col + w > n {
+            out.push_str(&" ".repeat(col + w - n));
         }
         col += w;
     }
@@ -283,7 +304,16 @@ impl App {
                 .and_then(|t| self.views.get(&t.id))
                 .map(|v| v.scroll_line);
             let p = self.previews.get_mut(&tab).expect("inserted above");
-            let lines = p.rendered().map_or(0, |r| r.lines.len());
+            let (lines, widest) = p.rendered().map_or((0, 0), |r| (r.lines.len(), r.width));
+            p.col = p.col.min(widest.saturating_sub(width as usize));
+            // The last row is for the horizontal scrollbar.
+            let mut body = body;
+            if widest > width as usize && body.h > 4 {
+                body.h -= 1;
+                if let Some(pl) = self.frame.panes.iter_mut().find(|p| p.pane == pane) {
+                    pl.body = body;
+                }
+            }
             if let (false, Some(top), Some(r)) = (focused, editor_top, p.rendered()) {
                 p.scroll = r.row_of_source(top);
             }
@@ -311,6 +341,14 @@ impl App {
         }
     }
 
+    /// Scrolls preview `tab` sideways by `n` cells.
+    fn shift_preview(&mut self, tab: TabId, n: isize) {
+        if let Some(p) = self.previews.get_mut(&tab) {
+            // Kept inside the text when the frame is prepared.
+            p.col = p.col.saturating_add_signed(n);
+        }
+    }
+
     /// Keys on a focused preview: scrolling.
     pub(crate) fn preview_key(&mut self, tab: TabId, key: KeyInput, page: usize) {
         let page = page.max(1) as isize;
@@ -321,6 +359,8 @@ impl App {
             return;
         }
         let n = match key.chord.key {
+            Key::Left | Key::Char('h') => return self.shift_preview(tab, -SIDE_STEP),
+            Key::Right | Key::Char('l') => return self.shift_preview(tab, SIDE_STEP),
             Key::Up | Key::Char('k') => -1,
             Key::Down | Key::Char('j') => 1,
             Key::PageUp => -page,
@@ -338,6 +378,7 @@ impl App {
         let Some(p) = self.previews.get_mut(&tab) else {
             return;
         };
+        let col = p.col + col;
         let at = (p.scroll + row, col);
         let text = p
             .rendered()
@@ -371,7 +412,7 @@ impl App {
             p.scroll = (p.scroll + 1).min(lines.saturating_sub(height));
         }
         let row = (row.max(0) as usize).min(height.saturating_sub(1));
-        let head = ((p.scroll + row).min(lines), col);
+        let head = ((p.scroll + row).min(lines), p.col + col);
         if let Some((anchor, _)) = p.sel {
             if p.pressed != Some(head) {
                 p.pressed = None;

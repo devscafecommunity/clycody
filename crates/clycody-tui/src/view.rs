@@ -333,6 +333,16 @@ fn draw_tab_bar(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             c.set_style(marker.bg(style.bg.unwrap_or_default()));
         }
     }
+    for a in &pl.arrows {
+        let (glyph, style) = match (a.right, a.more) {
+            (false, true) => ("‹", theme::text()),
+            (true, true) => ("›", theme::text()),
+            (false, false) => ("‹", theme::border()),
+            (true, false) => ("›", theme::border()),
+        };
+        let style = style.bg(theme::chrome().bg.unwrap_or_default());
+        put(buf, a.rect.x, a.rect.y, a.rect.right(), glyph, style);
+    }
 }
 
 /// Colours the icon at the start of a tab's label.
@@ -398,7 +408,7 @@ fn draw_bar(buf: &mut Buffer, app: &App, bar: &Bar) {
         }
         return;
     }
-    let horizontal = matches!(bar.scrolls, Scrolls::Columns(..));
+    let horizontal = bar.scrolls.sideways();
     fill(buf, rect, " ", theme::text().patch(theme::scrollbar()));
     let thumb = if horizontal {
         Rect::new(rect.x + bar.start, rect.y, bar.len, 1)
@@ -736,8 +746,11 @@ fn draw_preview(buf: &mut Buffer, app: &App, tab: clycody_layout::TabId, body: R
             );
         }
         let mut x = body.x + 1;
+        let mut hidden = p.col;
         for (text, style) in &line.spans {
-            x = put(buf, x, y, body.right().saturating_sub(1), text, *style);
+            let shown = crate::preview::skip_cells(text, hidden);
+            hidden = hidden.saturating_sub(text.width());
+            x = put(buf, x, y, body.right().saturating_sub(1), &shown, *style);
         }
         let selected = p
             .sel
@@ -745,7 +758,10 @@ fn draw_preview(buf: &mut Buffer, app: &App, tab: clycody_layout::TabId, body: R
         if let Some((a, b)) = selected {
             // Up to the text's end, plus one cell to show a selected line break.
             let text_end = x.saturating_sub(body.x + 1) as usize + 1;
-            let end = b.min(text_end);
+            let (a, end) = (
+                a.saturating_sub(p.col),
+                b.saturating_sub(p.col).min(text_end),
+            );
             let last = body.right().saturating_sub(1);
             for cx in a..end {
                 let cell_x = body.x as usize + 1 + cx;

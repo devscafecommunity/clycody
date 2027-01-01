@@ -26,6 +26,13 @@ pub enum HitTarget {
         /// Pane.
         pane: PaneId,
     },
+    /// Arrow that scrolls a pane's tab strip.
+    TabScroll {
+        /// Pane.
+        pane: PaneId,
+        /// To the right, not the left.
+        right: bool,
+    },
     /// Divider between two splits.
     Divider {
         /// Split node owning the divider.

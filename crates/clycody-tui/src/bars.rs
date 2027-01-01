@@ -33,6 +33,8 @@ pub enum Scrolls {
     Columns(PaneId, TabId),
     /// A Markdown preview.
     Preview(PaneId, TabId),
+    /// Columns of a Markdown preview.
+    PreviewColumns(PaneId, TabId),
     /// The explorer.
     Explorer,
     /// The list in the bottom panel.
@@ -47,6 +49,24 @@ pub enum Scrolls {
     Tunnels,
     /// The list of the Docker tab.
     Docker,
+}
+
+impl Scrolls {
+    /// Whether it scrolls sideways.
+    pub fn sideways(self) -> bool {
+        matches!(self, Self::Columns(..) | Self::PreviewColumns(..))
+    }
+
+    /// The editor or preview it belongs to.
+    fn pane(self) -> Option<PaneId> {
+        match self {
+            Self::Lines(p, _)
+            | Self::Columns(p, _)
+            | Self::Preview(p, _)
+            | Self::PreviewColumns(p, _) => Some(p),
+            _ => None,
+        }
+    }
 }
 
 /// A slider placed this frame. Lengths are in cells along its axis.
@@ -179,7 +199,7 @@ impl Bar {
     /// Cell of the track under the pointer (clamped).
     fn cell(&self, col: u16, row: u16) -> u16 {
         let r = self.rect;
-        if matches!(self.scrolls, Scrolls::Columns(..)) {
+        if self.scrolls.sideways() {
             col.clamp(r.x, r.right() - 1) - r.x
         } else {
             row.clamp(r.y, r.bottom() - 1) - r.y
@@ -393,6 +413,14 @@ impl App {
             let what = Scrolls::Preview(pl.pane, tab);
             let rect = last_column(pl.body);
             bars.extend(Bar::new(what, rect, total, pl.body.h as usize, p.scroll));
+            // Its row was taken from the body if something is wider.
+            let b = pl.body;
+            if b.bottom() < pl.rect.bottom() {
+                let widest = p.rendered().map_or(0, |r| r.width);
+                let (what, page) = (Scrolls::PreviewColumns(pl.pane, tab), b.w.saturating_sub(2));
+                let rect = Rect::new(b.x, b.bottom(), b.w, 1);
+                bars.extend(Bar::new(what, rect, widest, page as usize, p.col));
+            }
         }
         // The first row of a dock is its header.
         let list = |dock: Option<Rect>| dock.map(|d| last_column(d.take_top(1).1));
@@ -443,6 +471,11 @@ impl App {
                     p.scroll = to;
                 }
             }
+            Scrolls::PreviewColumns(_, tab) => {
+                if let Some(p) = self.previews.get_mut(&tab) {
+                    p.col = to;
+                }
+            }
             Scrolls::GitFiles => self.git.scroll = to,
             Scrolls::GitDiff => self.git.diff_scroll = to,
             Scrolls::Search => self.search.scroll = to,
@@ -474,9 +507,7 @@ impl App {
             grab: held.then(|| cell - bar.start),
         };
         // A preview follows the editor beside it unless it has the focus.
-        if let Scrolls::Lines(pane, _) | Scrolls::Columns(pane, _) | Scrolls::Preview(pane, _) =
-            scrolls
-        {
+        if let Some(pane) = scrolls.pane() {
             self.ws.focus(pane);
             self.focus = Focus::Editor;
         }
@@ -502,6 +533,16 @@ impl App {
         drag
     }
 
+    /// The wheel turned sideways over `pane`. Returns whether that scrolls.
+    pub(crate) fn wheel_sideways(&mut self, pane: PaneId, n: isize) -> bool {
+        let wide = |b: &Bar| b.scrolls.sideways() && b.scrolls.pane() == Some(pane);
+        let bar = self.bars.placed.iter().position(wide);
+        if let Some(i) = bar {
+            self.wheel_bar(i, n);
+        }
+        bar.is_some()
+    }
+
     /// The wheel over slider `i`.
     pub(crate) fn wheel_bar(&mut self, i: usize, n: isize) {
         let Some(bar) = self.bars.placed.get(i) else {
@@ -512,6 +553,7 @@ impl App {
             Scrolls::Lines(_, t) => self.views.get(&t).map_or(0, |v| v.scroll_line),
             Scrolls::Columns(_, t) => self.views.get(&t).map_or(0, |v| v.scroll_col),
             Scrolls::Preview(_, t) => self.previews.get(&t).map_or(0, |p| p.scroll),
+            Scrolls::PreviewColumns(_, t) => self.previews.get(&t).map_or(0, |p| p.col),
             Scrolls::GitFiles => self.git.scroll,
             Scrolls::GitDiff => self.git.diff_scroll,
             Scrolls::Search => self.search.scroll,
