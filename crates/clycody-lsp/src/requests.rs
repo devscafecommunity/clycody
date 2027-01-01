@@ -23,6 +23,13 @@ pub enum RequestKind {
         /// or while typing a word.
         trigger: Option<char>,
     },
+    /// The whole document laid out again.
+    Formatting {
+        /// Columns of a step of indentation.
+        tab_size: u32,
+        /// Indent with spaces.
+        spaces: bool,
+    },
 }
 
 impl RequestKind {
@@ -33,6 +40,7 @@ impl RequestKind {
             Self::References => ("textDocument/references", "referencesProvider"),
             Self::Hover => ("textDocument/hover", "hoverProvider"),
             Self::Completion { .. } => ("textDocument/completion", "completionProvider"),
+            Self::Formatting { .. } => ("textDocument/formatting", "documentFormattingProvider"),
         }
     }
 }
@@ -84,6 +92,13 @@ pub enum Reply {
         /// The server wants to be asked again as the word grows.
         incomplete: bool,
         /// Encoding of the edit ranges.
+        encoding: PositionEncoding,
+    },
+    /// Edits that format the document, all relative to its text as it was.
+    Edits {
+        /// Range and new text of each.
+        edits: Vec<(Range, String)>,
+        /// Encoding of the ranges.
         encoding: PositionEncoding,
     },
 }
@@ -194,6 +209,12 @@ impl Pending {
             RequestKind::Completion { trigger: None } => {
                 params["context"] = json!({ "triggerKind": 1 });
             }
+            RequestKind::Formatting { tab_size, spaces } => {
+                if let Some(p) = params.as_object_mut() {
+                    p.remove("position");
+                }
+                params["options"] = json!({ "tabSize": tab_size, "insertSpaces": spaces });
+            }
             _ => {}
         }
         Ok(json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
@@ -241,6 +262,10 @@ fn parse_reply(kind: RequestKind, result: &Value, encoding: PositionEncoding) ->
                 encoding,
             }
         }
+        RequestKind::Formatting { .. } => Reply::Edits {
+            edits: parse_edits(result),
+            encoding,
+        },
         RequestKind::Definition | RequestKind::References => Reply::Locations {
             locations: parse_locations(result),
             encoding,
@@ -272,6 +297,16 @@ fn parse_locations(v: &Value) -> Vec<Location> {
         .collect()
 }
 
+/// `TextEdit[]` or `null`.
+fn parse_edits(v: &Value) -> Vec<(Range, String)> {
+    let edit = |e: &Value| Some((parse_range(&e["range"]), e["newText"].as_str()?.to_string()));
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(edit)
+        .collect()
+}
+
 fn parse_completion(v: &Value) -> Option<CompletionItem> {
     let label = v["label"].as_str()?.to_string();
     let text = |key: &str| v[key].as_str().map(str::to_string);
@@ -300,17 +335,7 @@ fn parse_completion(v: &Value) -> Option<CompletionItem> {
                 .map(str::to_string)
         })
         .filter(|d| !d.is_empty());
-    let additional_edits = v["additionalTextEdits"]
-        .as_array()
-        .map(|edits| {
-            edits
-                .iter()
-                .filter_map(|e| {
-                    Some((parse_range(&e["range"]), e["newText"].as_str()?.to_string()))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let additional_edits = parse_edits(&v["additionalTextEdits"]);
     Some(CompletionItem {
         kind: v["kind"]
             .as_u64()
@@ -453,6 +478,32 @@ mod tests {
         for unsupported in [RequestKind::Hover, RequestKind::Definition] {
             let e = p.encode(&request(unsupported), &caps, PositionEncoding::Utf16);
             assert!(e.unwrap_err().contains("does not support"));
+        }
+    }
+
+    #[test]
+    fn formatting() {
+        let caps = json!({ "documentFormattingProvider": true });
+        let enc = PositionEncoding::Utf16;
+        let mut p = Pending::default();
+        let kind = RequestKind::Formatting {
+            tab_size: 2,
+            spaces: true,
+        };
+        let m = p.encode(&request(kind), &caps, enc).unwrap();
+        assert_eq!(m["params"]["options"]["tabSize"], 2);
+        let at = |c: u32| json!({ "line": 0, "character": c });
+        let edit = json!({ "range": { "start": at(1), "end": at(2) }, "newText": "x" });
+        for (result, n) in [(json!([edit]), 1), (Value::Null, 0)] {
+            let id = p.encode(&request(kind), &caps, enc).unwrap()["id"].clone();
+            let event = p.resolve(&json!({ "id": id, "result": result }), enc);
+            let Some(LspEvent::Response { result, .. }) = event else {
+                panic!("expected a response");
+            };
+            let Ok(Reply::Edits { edits, .. }) = result else {
+                panic!("expected edits");
+            };
+            assert_eq!(edits.len(), n);
         }
     }
 

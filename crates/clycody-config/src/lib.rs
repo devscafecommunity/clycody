@@ -97,6 +97,16 @@ pub struct FilesSettings {
     pub hide_ignored: bool,
 }
 
+/// `[format]` settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormatSettings {
+    /// Format documents when they are saved.
+    pub on_save: bool,
+    /// Let formatters run code of the project (Prettier plugins and
+    /// configurations written in JavaScript).
+    pub run_project_code: bool,
+}
+
 /// `[appearance]` settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppearanceSettings {
@@ -197,6 +207,8 @@ pub struct Config {
     pub appearance: AppearanceSettings,
     /// Which files are shown.
     pub files: FilesSettings,
+    /// Formatting documents.
+    pub format: FormatSettings,
     /// Preset plus overrides.
     pub keymap: Keymap,
     lsp: BTreeMap<String, LspSettings>,
@@ -210,6 +222,7 @@ impl Default for Config {
             layout: LayoutSettings::default(),
             appearance: AppearanceSettings::default(),
             files: FilesSettings::default(),
+            format: FormatSettings::default(),
             keymap: Keymap::cua(),
             lsp: BTreeMap::new(),
             lint: BTreeMap::new(),

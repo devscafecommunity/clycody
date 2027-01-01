@@ -20,6 +20,7 @@ pub(crate) struct PartialConfig {
     layout: PartialLayout,
     appearance: PartialAppearance,
     files: PartialFiles,
+    format: PartialFormat,
     keymap: PartialKeymap,
     lsp: BTreeMap<Language, PartialLsp>,
     lint: BTreeMap<LinterName, PartialLint>,
@@ -56,6 +57,13 @@ struct PartialAppearance {
     theme: Option<ThemeName>,
     true_color: Option<crate::TrueColor>,
     icons: Option<crate::IconSet>,
+}
+
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct PartialFormat {
+    on_save: Option<bool>,
+    run_project_code: Option<bool>,
 }
 
 #[derive(Debug, Default, serde::Deserialize)]
@@ -152,6 +160,9 @@ impl PartialConfig {
                 dropped.push(format!("lsp.{}", language.0));
             }
         }
+        if self.format.run_project_code.take().is_some() {
+            dropped.push("format.run_project_code".to_string());
+        }
         let lint = std::mem::take(&mut self.lint);
         dropped.extend(lint.into_keys().map(|name| format!("lint.{}", name.0)));
         dropped
@@ -204,6 +215,9 @@ impl PartialConfig {
         );
         set(&mut config.appearance.icons, self.appearance.icons);
         set(&mut config.files.hide_ignored, self.files.hide_ignored);
+        let format = self.format;
+        set(&mut config.format.on_save, format.on_save);
+        set(&mut config.format.run_project_code, format.run_project_code);
         for o in self.keymap.overrides {
             match o.action.0.0 {
                 Some(action) => config.keymap.bind(o.scope.0, o.chord.0, action),

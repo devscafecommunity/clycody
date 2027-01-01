@@ -37,6 +37,7 @@ are optional, never required.
 | Editor | `F12` / `Shift+F12` | `lsp.goto_def` / `lsp.refs` |
 | Editor | `Alt+I` | `lsp.hover` |
 | Editor | `Alt+B` | `edit.match_bracket` |
+| Editor | `Alt+Shift+I` / `Ctrl+Shift+I` | `edit.format` |
 | Global | `Alt+-` | `nav.back` |
 | Global | `Ctrl+Shift+M` | `panel.problems` |
 | Diff review | `Alt+]` / `Alt+[` | `diff.next_hunk` / `diff.prev_hunk` |

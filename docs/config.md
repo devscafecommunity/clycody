@@ -46,6 +46,10 @@ fold_mode = "auto"             # "auto" (syntax tree, else indentation), "indent
 [files]
 hide_ignored = false           # true: leave out of the explorer, Go to File and search what .gitignore excludes
 
+[format]
+on_save = false                # format files when they are saved
+run_project_code = false       # let Prettier run plugins and .js configurations of the project (user config only)
+
 [layout]
 left_dock_width = 28           # 3 to 500
 bottom_dock_height = 10        # 3 to 200

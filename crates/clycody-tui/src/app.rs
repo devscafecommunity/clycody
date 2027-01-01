@@ -29,6 +29,7 @@ use crate::editor::{self, EditorConfig, EditorKey, View};
 use crate::explorer::Explorer;
 use crate::find::Find;
 use crate::folding::{LineShift, ViewFolds};
+use crate::format::{FormatJob, Formatting};
 use crate::git_ui::GitState;
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
 use crate::magic::MagicMode;
@@ -276,6 +277,11 @@ pub struct App {
     /// Open completion popup.
     pub completion: Option<Completion>,
     pub(crate) completion_seq: u64,
+    /// Formatting in progress.
+    pub(crate) format: Option<Formatting>,
+    pub(crate) format_seq: u64,
+    /// Formatter for the UI loop to run.
+    pub format_out: Option<FormatJob>,
     /// Completion trigger chars per server key; `None` if it cannot complete.
     pub(crate) completion_triggers: HashMap<String, Option<Vec<char>>>,
     /// Fold state per view.
@@ -364,6 +370,9 @@ impl App {
             trash: crate::files::trash,
             completion: None,
             completion_seq: 0,
+            format: None,
+            format_seq: 0,
+            format_out: None,
             completion_triggers: HashMap::new(),
             folds: HashMap::new(),
             previews: HashMap::new(),
@@ -532,7 +541,7 @@ impl App {
         if due.iter().flatten().any(|t| *t <= now) {
             return true;
         }
-        if self.search_tick(now) || self.check_theme_file(now) {
+        if self.format_tick(now) || self.search_tick(now) || self.check_theme_file(now) {
             return true;
         }
         // A highlighted border fades.
@@ -758,7 +767,7 @@ impl App {
         self.armed = None;
     }
 
-    fn save(&mut self, doc: DocId) -> bool {
+    pub(crate) fn save(&mut self, doc: DocId) -> bool {
         let shown = self.display_path(doc);
         let Some(buf) = self.docs.get_mut(&doc) else {
             return false;
@@ -966,9 +975,7 @@ impl App {
             Action::PaletteGotoLine => self.open_palette(":"),
             Action::CommandCenter => self.open_palette_with(Palette::everything()),
             Action::FileSave => match editor {
-                Some((_, _, doc)) => {
-                    self.save(doc);
-                }
+                Some((_, _, doc)) => self.save_formatted(doc),
                 None => self.warn("Nothing to save"),
             },
             Action::FileSaveAll => {
@@ -1135,6 +1142,7 @@ impl App {
             Action::LspRefs => self.ask(RequestKind::References),
             Action::LspHover => self.ask(RequestKind::Hover),
             Action::LspComplete => self.complete(true, None),
+            Action::EditFormat => self.format_document(false),
             Action::BracketMatch => self.match_bracket(),
             Action::FoldToggle => self.toggle_fold(),
             Action::MagicKey => self.start_magic(MagicMode::Move),
@@ -1296,6 +1304,7 @@ impl App {
             self.preview_deadline(),
             self.structure_deadline(),
             self.search_deadline(),
+            self.format_deadline(),
         ]
         .into_iter()
         .flatten()
@@ -1344,6 +1353,9 @@ impl App {
                     } => (items, incomplete, encoding),
                     _ => (Vec::new(), false, PositionEncoding::Utf16),
                 }));
+            }
+            LspEvent::Response { id, result } if self.is_format_reply(id) => {
+                self.format_reply(id, result);
             }
             LspEvent::Response { id, result } => self.answered(id, result),
             LspEvent::Status { server_id, message } => {
