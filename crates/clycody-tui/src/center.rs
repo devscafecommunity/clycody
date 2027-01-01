@@ -151,12 +151,11 @@ impl App {
                 all.push((s.title, hits.map(matched).collect()));
             }
             // A workspace has thousands: only the matches become rows.
-            let hit = |r: Ranked| {
-                let path = self.files[r.index].clone();
+            let hits = self.rank_files(needle, MATCHES).into_iter();
+            let hits = hits.map(|(score, positions, path)| {
                 let open = PaletteAction::OpenFile(path.clone());
-                (r.score, r.positions, item(path, String::new(), open))
-            };
-            let hits = rank(needle, &self.files, MATCHES).into_iter().map(hit);
+                (score, positions, item(path, String::new(), open))
+            });
             all.push(("Workspace files", hits.map(matched).collect()));
             let best = all
                 .iter()

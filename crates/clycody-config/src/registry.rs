@@ -237,6 +237,14 @@ pub fn settings() -> Vec<SettingInfo> {
             true,
         ),
         s(
+            "files.hide_ignored",
+            "Files",
+            "Hide Files Ignored by Git",
+            "Leave out of the explorer, Go to File and workspace search what .gitignore excludes. Off: they are shown too, dimmed in the explorer and after the others in results.",
+            SettingKind::Bool,
+            true,
+        ),
+        s(
             "layout.left_dock_width",
             "Layout",
             "Explorer Width",
@@ -347,6 +355,7 @@ impl Config {
             ),
             "editor.scroll_off" => Int(e.scroll_off as i64),
             "editor.scroll_lines" => Int(e.scroll_lines as i64),
+            "files.hide_ignored" => Bool(self.files.hide_ignored),
             "layout.left_dock_width" => Int(l.left_dock_width.into()),
             "layout.bottom_dock_height" => Int(l.bottom_dock_height.into()),
             "layout.min_pane_width" => Int(l.limits.min_pane_width.into()),

@@ -17,6 +17,7 @@ pub const SECTIONS: &[&str] = &[
     "Modified",
     "Appearance",
     "Editor",
+    "Files",
     "Layout",
     "Linting",
     "Languages",

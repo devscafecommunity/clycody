@@ -14,6 +14,7 @@ use crate::find::matches;
 use crate::input::KeyInput;
 use crate::nav::{Panel, Place, Places};
 use crate::prompt::{LineInput, Purpose};
+use crate::walk::walk_files;
 
 /// The search stops here: nobody reads more.
 const MAX_HITS: usize = 5_000;
@@ -39,6 +40,8 @@ pub struct SearchRequest {
     pub regex: Regex,
     /// Text of documents with unsaved changes, which wins over the disk.
     pub unsaved: HashMap<PathBuf, String>,
+    /// Leave out what Git ignores.
+    pub hide_ignored: bool,
 }
 
 /// Some results.
@@ -55,14 +58,6 @@ pub struct SearchBatch {
 /// Runs `req`, passing batches to `emit`. Stops when `latest` moves on to
 /// another search or `emit` returns false.
 pub fn run(req: &SearchRequest, latest: &AtomicU64, mut emit: impl FnMut(SearchBatch) -> bool) {
-    let files = ignore::WalkBuilder::new(&req.root)
-        .hidden(false)
-        .require_git(false)
-        .filter_entry(|e| e.file_name() != ".git")
-        .sort_by_file_name(Ord::cmp)
-        .build()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()));
     let batch = |hits, done| SearchBatch {
         id: req.id,
         hits,
@@ -70,11 +65,12 @@ pub fn run(req: &SearchRequest, latest: &AtomicU64, mut emit: impl FnMut(SearchB
     };
     let mut hits = Vec::new();
     let mut total = 0;
-    for file in files {
+    let mut stopped = false;
+    walk_files(&req.root, req.hide_ignored, |path, _| {
         if latest.load(Ordering::Relaxed) != req.id {
-            return;
+            stopped = true;
+            return false;
         }
-        let path = file.into_path();
         let text = match req.unsaved.get(&path) {
             Some(text) => Some(text.clone()),
             None => read(&path),
@@ -85,11 +81,15 @@ pub fn run(req: &SearchRequest, latest: &AtomicU64, mut emit: impl FnMut(SearchB
         }
         total += hits.len() - before;
         if total >= MAX_HITS {
-            break;
+            return false;
         }
-        if hits.len() >= BATCH && !emit(batch(std::mem::take(&mut hits), false)) {
-            return;
+        if hits.len() >= BATCH {
+            stopped = !emit(batch(std::mem::take(&mut hits), false));
         }
+        !stopped
+    });
+    if stopped {
+        return;
     }
     emit(batch(hits, true));
 }
@@ -210,6 +210,7 @@ impl App {
             root: self.root.clone(),
             regex,
             unsaved,
+            hide_ignored: self.settings().files.hide_ignored,
         });
         self.info(format!("Searching for \"{text}\"…"));
         Ok(())
@@ -286,6 +287,7 @@ mod tests {
             root: d.clone(),
             regex: Regex::new("needle").unwrap(),
             unsaved: HashMap::from([(d.join("a.txt"), "needle needle".into())]),
+            hide_ignored: true,
         };
         let go = |req: &SearchRequest, latest: u64| {
             let mut out = Vec::new();
@@ -305,6 +307,9 @@ mod tests {
             .collect();
         let (a, b) = (d.join("a.txt"), d.join("sub/b.txt"));
         assert_eq!(names, [(a.clone(), 0), (a, 0), (b, 1)]);
+        req.hide_ignored = false;
+        let last = go(&req, 1)[0].hits.last().unwrap().path.clone();
+        assert_eq!(last, d.join("skipped"), "ignored files come last");
         assert!(go(&req, 2).is_empty(), "a newer search cancels it");
 
         fs::write(d.join("many"), "needle\n".repeat(MAX_HITS + 50)).unwrap();

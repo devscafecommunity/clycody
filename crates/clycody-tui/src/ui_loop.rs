@@ -15,20 +15,20 @@ use crossterm::event;
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
-use crate::app::App;
-use crate::explorer::index_files;
+use crate::app::{App, IndexRequest};
 use crate::input::{InputEvent, MouseKind, translate};
 use crate::search::{self, SearchBatch, SearchRequest};
 use crate::terminal::TerminalGuard;
 use crate::view;
+use crate::walk::{FileIndex, index_files};
 
 /// Events delivered to the UI thread.
 #[derive(Debug)]
 pub enum AppEvent {
     /// User input.
     Input(InputEvent),
-    /// Workspace file index finished.
-    FileIndex(Vec<String>),
+    /// Workspace files found for an index request.
+    FileIndex(u64, FileIndex),
     /// Language-server event.
     Lsp(LspEvent),
     /// Workspace search results.
@@ -79,12 +79,19 @@ fn spawn_reader(tx: Sender<AppEvent>, stop: Arc<AtomicBool>) -> thread::JoinHand
         .expect("spawn input thread")
 }
 
-fn spawn_indexer(tx: Sender<AppEvent>, root: std::path::PathBuf) {
+fn spawn_indexer(tx: Sender<AppEvent>, root: std::path::PathBuf, req: IndexRequest) {
     let _ = thread::Builder::new()
         .name("clycody-index".into())
         .spawn(move || {
-            let files = index_files(&root, MAX_INDEXED_FILES);
-            let _ = tx.send(AppEvent::FileIndex(files));
+            let send = |index| {
+                let _ = tx.send(AppEvent::FileIndex(req.id, index));
+            };
+            send(index_files(
+                &root,
+                MAX_INDEXED_FILES,
+                req.hide_ignored,
+                send,
+            ));
         });
 }
 
@@ -143,7 +150,7 @@ fn apply(app: &mut App, ev: AppEvent, pending_drag: &mut Option<InputEvent>) {
             }
             app.handle(input);
         }
-        AppEvent::FileIndex(files) => app.set_files(files),
+        AppEvent::FileIndex(id, index) => app.index_done(id, index),
         AppEvent::Search(batch) => app.search_batch(batch),
         AppEvent::Lsp(ev) => {
             if let Some(d) = pending_drag.take() {
@@ -179,7 +186,6 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
     let (tx, rx) = bounded::<AppEvent>(1024);
     let stop = Arc::new(AtomicBool::new(false));
     let reader = spawn_reader(tx.clone(), stop.clone());
-    spawn_indexer(tx.clone(), app.root.clone());
     spawn_config_watcher(tx.clone(), watcher, stop.clone());
     // Language servers run on their own runtime; events come back through the channel.
     let mut lsp = if std::env::var_os("CLYCODY_NO_LSP").is_some() {
@@ -234,6 +240,9 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
         app.git_tick(Instant::now());
         for req in app.git_out.drain(..) {
             let _ = git.send(req);
+        }
+        if let Some(req) = app.index_out.take() {
+            spawn_indexer(tx.clone(), app.root.clone(), req);
         }
         if let Some(req) = app.search_out.take() {
             spawn_search(tx.clone(), req, latest_search.clone());
@@ -338,7 +347,13 @@ mod tests {
         assert!(pending.is_none(), "flushed before the next non-drag event");
         apply(
             &mut app,
-            AppEvent::FileIndex(vec!["a.rs".into()]),
+            AppEvent::FileIndex(
+                0,
+                FileIndex {
+                    files: vec!["a.rs".into()],
+                    ..Default::default()
+                },
+            ),
             &mut pending,
         );
         assert!(app.files_ready);

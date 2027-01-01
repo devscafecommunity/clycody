@@ -243,21 +243,42 @@ pub fn fuzzy(pattern: &str, candidate: &str) -> Option<(i32, Vec<usize>)> {
 
 /// Ranks `candidates` against `pattern`, best first, keeping at most `limit`.
 /// Ties keep the original order.
-pub fn rank<S: AsRef<str>>(pattern: &str, candidates: &[S], limit: usize) -> Vec<Ranked> {
-    let mut out: Vec<Ranked> = candidates
-        .iter()
-        .enumerate()
-        .filter_map(|(index, c)| {
-            fuzzy(pattern, c.as_ref()).map(|(score, positions)| Ranked {
-                index,
+pub fn rank<S: AsRef<str> + Sync>(pattern: &str, candidates: &[S], limit: usize) -> Vec<Ranked> {
+    let part = |offset: usize, part: &[S]| -> Vec<Ranked> {
+        let scored = part.iter().enumerate().filter_map(|(i, c)| {
+            let (score, positions) = fuzzy(pattern, c.as_ref())?;
+            Some(Ranked {
+                index: offset + i,
                 score,
                 positions,
             })
-        })
-        .collect();
-    out.sort_by(|a, b| b.score.cmp(&a.score).then(a.index.cmp(&b.index)));
-    out.truncate(limit);
-    out
+        });
+        best(scored.collect(), limit)
+    };
+    if candidates.len() < PARALLEL || pattern.is_empty() {
+        return part(0, candidates);
+    }
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(MAX_THREADS));
+    let size = candidates.len().div_ceil(threads);
+    let found = std::thread::scope(|s| {
+        let chunks = candidates.chunks(size).enumerate();
+        let jobs: Vec<_> = chunks
+            .map(|(i, chunk)| s.spawn(move || part(i * size, chunk)))
+            .collect();
+        let results = jobs.into_iter().map(|j| j.join().unwrap_or_default());
+        results.flatten().collect()
+    });
+    best(found, limit)
+}
+
+/// Lists longer than this are ranked on several threads.
+const PARALLEL: usize = 4_000;
+const MAX_THREADS: usize = 8;
+
+fn best(mut all: Vec<Ranked>, limit: usize) -> Vec<Ranked> {
+    all.sort_by(|a, b| b.score.cmp(&a.score).then(a.index.cmp(&b.index)));
+    all.truncate(limit);
+    all
 }
 
 #[cfg(test)]
@@ -336,5 +357,22 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![0, 1, 2]
         );
+    }
+
+    #[test]
+    fn long_lists_rank_the_same() {
+        let all: Vec<String> = (0..PARALLEL * 2)
+            .map(|i| format!("src/part{}/view_{i}.rs", i % 7))
+            .collect();
+        let long = rank("view9", &all, 50);
+        let scored = all.iter().enumerate().filter_map(|(index, c)| {
+            let (score, positions) = fuzzy("view9", c)?;
+            Some(Ranked {
+                index,
+                score,
+                positions,
+            })
+        });
+        assert_eq!(long, best(scored.collect(), 50));
     }
 }

@@ -192,3 +192,51 @@ fn delete_asks_and_closes_tabs() {
     assert!(a.prompt.is_none() && status(&a).1);
     let _ = fs::remove_file(other);
 }
+
+#[test]
+fn files_ignored_by_git_are_shown_unless_hidden() {
+    use crate::app::IndexRequest;
+    use crate::walk::index_files;
+    let (mut a, d) = app("ignored");
+    fs::write(d.join(".gitignore"), "main-local.php\nvendor/\n").unwrap();
+    fs::create_dir(d.join("vendor")).unwrap();
+    for name in ["main-local.php", "main.php", "vendor/main.php"] {
+        fs::write(d.join(name), "<?php\n").unwrap();
+    }
+    a.explorer.refresh();
+    let index = |a: &mut App| {
+        let req = a.index_out.take().unwrap();
+        let found = index_files(&d, 100, req.hide_ignored, |_| {});
+        a.index_done(req.id, found);
+        req
+    };
+    assert_eq!(index(&mut a), IndexRequest::default());
+    assert!(screen(&mut a).concat().contains("main-local.php"));
+    let labels = |a: &App| -> Vec<String> {
+        let p = a.palette.as_ref().unwrap();
+        p.items.iter().map(|i| i.label.clone()).collect()
+    };
+    key(&mut a, "ctrl+p");
+    typ(&mut a, "main");
+    assert_eq!(
+        labels(&a),
+        [
+            "main.php",
+            "src/main.rs",
+            "main-local.php",
+            "vendor/main.php"
+        ]
+    );
+    typ(&mut a, "-local");
+    assert_eq!(labels(&a), ["main-local.php"]);
+    key(&mut a, "esc");
+
+    let src = clycody_config::ConfigSources::new(None, &d, &["files.hide_ignored=true".into()]);
+    a.reload_config(src.unwrap().load());
+    assert!(!screen(&mut a).concat().contains("main-local.php"));
+    let old = crate::walk::FileIndex::default();
+    a.index_done(0, old);
+    assert!(!a.files.is_empty(), "an old answer is dropped");
+    assert!(index(&mut a).hide_ignored);
+    assert!(a.bulk_files.is_empty() && a.files.contains(&"main.php".into()));
+}

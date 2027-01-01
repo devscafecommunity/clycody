@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::walk::list_dir;
+
 /// One visible row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Node {
@@ -15,6 +17,8 @@ pub struct Node {
     pub is_dir: bool,
     /// Expanded (directories only).
     pub expanded: bool,
+    /// Ignored by Git, or inside a folder that is.
+    pub ignored: bool,
 }
 
 /// Explorer state.
@@ -28,35 +32,10 @@ pub struct Explorer {
     pub selected: usize,
     /// First visible row.
     pub scroll: usize,
+    /// Leave out what Git ignores.
+    hide_ignored: bool,
     /// Selection and height last brought into view.
     followed: Option<(usize, usize)>,
-}
-
-/// Lists a directory: dirs first, then files, case-insensitive; respects
-/// `.gitignore` and skips `.git`.
-pub fn list_dir(dir: &Path) -> Vec<(PathBuf, String, bool)> {
-    let mut out: Vec<(PathBuf, String, bool)> = ignore::WalkBuilder::new(dir)
-        .max_depth(Some(1))
-        .hidden(false)
-        .require_git(false)
-        .filter_entry(|e| e.file_name() != ".git")
-        .build()
-        .filter_map(Result::ok)
-        .filter(|e| e.depth() == 1)
-        .map(|e| {
-            let is_dir = e.file_type().is_some_and(|t| t.is_dir());
-            (
-                e.path().to_path_buf(),
-                e.file_name().to_string_lossy().into_owned(),
-                is_dir,
-            )
-        })
-        .collect();
-    out.sort_by(|a, b| {
-        b.2.cmp(&a.2)
-            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
-    });
-    out
 }
 
 impl Explorer {
@@ -78,7 +57,7 @@ impl Explorer {
             .filter(|n| n.expanded)
             .map(|n| n.path.clone())
             .collect();
-        self.rows = children(&self.root, 0);
+        self.rows = self.children(&self.root, 0, false);
         let mut i = 0;
         while i < self.rows.len() {
             if self.rows[i].is_dir && expanded.contains(&self.rows[i].path) {
@@ -87,6 +66,27 @@ impl Explorer {
             i += 1;
         }
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+    }
+
+    /// Shows or hides what Git ignores.
+    pub fn set_hide_ignored(&mut self, hide: bool) {
+        if self.hide_ignored != hide {
+            self.hide_ignored = hide;
+            self.refresh();
+        }
+    }
+
+    fn children(&self, dir: &Path, depth: usize, ignored: bool) -> Vec<Node> {
+        let entries = list_dir(dir, self.hide_ignored).into_iter();
+        let node = |e: crate::walk::Entry| Node {
+            path: e.path,
+            name: e.name,
+            depth,
+            is_dir: e.is_dir,
+            expanded: false,
+            ignored: ignored || e.ignored,
+        };
+        entries.map(node).collect()
     }
 
     /// Follows a renamed path, keeping its folders expanded.
@@ -105,7 +105,7 @@ impl Explorer {
         if !n.is_dir || n.expanded {
             return;
         }
-        let kids = children(&n.path, n.depth + 1);
+        let kids = self.children(&n.path, n.depth + 1, n.ignored);
         self.rows[row].expanded = true;
         self.rows.splice(row + 1..row + 1, kids);
     }
@@ -195,40 +195,6 @@ impl Explorer {
     }
 }
 
-fn children(dir: &Path, depth: usize) -> Vec<Node> {
-    list_dir(dir)
-        .into_iter()
-        .map(|(path, name, is_dir)| Node {
-            path,
-            name,
-            depth,
-            is_dir,
-            expanded: false,
-        })
-        .collect()
-}
-
-/// Every non-ignored file under `root`, relative, sorted (at most `limit`).
-pub fn index_files(root: &Path, limit: usize) -> Vec<String> {
-    let mut out: Vec<String> = ignore::WalkBuilder::new(root)
-        .hidden(false)
-        .require_git(false)
-        .filter_entry(|e| e.file_name() != ".git")
-        .build()
-        .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_some_and(|t| t.is_file()))
-        .filter_map(|e| {
-            e.path()
-                .strip_prefix(root)
-                .ok()
-                .map(|p| p.to_string_lossy().replace('\\', "/"))
-        })
-        .take(limit)
-        .collect();
-    out.sort();
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,7 +226,10 @@ mod tests {
     fn listing_and_expansion() {
         let d = fixture("tree");
         let mut e = Explorer::new(&d);
-        assert_eq!(names(&e), vec!["src", ".gitignore", "b.txt", "README.md"]);
+        assert_eq!(
+            names(&e),
+            vec!["src", "target", ".gitignore", "b.txt", "README.md"]
+        );
         e.expand(0);
         assert_eq!(
             names(&e),
@@ -268,6 +237,7 @@ mod tests {
                 "src",
                 "  nested",
                 "  main.rs",
+                "target",
                 ".gitignore",
                 "b.txt",
                 "README.md"
@@ -278,8 +248,12 @@ mod tests {
         assert_eq!(e.parent_of(2), Some(1));
         assert_eq!(e.parent_of(0), None);
         e.selected = 4;
+        assert_eq!(e.rows[4].name, "target");
         e.collapse(0);
-        assert_eq!(names(&e), vec!["src", ".gitignore", "b.txt", "README.md"]);
+        assert_eq!(
+            names(&e),
+            vec!["src", "target", ".gitignore", "b.txt", "README.md"]
+        );
         assert_eq!(e.selected, 1, "selection follows its row");
         e.selected = 0;
         e.toggle(0);
@@ -289,9 +263,9 @@ mod tests {
         e.toggle(0);
         assert_eq!(e.selected, 0, "selection inside collapsed dir moves to it");
         e.toggle(99);
-        e.expand(1); // file: no-op
-        e.collapse(1);
-        assert_eq!(e.rows.len(), 4);
+        e.expand(2); // file: no-op
+        e.collapse(2);
+        assert_eq!(e.rows.len(), 5);
     }
 
     #[test]
@@ -314,9 +288,9 @@ mod tests {
         let d = fixture("sel");
         let mut e = Explorer::new(&d);
         e.move_selection(10);
-        assert_eq!(e.selected, 3);
+        assert_eq!(e.selected, 4);
         e.ensure_visible(2);
-        assert_eq!(e.scroll, 2);
+        assert_eq!(e.scroll, 3);
         e.move_selection(-10);
         e.ensure_visible(2);
         assert_eq!((e.selected, e.scroll), (0, 0));
@@ -324,19 +298,16 @@ mod tests {
     }
 
     #[test]
-    fn file_index_respects_gitignore() {
-        let d = fixture("index");
-        let files = index_files(&d, 100);
-        assert_eq!(
-            files,
-            vec![
-                ".gitignore",
-                "README.md",
-                "b.txt",
-                "src/main.rs",
-                "src/nested/deep.rs"
-            ]
-        );
-        assert_eq!(index_files(&d, 2).len(), 2);
+    fn ignored_entries_show_unless_hidden() {
+        let d = fixture("ignored");
+        let mut e = Explorer::new(&d);
+        assert_eq!(e.rows[1].name, "target");
+        assert!(e.rows[1].ignored && !e.rows[0].ignored);
+        e.expand(1);
+        assert!(e.rows[2].name == "out" && e.rows[2].ignored, "inherited");
+        e.expand(0);
+        e.set_hide_ignored(true);
+        assert!(e.rows[0].expanded, "stays open");
+        assert!(e.rows.iter().all(|n| !n.ignored && n.name != "target"));
     }
 }
