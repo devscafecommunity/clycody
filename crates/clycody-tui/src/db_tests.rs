@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use clycody_db::{Cell, Db, Error, Target};
-use clycody_layout::{Action, Rect};
+use clycody_layout::{Action, Rect, TabContent};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
 use crate::app::App;
@@ -221,4 +221,15 @@ fn removing_from_the_list_disconnects() {
     ));
     work(&mut a, &mut pool);
     assert!(a.db.all.is_empty() && d.join("shop.db").exists());
+}
+
+#[test]
+fn splitting_does_not_make_a_second_one() {
+    let (mut a, _) = app("db-split");
+    a.run(Action::DatabasesToggle);
+    a.run(Action::SplitVertical);
+    let all =
+        a.ws.tabs()
+            .filter(|(_, t)| t.content == TabContent::Databases);
+    assert_eq!(all.count(), 1);
 }

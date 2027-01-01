@@ -320,6 +320,7 @@ impl Workspace {
                     | TabContent::Search
                     | TabContent::Tunnels
                     | TabContent::Docker
+                    | TabContent::Databases
             )
         };
         let content = self.active_tab().map(|t| t.content).filter(|c| !once(c));

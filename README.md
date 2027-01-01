@@ -170,6 +170,10 @@ The **Tunnels** tab lists the servers of your `~/.ssh/config`: open a terminal o
 ports through it (`5432`, `8080:db:5432`, `socks 1080`, `remote 9000:3000`). While you are connected,
 the status bar says to where. It uses your `ssh`, keys and agent; passwords go straight to it.
 
+The **Databases** tab opens MySQL, MariaDB, PostgreSQL and SQLite: browse the tables, change a value
+or delete a row, and run SQL. Passwords are asked for and never saved. Databases on other machines
+are reached through a tunnel.
+
 The **Docker** tab lists containers by Compose project, images and volumes: start, stop, restart or
 remove them, follow a log, or open a shell in one.
 
@@ -274,6 +278,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Alt+G` | Go to the Git tab and back |
 | `Alt+U` | Go to the Tunnels tab and back |
 | `Alt+D` | Go to the Docker tab and back |
+| `Alt+S` | Go to the Databases tab and back |
 | In the Git tab | `Space` stage / unstage the file or group, `A` stage all, `U` unstage all, `C` commit, `Enter` open the file, `PgUp`/`PgDn` scroll the diff, `R` refresh |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy the terminal selection / paste into the terminal |
 | `Ctrl+Shift+E` / `Ctrl+E` | Focus explorer / editor |
@@ -309,7 +314,7 @@ mouse actions as files. A new terminal opens below the document and a new agent 
 there is room. Splitting a terminal starts another one, and closing a working agent asks twice.
 
 **While a terminal has focus** every key goes to the program, except the chords above for tabs,
-groups and borders with arrows, `PgUp`/`PgDn` or `Shift`, ``Ctrl+` ``/`Alt+T`, `Alt+A`, `Alt+G`, `Alt+U`, `Alt+D`,
+groups and borders with arrows, `PgUp`/`PgDn` or `Shift`, ``Ctrl+` ``/`Alt+T`, `Alt+A`, `Alt+G`, `Alt+U`, `Alt+D`, `Alt+S`,
 `Ctrl+Shift+C`/`V`, `Ctrl+Shift+P`, `Ctrl+P`, `Ctrl+,` and `Ctrl+Q`. `Ctrl+C` copies when text is
 selected and interrupts the program otherwise.
 
@@ -406,6 +411,7 @@ minimal build can drop them.
 | `clycody-config` | Layered TOML settings, validation, change detection |
 | `clycody-agent` | Agent drivers, context manifest, redaction, command sandbox |
 | `clycody-ssh` | SSH servers and tunnels through the `ssh` program |
+| `clycody-db` | MySQL, PostgreSQL and SQLite databases |
 | `clycody-docker` | Docker containers, images and volumes through the `docker` program |
 | `clycody-git` | Git status, diffs, staging and commits through the `git` program |
 | `clycody-term` | Integrated terminal: programs on PTYs and a terminal emulator |

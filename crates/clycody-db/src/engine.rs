@@ -119,6 +119,8 @@ fn run_pg(c: &mut postgres::Client, sql: &str, max: usize) -> Result<Raw, postgr
     let cursor = reads(sql);
     let messages = if cursor {
         let sql = sql.trim().trim_end_matches(';');
+        // FETCH takes 32 bits.
+        let max = max.min(1_000_000);
         let all = format!(
             "BEGIN; DECLARE clycody NO SCROLL CURSOR FOR {sql}\n; FETCH {max} FROM clycody; COMMIT"
         );

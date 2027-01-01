@@ -29,6 +29,7 @@ are optional, never required.
 | Global | `Alt+Shift+T` | `terminal.new` |
 | Global | `Alt+A` / `Alt+Shift+A` | `agents.toggle` / `agents.new` |
 | Global | `Alt+U` | `tunnels.toggle` |
+| Global | `Alt+S` | `databases.toggle` |
 | Global | `Alt+D` | `docker.toggle` |
 | Global | `Alt+G` | `git.toggle` (`git.commit` has no default key) |
 | Split/Tab | `Ctrl+W` / `Alt+Shift+W` | `tab.close_or_pane` (prompts if dirty) |
