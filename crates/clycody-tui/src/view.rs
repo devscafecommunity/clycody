@@ -333,6 +333,16 @@ fn draw_tab_bar(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             c.set_style(marker.bg(style.bg.unwrap_or_default()));
         }
     }
+    for a in &pl.arrows {
+        let (glyph, style) = match (a.right, a.more) {
+            (false, true) => ("‹", theme::text()),
+            (true, true) => ("›", theme::text()),
+            (false, false) => ("‹", theme::border()),
+            (true, false) => ("›", theme::border()),
+        };
+        let style = style.bg(theme::chrome().bg.unwrap_or_default());
+        put(buf, a.rect.x, a.rect.y, a.rect.right(), glyph, style);
+    }
 }
 
 /// Colours the icon at the start of a tab's label.

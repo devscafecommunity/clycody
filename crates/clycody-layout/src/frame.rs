@@ -1,11 +1,11 @@
 //! The layout pass: workspace + terminal size → rectangles + hit map.
 
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::geom::Rect;
 use crate::hit::{HitMap, HitTarget};
 use crate::tree::Divider;
-use crate::workspace::{DockSide, PaneId, Tab, TabId, Workspace};
+use crate::workspace::{DockSide, PaneId, Strip, Tab, TabId, Workspace};
 
 /// Size limits for the layout pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +49,22 @@ pub struct TabSlot {
     pub active: bool,
 }
 
+/// An arrow that scrolls a tab strip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Arrow {
+    /// Cells that react to the mouse.
+    pub rect: Rect,
+    /// To the right, not the left.
+    pub right: bool,
+    /// There are tabs that way.
+    pub more: bool,
+}
+
+/// Cells of each arrow.
+const ARROW: u16 = 2;
+/// Narrower strips have no arrows.
+const ARROWS_MIN: u16 = 12;
+
 /// A laid-out pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PaneLayout {
@@ -62,6 +78,10 @@ pub struct PaneLayout {
     pub body: Rect,
     /// Visible tabs.
     pub tabs: Vec<TabSlot>,
+    /// Arrows at the end of the strip, when the tabs do not fit.
+    pub arrows: Vec<Arrow>,
+    /// Scroll position of the strip, to keep for the next frame.
+    pub strip: Strip,
     /// Has keyboard focus.
     pub focused: bool,
 }
@@ -186,7 +206,11 @@ pub fn compute(
                 )
             })
             .collect();
-        let tabs = place_tabs(tab_bar, &labels, pane.active);
+        let (tabs, arrows, strip) = place_tabs(tab_bar, &labels, pane.active, pane.strip);
+        for a in &arrows {
+            let (pane, right) = (pane_id, a.right);
+            f.hits.push(a.rect, 1, HitTarget::TabScroll { pane, right });
+        }
         for s in &tabs {
             f.hits.push(
                 s.rect,
@@ -211,41 +235,93 @@ pub fn compute(
             tab_bar,
             body,
             tabs,
+            arrows,
+            strip,
             focused: pane_id == ws.focused(),
         });
     }
     f
 }
 
-/// Places labels in a strip, scrolling so the active one is visible.
-fn place_tabs(bar: Rect, labels: &[(TabId, String)], active: usize) -> Vec<TabSlot> {
+/// Places labels in a strip, from where it is scrolled to. The active tab is
+/// brought into view when it, its place or the width is new.
+fn place_tabs(
+    bar: Rect,
+    labels: &[(TabId, String)],
+    active: usize,
+    strip: Strip,
+) -> (Vec<TabSlot>, Vec<Arrow>, Strip) {
     if labels.is_empty() {
-        return Vec::new();
+        return Default::default();
     }
     let active = active.min(labels.len() - 1);
-    let widths: Vec<u16> = labels.iter().map(|(_, l)| l.width() as u16).collect();
-    let mut start = 0;
-    while start < active && widths[start..=active].iter().sum::<u16>() > bar.w {
-        start += 1;
-    }
-    let mut x = bar.x;
-    let mut out = Vec::new();
-    for (i, (id, label)) in labels.iter().enumerate().skip(start) {
-        let w = widths[i];
-        if x + w > bar.right() {
-            break;
+    let widths: Vec<usize> = labels.iter().map(|(_, l)| l.width()).collect();
+    let overflow = widths.iter().sum::<usize>() > bar.w as usize;
+    let arrows = overflow && bar.w >= ARROWS_MIN;
+    let room = bar.w - if arrows { 2 * ARROW } else { 0 };
+    let fits = |from: usize, to: usize| widths[from..=to].iter().sum::<usize>() <= room as usize;
+    let end = labels.len() - 1;
+    // Farther would leave room unused.
+    let last = (0..end).find(|i| fits(*i, end)).unwrap_or(end);
+    let seen = Some((labels[active].0, active, bar.w));
+    let mut first = strip.first.min(last);
+    if strip.seen != seen {
+        first = first.min(active);
+        while first < active && !fits(first, active) {
+            first += 1;
         }
-        let rect = Rect::new(x, bar.y, w, 1);
+    }
+    let right = bar.x + room;
+    let mut x = bar.x;
+    let mut out: Vec<TabSlot> = Vec::new();
+    for (i, (id, label)) in labels.iter().enumerate().skip(first) {
+        let free = right - x;
+        // One wider than the strip is cut, so there is always one.
+        let label = match widths[i] <= free as usize {
+            true => label.clone(),
+            false if out.is_empty() && free > 4 => cut(label, free as usize),
+            false => break,
+        };
+        let w = label.width() as u16;
         out.push(TabSlot {
             tab: *id,
-            rect,
+            rect: Rect::new(x, bar.y, w, 1),
             close: Rect::new(x + w - 2, bar.y, 1, 1),
-            label: label.clone(),
+            label,
             active: i == active,
         });
         x += w;
     }
-    out
+    let arrow = |right_way: bool| Arrow {
+        rect: Rect::new(right + if right_way { ARROW } else { 0 }, bar.y, ARROW, 1),
+        right: right_way,
+        more: if right_way {
+            first + out.len() < labels.len()
+        } else {
+            first > 0
+        },
+    };
+    let arrows = match arrows {
+        true => vec![arrow(false), arrow(true)],
+        false => Vec::new(),
+    };
+    (out, arrows, Strip { first, seen })
+}
+
+/// A tab's label cut to `width` cells. Its last two are the close button.
+fn cut(label: &str, width: usize) -> String {
+    let button = label.char_indices().rev().nth(1).map_or(0, |(i, _)| i);
+    let (title, button) = label.split_at(button);
+    let mut out = String::new();
+    let mut used = button.width() + 2;
+    for c in title.chars() {
+        used += c.width().unwrap_or(0);
+        if used > width {
+            break;
+        }
+        out.push(c);
+    }
+    format!("{out}… {button}")
 }
 
 #[cfg(test)]
@@ -332,19 +408,48 @@ mod tests {
         assert_eq!(f.pane_rects().len(), 2);
     }
 
-    #[test]
-    fn tab_strip_scrolls_to_active() {
-        let ids: Vec<(TabId, String)> = (0..5)
-            .map(|i| (TabId(i), "0123456789".to_string()))
+    fn strip(w: u16, n: u64, active: usize, strip: Strip) -> (Vec<u64>, Vec<bool>, Strip) {
+        let ids: Vec<(TabId, String)> = (0..n)
+            .map(|i| (TabId(i), "01234567× ".to_string()))
             .collect();
-        let slots = place_tabs(Rect::new(0, 0, 25, 1), &ids, 4);
-        assert_eq!(
-            slots.iter().map(|s| s.tab.0).collect::<Vec<_>>(),
-            vec![3, 4]
-        );
-        assert!(slots[1].active);
-        let slots = place_tabs(Rect::new(0, 0, 25, 1), &ids, 0);
-        assert_eq!(slots.len(), 2);
-        assert!(place_tabs(Rect::new(0, 0, 25, 1), &[], 0).is_empty());
+        let (slots, arrows, strip) = place_tabs(Rect::new(0, 0, w, 1), &ids, active, strip);
+        (
+            slots.iter().map(|s| s.tab.0).collect(),
+            arrows.iter().map(|a| a.more).collect(),
+            strip,
+        )
+    }
+
+    #[test]
+    fn tab_strip_shows_the_active_tab_until_scrolled() {
+        let (tabs, more, mut s) = strip(25, 5, 4, Strip::default());
+        assert_eq!((tabs, more), (vec![3, 4], vec![true, false]));
+        // Scrolled away from it: it stays there, and not past either end.
+        s.first = 1;
+        let (tabs, more, mut s) = strip(25, 5, 4, s);
+        assert_eq!((tabs, more), (vec![1, 2], vec![true, true]));
+        s.first = 99;
+        let (tabs, _, s) = strip(25, 5, 4, s);
+        assert_eq!(tabs, [3, 4]);
+        // Another tab that is in view moves nothing.
+        let (tabs, _, s) = strip(25, 5, 3, s);
+        assert_eq!(tabs, [3, 4]);
+        let (tabs, more, s) = strip(25, 5, 0, s);
+        assert_eq!((tabs, more), (vec![0, 1], vec![false, true]));
+        // A narrower strip looks for the active tab again.
+        let (tabs, _, s) = strip(25, 5, 1, s);
+        assert_eq!(tabs, [0, 1]);
+        assert_eq!(strip(15, 5, 1, s).0, [1]);
+        assert_eq!(strip(50, 5, 0, s).1, [] as [bool; 0], "all fit");
+        assert_eq!(strip(25, 0, 0, s).0, [] as [u64; 0]);
+    }
+
+    #[test]
+    fn a_tab_wider_than_the_strip_is_cut() {
+        let ids = [(TabId(1), format!(" {} × ", "é".repeat(40)))];
+        let (slots, ..) = place_tabs(Rect::new(3, 0, 20, 1), &ids, 0, Strip::default());
+        assert_eq!(slots[0].rect, Rect::new(3, 0, 16, 1));
+        assert!(slots[0].label.ends_with("é… × "));
+        assert_eq!(slots[0].close.x, 17);
     }
 }

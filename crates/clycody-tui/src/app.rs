@@ -2079,6 +2079,9 @@ impl App {
                 self.focus = Focus::Editor;
                 self.press_tab(pane, tab, m.col, m.row);
             }
+            (HitTarget::TabScroll { pane, right }, Button::Left) => {
+                self.ws.scroll_tabs(pane, if right { 1 } else { -1 });
+            }
             (HitTarget::TabBar { pane }, _) => {
                 self.ws.focus(pane);
                 self.focus = Focus::Editor;
@@ -2214,6 +2217,9 @@ impl App {
         let Some(hit) = self.frame.hits.hit(col, row) else {
             return;
         };
+        if self.wheel_tabs(hit.target, delta) {
+            return;
+        }
         let n = self.cfg.scroll_lines as isize * delta;
         match hit.target {
             HitTarget::OverlayRow(_) | HitTarget::QuickAction(_) | HitTarget::Overlay => {
@@ -2287,8 +2293,26 @@ impl App {
         let n = self.cfg.scroll_lines as isize * delta * 2;
         match self.frame.hits.hit(col, row).map(|h| h.target) {
             Some(HitTarget::EditorBody { pane }) => self.wheel_sideways(pane, n),
-            _ => false,
+            Some(target) => self.wheel_tabs(target, delta),
+            None => false,
         }
+    }
+
+    /// The wheel over a tab strip whose tabs do not fit. Returns whether it
+    /// was over one.
+    fn wheel_tabs(&mut self, target: HitTarget, delta: isize) -> bool {
+        let pane = match target {
+            HitTarget::Tab { pane, .. }
+            | HitTarget::TabClose { pane, .. }
+            | HitTarget::TabScroll { pane, .. }
+            | HitTarget::TabBar { pane } => pane,
+            _ => return false,
+        };
+        let scrolls = self.frame.pane(pane).is_some_and(|p| !p.arrows.is_empty());
+        if scrolls {
+            self.ws.scroll_tabs(pane, delta);
+        }
+        scrolls
     }
 
     /// Document line shown `row` rows below `first` (the last line if past the end).
@@ -2352,6 +2376,9 @@ impl App {
         self.frame = frame::compute(&self.ws, area, self.layout_cfg, |t| {
             self.tab_info(t.content)
         });
+        for pl in &self.frame.panes {
+            self.ws.set_strip(pl.pane, pl.strip);
+        }
         if self
             .ws
             .active_tab()

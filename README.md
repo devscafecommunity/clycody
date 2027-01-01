@@ -311,7 +311,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Ctrl+Shift+M` | Show and focus the problems panel (arrows, `Enter`; `Esc` returns to the editor) |
 | `Ctrl+Q` | Quit (asks again if there are unsaved files) |
 
-**Mouse:** click tabs (middle-click or `×` closes); drag a tab to another group's tab strip, to
+**Mouse:** click tabs (middle-click or `×` closes); when they do not fit, `‹` `›` or the wheel over them scrolls; drag a tab to another group's tab strip, to
 the middle of a group (joins it) or to an edge of one (new group on that side; `Esc` cancels);
 drag split dividers and dock borders; click to place the cursor, double/triple-click selects a
 word/line, drag or `Shift+click` to select, wheel scrolls (with `Shift`, sideways). Status-bar buttons go to
