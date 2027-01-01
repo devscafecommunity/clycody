@@ -101,8 +101,8 @@ cargo test --workspace
 
 <table>
 <tr>
-<td width="55%"><img src="docs/assets/lsp.png" alt="rust-analyzer diagnostics: a red gutter dot, an underlined call and the problems panel"></td>
-<td>
+<td width="50%"><img src="docs/assets/lsp.png" alt="rust-analyzer diagnostics: a red gutter dot, an underlined call and the problems panel"></td>
+<td width="50%">
 
 ### Language servers
 
@@ -120,7 +120,68 @@ tree-sitter **highlighting** and **folding** for 20 languages, incremental as yo
 </td>
 </tr>
 <tr>
-<td>
+<td width="50%">
+
+### Settings without the maze
+
+One window (`Ctrl+,` / `F10`) for every setting **and** every shortcut. Type to search, `←`/`→`
+to change a value, `Del` to reset, `F2` to switch between your settings and the workspace's.
+
+Each row says what it does and where its value comes from. Changes apply at once and are saved
+to a plain TOML file, comments kept.
+
+</td>
+<td width="50%"><img src="docs/assets/settings.png" alt="The settings window with the Appearance and Editor sections, in the Prismarine theme"></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/assets/agents.png" alt="The agents tab beside a Rust file, listing Claude Code, opencode and Hermes as installed, in the Cyberpunk theme"></td>
+<td width="50%">
+
+### Terminal, agents and Git
+
+A real **terminal**: colours, full-screen programs, mouse and history. Each one is a tab like any
+other: drag it beside your code, split it, or keep several in one group.
+
+The **agents** tab finds the coding agents you have installed and runs each one in its own tab,
+in the workspace, next to your code.
+
+The **Git** tab lists what changed, with the diff beside it: stage files, commit, and see the branch
+on the status bar.
+
+Quick buttons on the status bar open the problems, a terminal, the agents and Git.
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+### Markdown preview
+
+`.md` files render in the terminal: headings, lists, task lists, tables, highlighted code,
+GitHub alerts and links. Show the preview beside the source (`Alt+V`) and it follows your edits
+and your scrolling, or read a document on its own with `cly --read`.
+Text wraps; wide tables and code keep their width and scroll sideways.
+
+Links work: anchors scroll, files open, URLs go to the browser. Text can be selected and copied,
+and each block of code has a **Copy** button.
+
+</td>
+<td width="50%"><img src="docs/assets/markdown.png" alt="docs/themes.md beside its rendered preview, in the Light theme"></td>
+</tr>
+</table>
+
+### Tunnels, databases and Docker
+
+Each is a tab, opened from the command center (`Ctrl+T` `G`) or with its key.
+
+- **Tunnels** lists the servers of your `~/.ssh/config`: open a terminal on one, or forward ports
+  through it (`5432`, `8080:db:5432`, `socks 1080`, `remote 9000:3000`). While you are connected,
+  the status bar says to where. It uses your `ssh`, keys and agent; passwords go straight to it.
+- **Databases** opens MySQL, MariaDB, PostgreSQL and SQLite: browse the tables, change a value or
+  delete a row, and run SQL. Passwords are asked for and never saved. Databases on other machines
+  are reached through a tunnel.
+- **Docker** lists containers by Compose project, images and volumes: start, stop, restart or remove
+  them, follow a log, or open a shell in one.
 
 ### Auto save
 
@@ -145,65 +206,6 @@ has for the tool. The first one installed is used:
 
 *Format on Save* is in the settings, off by default. Prettier can run code from a project (plugins,
 `prettier.config.js`), so clycody refuses those until you allow it in *Settings > Formatting*.
-
-### Settings without the maze
-
-One window (`Ctrl+,` / `F10`) for every setting **and** every shortcut. Type to search, `←`/`→`
-to change a value, `Del` to reset, `F2` to switch between your settings and the workspace's.
-
-Each row says what it does and where its value comes from. Changes apply at once and are saved
-to a plain TOML file, comments kept.
-
-</td>
-<td width="55%"><img src="docs/assets/settings.png" alt="The settings window with the Appearance and Editor sections, in the Prismarine theme"></td>
-</tr>
-<tr>
-<td width="55%"><img src="docs/assets/agents.png" alt="The agents tab beside a Rust file, listing Claude Code, opencode and Hermes as installed, in the Cyberpunk theme"></td>
-<td>
-
-### Terminal, agents and Git
-
-A real **terminal**: colours, full-screen programs, mouse and history. Each one is a tab like any
-other: drag it beside your code, split it, or keep several in one group.
-
-The **agents** tab finds the coding agents you have installed and runs each one in its own tab,
-in the workspace, next to your code.
-
-The **Git** tab lists what changed, with the diff beside it: stage files, commit, and see the branch
-on the status bar.
-
-The **Tunnels** tab lists the servers of your `~/.ssh/config`: open a terminal on one, or forward
-ports through it (`5432`, `8080:db:5432`, `socks 1080`, `remote 9000:3000`). While you are connected,
-the status bar says to where. It uses your `ssh`, keys and agent; passwords go straight to it.
-
-The **Databases** tab opens MySQL, MariaDB, PostgreSQL and SQLite: browse the tables, change a value
-or delete a row, and run SQL. Passwords are asked for and never saved. Databases on other machines
-are reached through a tunnel.
-
-The **Docker** tab lists containers by Compose project, images and volumes: start, stop, restart or
-remove them, follow a log, or open a shell in one.
-
-Quick buttons on the status bar open the problems, a terminal, the agents and Git.
-
-</td>
-</tr>
-<tr>
-<td>
-
-### Markdown preview
-
-`.md` files render in the terminal: headings, lists, task lists, tables, highlighted code,
-GitHub alerts and links. Show the preview beside the source (`Alt+V`) and it follows your edits
-and your scrolling, or read a document on its own with `cly --read`.
-Text wraps; wide tables and code keep their width and scroll sideways.
-
-Links work: anchors scroll, files open, URLs go to the browser. Text can be selected and copied,
-and each block of code has a **Copy** button.
-
-</td>
-<td width="55%"><img src="docs/assets/markdown.png" alt="docs/themes.md beside its rendered preview, in the Light theme"></td>
-</tr>
-</table>
 
 ### Themes
 
