@@ -35,6 +35,8 @@ pub enum AppEvent {
     Search(SearchBatch),
     /// The config files changed.
     ConfigReloaded(Box<Loaded>),
+    /// Answer from git.
+    Git(clycody_git::Event),
     /// Output or exit of a terminal session.
     Term(clycody_term::TermEvent),
     /// The terminal stopped delivering input.
@@ -98,6 +100,21 @@ fn spawn_search(tx: Sender<AppEvent>, req: SearchRequest, latest: Arc<AtomicU64>
         });
 }
 
+/// Runs git requests one after another. The thread ends with the sender.
+fn spawn_git(tx: Sender<AppEvent>, root: std::path::PathBuf) -> Sender<clycody_git::Request> {
+    let (requests, queue) = crossbeam_channel::unbounded();
+    let _ = thread::Builder::new()
+        .name("clycody-git".into())
+        .spawn(move || {
+            for req in queue {
+                clycody_git::run(&root, req, |ev| {
+                    let _ = tx.send(AppEvent::Git(ev));
+                });
+            }
+        });
+    requests
+}
+
 fn spawn_config_watcher(tx: Sender<AppEvent>, mut watcher: Watcher, stop: Arc<AtomicBool>) {
     let _ = thread::Builder::new()
         .name("clycody-config".into())
@@ -135,6 +152,7 @@ fn apply(app: &mut App, ev: AppEvent, pending_drag: &mut Option<InputEvent>) {
             app.handle_lsp(ev);
         }
         AppEvent::ConfigReloaded(loaded) => app.reload_config(*loaded),
+        AppEvent::Git(ev) => app.git_event(ev),
         AppEvent::Term(ev) => app.term_event(ev),
         AppEvent::InputClosed => app.should_quit = true,
     }
@@ -196,6 +214,7 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
         })
     };
     let latest_search = Arc::new(AtomicU64::new(0));
+    let git = spawn_git(tx.clone(), app.root.clone());
 
     let mut dirty = true;
     let mut last_render = Instant::now() - FRAME_BUDGET;
@@ -212,6 +231,10 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
             }
         }
         drain_terms(&mut app, &mut ptys);
+        app.git_tick(Instant::now());
+        for req in app.git_out.drain(..) {
+            let _ = git.send(req);
+        }
         if let Some(req) = app.search_out.take() {
             spawn_search(tx.clone(), req, latest_search.clone());
         }
@@ -235,6 +258,10 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
             last_render = Instant::now();
             // Drawing may resize the terminals.
             drain_terms(&mut app, &mut ptys);
+            // And the Git tab may want another diff.
+            for req in app.git_out.drain(..) {
+                let _ = git.send(req);
+            }
         }
         let mut timeout = if dirty {
             FRAME_BUDGET.saturating_sub(last_render.elapsed())

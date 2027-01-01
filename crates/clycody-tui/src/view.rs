@@ -495,6 +495,7 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         TabContent::Preview(_) => return draw_preview(buf, app, tab.id, body),
         TabContent::Session(_) => return draw_session(buf, app, pl),
         TabContent::Agents => return draw_launcher(buf, app, pl),
+        TabContent::Git => return draw_git(buf, app, pl),
     }
     let Some(doc) = app.doc_of(tab.id) else {
         return;
@@ -1051,6 +1052,112 @@ fn draw_launcher(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
             theme::dim().patch(bg_of(base)),
         );
     }
+}
+
+/// Changed files and the selected one's diff.
+fn draw_git(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
+    use crate::git_ui::{self, CHECKBOX, Row};
+    let (g, l) = (&app.git, git_ui::layout(pl.body));
+    let say = |buf: &mut Buffer, text: &str| {
+        put(
+            buf,
+            l.list.x + 1,
+            l.list.y,
+            pl.body.right(),
+            text,
+            theme::dim(),
+        );
+    };
+    let Some(status) = &g.status else {
+        let text = match &g.error {
+            Some(e) => e.as_str(),
+            None if g.loaded => "This folder is not in a Git repository (`git init` makes one).",
+            None => "Reading the repository…",
+        };
+        return say(buf, text);
+    };
+    let mut branch = format!("± {}", status.branch);
+    for (n, arrow) in [(status.ahead, '↑'), (status.behind, '↓')] {
+        if n > 0 {
+            branch.push_str(&format!("  {arrow}{n}"));
+        }
+    }
+    let buttons = git_ui::buttons(l.top);
+    let max = buttons.first().map_or(l.top.right(), |b| b.1.x);
+    put(buf, l.top.x + 1, l.top.y, max, &branch, theme::header());
+    for (_, rect, label) in buttons {
+        put(
+            buf,
+            rect.x,
+            rect.y,
+            rect.right(),
+            label,
+            theme::tab_active(),
+        );
+    }
+    if g.rows.is_empty() {
+        return say(buf, "No changes: everything is committed.");
+    }
+    let line = if l.line.w == 1 { "│" } else { "─" };
+    fill(buf, l.line, line, theme::border());
+
+    let focused = app.git_has_keys() && app.palette.is_none();
+    for (y, i) in (l.list.y..l.list.bottom()).zip(g.scroll..g.rows.len()) {
+        let rect = Rect::new(l.list.x, y, l.list.w, 1);
+        let (selected, max) = (i == g.selected, rect.right());
+        let base = if selected {
+            theme::list_selected(focused)
+        } else {
+            theme::text()
+        };
+        fill(buf, rect, " ", base);
+        let on = |style: Style| if selected { base } else { style };
+        let (staged, text_x) = match g.rows[i] {
+            Row::Group(staged, n) => {
+                let name = if staged { "STAGED" } else { "CHANGES" };
+                let text = format!("{name} {n}");
+                put(buf, rect.x + CHECKBOX, y, max, &text, on(theme::header()));
+                (staged, rect.x)
+            }
+            Row::File(f, staged) => {
+                let file = &status.files[f];
+                if let Some(kind) = git_ui::kind_in(file, staged) {
+                    let mark = kind.letter().to_string();
+                    let style = on(theme::git_kind(kind));
+                    put(buf, rect.x + CHECKBOX + 1, y, max, &mark, style);
+                }
+                // The name first: folders are what a narrow list can lose.
+                let (dir, name) = file.path.rsplit_once('/').unwrap_or(("", &file.path));
+                let x = put(buf, rect.x + CHECKBOX + 3, y, max, name, base);
+                put(buf, x + 1, y, max, dir, on(theme::dim()));
+                (staged, rect.x + 1)
+            }
+        };
+        let check = if staged { "[x]" } else { "[ ]" };
+        put(buf, text_x, y, max, check, on(theme::dim()));
+    }
+
+    if let Some((_, lines)) = &g.diff {
+        for (y, text) in (l.diff.y..l.diff.bottom()).zip(lines.iter().skip(g.diff_scroll)) {
+            put(
+                buf,
+                l.diff.x,
+                y,
+                l.diff.right(),
+                text,
+                theme::diff_line(text),
+            );
+        }
+    }
+    let keys = "Space stage · A all · U unstage all · C commit · Enter open · PgUp/PgDn diff";
+    put(
+        buf,
+        l.hint.x + 1,
+        l.hint.y,
+        l.hint.right(),
+        keys,
+        theme::dim(),
+    );
 }
 
 fn draw_problem(buf: &mut Buffer, app: &App, line: Rect, base: Style, problem: &(DocId, &Diag)) {

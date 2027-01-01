@@ -135,9 +135,9 @@ fn long_status_messages_cover_the_rest_of_the_bar() {
         screen(a)[H as usize - 1].clone()
     };
     let short = bar(&mut a, 10);
-    assert!(short.contains("END") && short.contains("Ln 1") && short.contains("Terminal"));
+    assert!(short.contains("END") && short.contains("Ln 1") && short.contains("⌨"));
     let long = bar(&mut a, 55);
-    assert!(long.contains("END") && long.contains("Terminal"), "{long}");
+    assert!(long.contains("END") && long.contains("⌨"), "{long}");
     assert!(long.trim_end().ends_with("END"), "no leftovers: {long}");
     let longest = bar(&mut a, W as usize - 2);
     assert!(longest.contains("END"), "{longest}");

@@ -139,6 +139,22 @@
           "$ref": "#/$defs/style",
           "description": "Characters matched by a search"
         },
+        "git.added": {
+          "$ref": "#/$defs/style",
+          "description": "Added files and lines"
+        },
+        "git.modified": {
+          "$ref": "#/$defs/style",
+          "description": "Modified and renamed files"
+        },
+        "git.deleted": {
+          "$ref": "#/$defs/style",
+          "description": "Deleted files and lines, and merge conflicts"
+        },
+        "git.hunk": {
+          "$ref": "#/$defs/style",
+          "description": "Headings of the parts of a diff"
+        },
         "statusBar": {
           "$ref": "#/$defs/style",
           "description": "Status bar"

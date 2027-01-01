@@ -133,7 +133,7 @@ to a plain TOML file, comments kept.
 <td width="55%"><img src="docs/assets/agents.png" alt="The agents panel listing Claude Code, opencode and Hermes as installed, in the Cyberpunk theme"></td>
 <td>
 
-### Terminal and agents
+### Terminal, agents and Git
 
 A real **terminal**: colours, full-screen programs, mouse and history. Each one is a tab like any
 other: drag it beside your code, split it, or keep several in one group.
@@ -141,7 +141,10 @@ other: drag it beside your code, split it, or keep several in one group.
 The **agents** tab finds the coding agents you have installed and runs each one in its own tab,
 in the workspace, next to your code.
 
-Quick buttons on the status bar open the problems, a terminal and the agents, like in VS Code.
+The **Git** tab lists what changed, with the diff beside it: stage files, commit, and see the branch
+on the status bar.
+
+Quick buttons on the status bar open the problems, a terminal, the agents and Git.
 
 </td>
 </tr>
@@ -228,6 +231,8 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | ``Ctrl+` `` / `Alt+T` | Go to the terminal (starts a shell the first time) and back to the document |
 | ``Ctrl+Shift+` `` / `Alt+Shift+T` | New terminal tab |
 | `Alt+A` / `Alt+Shift+A` | Go to the agent and back / start another agent |
+| `Alt+G` | Go to the Git tab and back |
+| In the Git tab | `Space` stage / unstage the file or group, `A` stage all, `U` unstage all, `C` commit, `Enter` open the file, `PgUp`/`PgDn` scroll the diff, `R` refresh |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy the terminal selection / paste into the terminal |
 | `Ctrl+Shift+E` / `Ctrl+E` | Focus explorer / editor |
 | `Ctrl+\` (or `Alt+Shift+D`) / `Alt+Shift+H` | Split right / down |
@@ -254,14 +259,15 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 the middle of a group (joins it) or to an edge of one (new group on that side; `Esc` cancels);
 drag split dividers and dock borders; click to place the cursor, double/triple-click selects a
 word/line, drag or `Shift+click` to select, wheel scrolls. Status-bar buttons go to
-the problems, terminal or agent, and back. In the Markdown preview and the terminal, drag to select and `Ctrl+C` copies.
+the problems, terminal, agent or Git, and back. In the Git tab, click a checkbox to stage and
+double-click a file to open it. In the Markdown preview and the terminal, drag to select and `Ctrl+C` copies.
 
 **Terminals and agents are tabs**: move, split, reorder and close them with the same keys and
 mouse actions as files. A new terminal opens below the document and a new agent on its right when
 there is room. Splitting a terminal starts another one, and closing a working agent asks twice.
 
 **While a terminal has focus** every key goes to the program, except the chords above for tabs,
-groups and borders with arrows, `PgUp`/`PgDn` or `Shift`, ``Ctrl+` ``/`Alt+T`, `Alt+A`,
+groups and borders with arrows, `PgUp`/`PgDn` or `Shift`, ``Ctrl+` ``/`Alt+T`, `Alt+A`, `Alt+G`,
 `Ctrl+Shift+C`/`V`, `Ctrl+Shift+P`, `Ctrl+P`, `Ctrl+,` and `Ctrl+Q`. `Ctrl+C` copies when text is
 selected and interrupts the program otherwise.
 
@@ -330,6 +336,7 @@ minimal build can drop them.
 | `clycody-lsp` | Async LSP client, debounced `didChange`, versioned diagnostics |
 | `clycody-config` | Layered TOML settings, validation, change detection |
 | `clycody-agent` | Agent drivers, context manifest, redaction, command sandbox |
+| `clycody-git` | Git status, diffs, staging and commits through the `git` program |
 | `clycody-term` | Integrated terminal: programs on PTYs and a terminal emulator |
 | `clycody-theme` | Theme files: parsing, inheritance, token lookup; the built-in themes |
 | `clycody-tui` | ratatui + crossterm frontend, frame-paced UI loop |

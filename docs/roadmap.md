@@ -50,7 +50,8 @@ Also planned for Phase 2:
 - [x] Find / replace in file (`Ctrl+F` / `Ctrl+H`, regex, case, whole word) and workspace search in the bottom panel (`clycody-tui/src/find.rs`, `search.rs`)
 - [x] Integrated terminals (PTY), each a tab like any other, status-bar quick buttons (`clycody-term`, `clycody-tui/src/sessions.rs`)
 - [ ] Multiple cursors (`Ctrl+D`, `Alt+Click`)
-- [ ] Git gutter (added/modified/deleted lines) and branch in the status bar
+- [x] Git tab: changed files, diffs, stage / unstage, commit; branch and number of changes on the status bar (`clycody-git`, `clycody-tui/src/git_ui.rs`)
+- [ ] Git gutter (added/modified/deleted lines)
 
 ## Phase 3: Native agents
 
@@ -76,6 +77,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Folding | undo/redo that changes the line count unfolds the document (undo does not report where lines moved); runs of line comments and imports do not fold | expose undo edits (see the first row) |
 | Search | no replace across files, no include/exclude patterns; the first 5000 results only; files over 4 MB are skipped | replace preview, globs |
 | Terminal | no find in the terminal; selection is lost when the program redraws past it; no shell setting (uses `$SHELL`); Windows untested | `terminal.shell` setting, search |
+| Git | no push, pull, branch switching, discarding or staging of single hunks (use a terminal tab); one-line commit messages; diffs are cut at 512 KB; a commit that needs a passphrase typed in the terminal fails | add them to `clycody-git`; prompts through the UI |
 | Markdown preview | re-renders the whole document on each change (fine for docs, slow for huge files); no images, math is shown as code, HTML as raw text; no Markdown highlighting in the editor (no grammar compiled in) | incremental rendering; a markdown tree-sitter grammar |
 | Completion | snippets are inserted as plain text (placeholders dropped, no tab stops); no documentation side panel; commit characters ignored | snippet sessions; `completionItem/resolve` |
 | LSP servers | `[lsp.*]` command changes need a restart | restart the affected server and re-open its documents |

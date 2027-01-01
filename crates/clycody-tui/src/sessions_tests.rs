@@ -72,12 +72,11 @@ fn with_shell(tag: &str) -> (App, TermId) {
 fn a_terminal_tab_runs_a_shell() {
     let (mut a, d) = app("term");
     a.open_path(&d.join("notes.txt")).unwrap();
-    let s = screen(&mut a);
-    let bar = &s[H as usize - 1];
-    assert!(
-        bar.contains("⌨ Terminal") && bar.contains("✦ Agents"),
-        "{bar}"
-    );
+    let bar = |a: &App| -> String { a.status_items().into_iter().map(|i| i.1).collect() };
+    assert!(bar(&a).contains(" ⌨  ✦  ± Git "), "{}", bar(&a));
+    a.prepare(Rect::new(0, 0, 120, H));
+    assert!(bar(&a).contains(" ⌨ Terminal  ✦ Agents "));
+    a.prepare(Rect::new(0, 0, W, H));
 
     // The status button opens a shell below the document.
     let t = status_rect(&a, StatusItem::Terminal);
@@ -391,7 +390,7 @@ fn the_agents_tab_launches_agent_clis() {
         });
         assert_eq!(cmd.as_deref(), Some(entries[i].command.as_str()));
         assert_eq!(tabs(&a)[0][1], format!("✦ {}", entries[i].title));
-        assert!(screen(&mut a)[H as usize - 1].contains("✦ Agents 1"));
+        assert!(screen(&mut a)[H as usize - 1].contains(" ✦ 1 "));
         let id = a.terms.agent.unwrap();
         a.close_session(id);
         key(&mut a, "alt+a");

@@ -124,6 +124,10 @@
       "fg": "$match",
       "bold": true
     },
+    "git.added": "$ok",
+    "git.modified": "$warning",
+    "git.deleted": "$error",
+    "git.hunk": "$info",
     "statusBar": {
       "fg": "$statusFg",
       "bg": "$statusBg"

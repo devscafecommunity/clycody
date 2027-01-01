@@ -212,6 +212,25 @@ pub fn minimap() -> Style {
 pub fn minimap_viewport() -> Style {
     token("minimap.viewport")
 }
+/// Mark of a changed file.
+pub fn git_kind(kind: clycody_git::Kind) -> Style {
+    use clycody_git::Kind;
+    token(match kind {
+        Kind::Added | Kind::Untracked => "git.added",
+        Kind::Modified | Kind::Renamed => "git.modified",
+        Kind::Deleted | Kind::Conflict => "git.deleted",
+    })
+}
+/// A line of a diff.
+pub fn diff_line(line: &str) -> Style {
+    match line.as_bytes().first() {
+        Some(b'+') => token("git.added"),
+        Some(b'-') => token("git.deleted"),
+        Some(b'@') => token("git.hunk"),
+        Some(b' ') => text(),
+        _ => dim(),
+    }
+}
 /// Pane chrome (tab strip background, borders).
 pub fn chrome() -> Style {
     token("tabBar")

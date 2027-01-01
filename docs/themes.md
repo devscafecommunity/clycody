@@ -157,6 +157,10 @@ tokens, so they match every theme, including the colour-vision ones.
 | `list.selected.inactive` | Selected row of an unfocused list |
 | `explorer.directory` | Folders in the explorer |
 | `match` | Characters matched by a search |
+| `git.added` | Added files and lines |
+| `git.modified` | Modified and renamed files |
+| `git.deleted` | Deleted files and lines, and merge conflicts |
+| `git.hunk` | Headings of the parts of a diff |
 | `statusBar` | Status bar |
 | `statusBar.warning` | Warnings in the status bar |
 | `statusBar.item.active` | Status bar button whose panel is open |

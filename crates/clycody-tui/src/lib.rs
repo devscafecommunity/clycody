@@ -23,6 +23,7 @@ pub mod explorer;
 pub mod files;
 pub mod find;
 pub mod folding;
+pub mod git_ui;
 pub mod input;
 pub mod markdown;
 pub mod nav;
@@ -44,6 +45,8 @@ mod bars_tests;
 mod files_tests;
 #[cfg(test)]
 mod find_tests;
+#[cfg(test)]
+mod git_tests;
 #[cfg(test)]
 mod sessions_tests;
 
