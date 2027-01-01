@@ -18,6 +18,7 @@ clycody-syntax.workspace = true
 clycody-lsp.workspace = true
 clycody-term.workspace = true
 clycody-git.workspace = true
+clycody-ssh.workspace = true
 clycody-theme.workspace = true
 serde_json.workspace = true
 clycody-agent.workspace = true

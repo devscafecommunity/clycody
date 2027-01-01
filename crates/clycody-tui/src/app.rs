@@ -42,6 +42,7 @@ use crate::sessions::{TermRequest, Terminals};
 use crate::settings_ui::SettingsState;
 use crate::structure::Structure;
 use crate::theme;
+use crate::tunnels::TunnelState;
 use crate::walk::FileIndex;
 
 /// Which area receives keys (overlays aside).
@@ -251,6 +252,8 @@ pub struct App {
     pub git_out: Vec<clycody_git::Request>,
     /// The Git tab.
     pub git: GitState,
+    /// Tunnels tab.
+    pub tunnels: TunnelState,
     /// Diagnostics per document, sorted by position.
     pub diagnostics: HashMap<DocId, Vec<Diag>>,
     /// Running servers and linters by id: name, and progress text if busy.
@@ -356,6 +359,7 @@ impl App {
             terms: Terminals::default(),
             git_out: Vec::new(),
             git: GitState::default(),
+            tunnels: TunnelState::default(),
             diagnostics: HashMap::new(),
             lsp_servers: BTreeMap::new(),
             problem_selected: 0,
@@ -1166,6 +1170,7 @@ impl App {
             Action::AgentsFocus => self.focus_agents(),
             Action::AgentNew => self.new_agent(),
             Action::GitToggle => self.toggle_git(),
+            Action::TunnelsToggle => self.toggle_tunnels(),
             Action::GitCommit => self.ask_commit(),
             Action::TerminalCopy => self.terminal_copy(),
             Action::TerminalPaste => self.terminal_paste(),
@@ -1772,6 +1777,7 @@ impl App {
         match self.content_in(self.ws.focused()) {
             Some(TabContent::Agents) => return self.launcher_key(key),
             Some(TabContent::Git) => return self.git_key(key),
+            Some(TabContent::Tunnels) => return self.tunnels_key(key),
             _ => {}
         }
         if key.chord.key == Key::Esc && self.active_preview().is_none() {
@@ -2133,6 +2139,11 @@ impl App {
             HitTarget::EditorBody { pane } if self.content_in(pane) == Some(TabContent::Git) => {
                 self.git_wheel(pane, col, row, n);
             }
+            HitTarget::EditorBody { pane }
+                if self.content_in(pane) == Some(TabContent::Tunnels) =>
+            {
+                self.tunnels.pos.wheel(n);
+            }
             HitTarget::EditorBody { pane } if self.content_in(pane) == Some(TabContent::Search) => {
                 self.search_wheel(n);
             }
@@ -2291,6 +2302,7 @@ impl App {
         self.prepare_terminals();
         self.prepare_git();
         self.prepare_search();
+        self.prepare_tunnels();
         self.prepare_bars();
         self.prepare_hover(area);
         self.prepare_completion(area);

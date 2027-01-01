@@ -228,6 +228,10 @@ pub fn bracket(depth: usize, paired: bool) -> Style {
 pub fn bracket_match() -> Style {
     token("bracket.match")
 }
+/// Mark of a connection that works.
+pub fn link_up() -> Style {
+    git_kind(clycody_git::Kind::Added)
+}
 /// Matches of the find bar.
 pub fn find_match() -> Style {
     token("editor.findMatch")

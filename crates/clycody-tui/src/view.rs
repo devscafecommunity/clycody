@@ -17,6 +17,7 @@ use crate::arrange::Border;
 use crate::bars::{Bar, Scrolls};
 use crate::editor::{self, View};
 use crate::find::{COUNT_WIDTH as FIND_COUNT, Field, Find};
+use crate::list;
 use crate::magic::MagicMode;
 use crate::nav::{Hover, Panel, Place};
 use crate::prompt::Prompt;
@@ -506,6 +507,7 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         TabContent::Agents => return draw_launcher(buf, app, pl),
         TabContent::Git => return draw_git(buf, app, pl),
         TabContent::Search => return draw_search(buf, app, pl),
+        TabContent::Tunnels => return draw_tunnels(buf, app, pl),
     }
     let Some(doc) = app.doc_of(tab.id) else {
         return;
@@ -1286,6 +1288,83 @@ fn draw_problem(buf: &mut Buffer, app: &App, line: Rect, base: Style, problem: &
             dim,
         );
     }
+}
+
+fn draw_tunnels(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
+    use crate::tunnels::{self, Link, Row};
+    let (t, l) = (&app.tunnels, list::layout(pl.body));
+    let buttons = list::buttons(l.top, &tunnels::BUTTONS);
+    let max = buttons.first().map_or(l.top.right(), |b| b.1.x);
+    put(
+        buf,
+        l.top.x + 1,
+        l.top.y,
+        max,
+        "⇄ Servers and tunnels",
+        theme::header(),
+    );
+    for (_, r, label) in buttons {
+        put(buf, r.x, r.y, r.right(), label, theme::tab_active());
+    }
+    let focused = app.tab_has_keys(TabContent::Tunnels) && app.palette.is_none();
+    for (y, i) in (l.list.y..l.list.bottom()).zip(t.pos.scroll..t.rows.len()) {
+        let line = Rect::new(l.list.x, y, l.list.w, 1);
+        let selected = i == t.pos.selected && !matches!(t.rows[i], Row::Title(_));
+        let base = match selected {
+            true => theme::list_selected(focused),
+            false => theme::text(),
+        };
+        fill(buf, line, " ", base);
+        let on = |style: Style| style.patch(bg_of(base));
+        let (x, max) = (line.x + 1, line.right());
+        match t.rows[i] {
+            Row::Title(title) => drop(put(buf, x, y, max, title, theme::header())),
+            Row::Server(n) => {
+                let h = &t.servers[n];
+                let x = put(buf, x + 2, y, max, &h.name, base);
+                put(buf, x + 2, y, max, &h.address, on(theme::dim()));
+            }
+            Row::Tunnel(n) => {
+                let tunnel = &t.saved[n];
+                let (mark, style, state) = match app.link(tunnel) {
+                    Link::Off => ("○", theme::dim(), String::new()),
+                    Link::Connecting => ("◌", theme::matched(), "connecting…".into()),
+                    Link::Up => ("●", theme::link_up(), "connected".into()),
+                    Link::Failed(why) => ("✖", theme::severity(clycody_lsp::Severity::Error), why),
+                };
+                let what = tunnel.forward.as_ref().map(|f| f.describe());
+                let x = put(buf, x, y, max, mark, on(style));
+                let x = put(buf, x + 1, y, max, &what.unwrap_or_default(), base);
+                let x = put(buf, x + 2, y, max, &tunnel.host, on(theme::dim()));
+                put(buf, x + 2, y, max, &state, on(style));
+            }
+        }
+    }
+    if t.servers.is_empty() && l.list.h > 1 {
+        let text = "None in ~/.ssh/config. A adds one.";
+        put(
+            buf,
+            l.list.x + 3,
+            l.list.y + 1,
+            l.list.right(),
+            text,
+            theme::dim(),
+        );
+    }
+    let keys = match t.rows.get(t.pos.selected) {
+        Some(Row::Tunnel(_)) => {
+            "Enter connect or disconnect · T terminal · N new tunnel · X forget"
+        }
+        _ => "Enter terminal · N new tunnel · A add server · X forget",
+    };
+    put(
+        buf,
+        l.hint.x + 1,
+        l.hint.y,
+        l.hint.right(),
+        keys,
+        theme::dim(),
+    );
 }
 
 fn draw_search(buf: &mut Buffer, app: &App, pl: &PaneLayout) {

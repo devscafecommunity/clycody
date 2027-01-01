@@ -8,7 +8,8 @@
     "actions": {
       "search": { "nerd": "\uf002", "unicode": "⌕", "fg": "syntax.function" },
       "terminal": { "nerd": "\uf120", "unicode": "⌨", "fg": "syntax.string" },
-      "agents": { "nerd": "\udb81\udea9", "unicode": "✦", "fg": "syntax.keyword" }
+      "agents": { "nerd": "\udb81\udea9", "unicode": "✦", "fg": "syntax.keyword" },
+      "tunnels": { "nerd": "\uf0ec", "unicode": "⇄", "fg": "syntax.type" }
     },
     "extensions": {
       "rs": { "nerd": "\ue7a8", "unicode": "◆", "fg": "syntax.escape" },

@@ -122,6 +122,10 @@ pub enum Purpose {
     Delete(std::path::PathBuf),
     /// Commit what is staged with the message typed.
     Commit,
+    /// Add the server typed to the Tunnels tab.
+    AddServer,
+    /// Add the tunnel typed, through this server.
+    AddTunnel(String),
 }
 
 /// An open prompt.

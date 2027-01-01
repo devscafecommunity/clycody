@@ -53,7 +53,8 @@ Also planned for Phase 2:
 - [ ] `vim-lite` preset
 - [x] Markdown preview: beside (`Alt+V`, follows the editor) or in place, `--read` reader mode, clickable links (`clycody-tui/src/markdown.rs`, `preview.rs`)
 - [x] Command center (`Ctrl+T` `G`): tabs, commands, settings, themes and files in one window, with a column of quick actions (`clycody-tui/src/center.rs`, `quick.rs`)
-- [ ] Remote tunnels: a tab to reach remote environments and forward ports, a quick action, and the connection on the status bar
+- [x] Tunnels tab: servers of the SSH configuration, terminals on them, forwarded ports, a quick action, and the connection on the status bar (`clycody-ssh`, `clycody-tui/src/tunnels.rs`)
+- [ ] Open and edit the files of a server
 - [x] Magic key (`Ctrl+T`): move the active tab with the arrows, previewing where it lands; close, full screen, swap, resize (`clycody-tui/src/magic.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
 - [x] New file / folder, rename or move, move to trash, from the explorer and the palette (`clycody-tui/src/files.rs`)
@@ -91,6 +92,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Folding | undo/redo that changes the line count unfolds the document (undo does not report where lines moved); runs of line comments and imports do not fold | expose undo edits (see the first row) |
 | Search | no replace across files; the first 5000 results only; files over 4 MB are skipped; results do not follow later edits until `Enter` searches again | replace preview |
 | Terminal | no find in the terminal; selection is lost when the program redraws past it; no shell setting (uses `$SHELL`); Windows untested | `terminal.shell` setting, search |
+| Tunnels | they end with the editor and do not reconnect by themselves; remote files only through a terminal; a question of `ssh` is recognised by its last line ending in `:` or `?`; `Include` takes `*` only in file names | reconnect; remote files over SFTP |
 | Git | no push, pull, branch switching, discarding or staging of single hunks (use a terminal tab); one-line commit messages; diffs are cut at 512 KB; a commit that needs a passphrase typed in the terminal fails | add them to `clycody-git`; prompts through the UI |
 | Markdown preview | re-renders the whole document on each change (fine for docs, slow for huge files); no images, math is shown as code, HTML as raw text; no Markdown highlighting in the editor (no grammar compiled in) | incremental rendering; a markdown tree-sitter grammar |
 | Completion | snippets are inserted as plain text (placeholders dropped, no tab stops); no documentation side panel; commit characters ignored | snippet sessions; `completionItem/resolve` |

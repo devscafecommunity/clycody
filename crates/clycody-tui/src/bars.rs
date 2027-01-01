@@ -43,6 +43,8 @@ pub enum Scrolls {
     GitDiff,
     /// The matches in the Search tab.
     Search,
+    /// The list of the Tunnels tab.
+    Tunnels,
 }
 
 /// A slider placed this frame. Lengths are in cells along its axis.
@@ -359,6 +361,18 @@ impl App {
                 }
                 continue;
             }
+            if self.content_in(pl.pane) == Some(TabContent::Tunnels) {
+                let (t, r) = (&self.tunnels, crate::list::layout(pl.body).list);
+                let (what, rows) = (Scrolls::Tunnels, t.rows.len());
+                bars.extend(Bar::new(
+                    what,
+                    last_column(r),
+                    rows,
+                    r.h as usize,
+                    t.pos.scroll,
+                ));
+                continue;
+            }
             if self.content_in(pl.pane) == Some(TabContent::Search) {
                 let (s, r) = (&self.search, crate::search_ui::layout(pl.body).list);
                 let (what, rows) = (Scrolls::Search, s.rows.len());
@@ -426,6 +440,7 @@ impl App {
             Scrolls::GitFiles => self.git.scroll = to,
             Scrolls::GitDiff => self.git.diff_scroll = to,
             Scrolls::Search => self.search.scroll = to,
+            Scrolls::Tunnels => self.tunnels.pos.scroll = to,
             Scrolls::Explorer => self.explorer.scroll = to,
             Scrolls::Panel => {
                 self.panel.scroll = to;
@@ -493,6 +508,7 @@ impl App {
             Scrolls::GitFiles => self.git.scroll,
             Scrolls::GitDiff => self.git.diff_scroll,
             Scrolls::Search => self.search.scroll,
+            Scrolls::Tunnels => self.tunnels.pos.scroll,
             Scrolls::Explorer => self.explorer.scroll,
             Scrolls::Panel => self.panel.scroll,
         };

@@ -29,6 +29,7 @@ pub mod folding;
 pub mod format;
 pub mod git_ui;
 pub mod input;
+pub mod list;
 pub mod magic;
 pub mod markdown;
 pub mod nav;
@@ -42,6 +43,7 @@ pub mod settings_ui;
 pub mod structure;
 pub mod terminal;
 pub mod theme;
+pub mod tunnels;
 pub mod ui_loop;
 pub mod view;
 pub mod walk;
@@ -71,6 +73,8 @@ mod search_tests;
 mod sessions_tests;
 #[cfg(test)]
 mod structure_tests;
+#[cfg(test)]
+mod tunnels_tests;
 #[cfg(test)]
 mod words_tests;
 
