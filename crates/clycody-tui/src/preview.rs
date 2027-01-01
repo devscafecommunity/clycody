@@ -19,6 +19,15 @@ pub(crate) const RENDER_DEBOUNCE: Duration = Duration::from_millis(150);
 /// Cells that an arrow key scrolls sideways.
 const SIDE_STEP: isize = 4;
 
+/// Button in the heading of a block of code.
+pub(crate) const COPY: &str = " Copy ";
+
+/// Cells of that button in a preview with `width` cells of text.
+pub(crate) fn copy_cells(width: u16) -> std::ops::Range<usize> {
+    let end = width as usize;
+    end.saturating_sub(COPY.len())..end
+}
+
 /// State of one preview tab.
 #[derive(Debug, Clone, Default)]
 pub struct Preview {
@@ -429,6 +438,17 @@ impl App {
         if let Some((row, col)) = p.pressed.take() {
             p.sel = None;
             let scroll = p.scroll;
+            // The button does not scroll sideways with the text.
+            let code = p.cache.as_ref().and_then(|(_, width, r)| {
+                let here = copy_cells(*width).contains(&col.checked_sub(p.col)?);
+                r.code.iter().find(|c| here && c.row == row)
+            });
+            if let Some(code) = code.map(|c| c.code.clone()) {
+                let n = code.lines().count();
+                self.copy_text(code);
+                let s = if n == 1 { "" } else { "s" };
+                return self.info(format!("Copied {n} line{s} of code"));
+            }
             self.click_preview(tab, doc, col, row - scroll);
         }
     }

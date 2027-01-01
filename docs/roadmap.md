@@ -51,7 +51,7 @@ Also planned for Phase 2:
 - [ ] Full command palette (`>`, `@`, `:`)
 - [ ] Session snapshot + WAL recovery
 - [ ] `vim-lite` preset
-- [x] Markdown preview: beside (`Alt+V`, follows the editor) or in place, `--read` reader mode, clickable links (`clycody-tui/src/markdown.rs`, `preview.rs`)
+- [x] Markdown preview: beside (`Alt+V`, follows the editor) or in place, `--read` reader mode, clickable links, a button to copy each block of code (`clycody-tui/src/markdown.rs`, `preview.rs`)
 - [x] Command center (`Ctrl+T` `G`): tabs, commands, settings, themes and files in one window, with a column of quick actions (`clycody-tui/src/center.rs`, `quick.rs`)
 - [x] Tunnels tab: servers of the SSH configuration, terminals on them, forwarded ports, a quick action, and the connection on the status bar (`clycody-ssh`, `clycody-tui/src/tunnels.rs`)
 - [x] Docker tab: containers by Compose project, images, volumes; start, stop, restart, remove, logs, shell, compose up (`clycody-docker`, `clycody-tui/src/docker_ui.rs`)

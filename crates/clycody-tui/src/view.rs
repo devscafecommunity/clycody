@@ -752,6 +752,31 @@ fn draw_preview(buf: &mut Buffer, app: &App, tab: clycody_layout::TabId, body: R
             hidden = hidden.saturating_sub(text.width());
             x = put(buf, x, y, body.right().saturating_sub(1), &shown, *style);
         }
+        if let Some(code) = r.code.iter().find(|c| c.row == p.scroll + row) {
+            let (left, right) = (body.x + 1, body.right().saturating_sub(1));
+            let bg = line.fill.unwrap_or_default();
+            let name = format!("{}{}", " ".repeat(code.indent + 1), code.lang);
+            let name = crate::preview::skip_cells(&name, p.col);
+            // Only the name: what is before it may be the bar of a quote.
+            let blank = name.width() - name.trim_start().width();
+            put(
+                buf,
+                left + blank as u16,
+                y,
+                right,
+                name.trim_start(),
+                bg.patch(theme::dim()),
+            );
+            let at = crate::preview::copy_cells(body.w.saturating_sub(2)).start as u16;
+            put(
+                buf,
+                left + at,
+                y,
+                right,
+                crate::preview::COPY,
+                theme::tab_active(),
+            );
+        }
         let selected = p
             .sel
             .and_then(|s| crate::preview::selected_cells(s, p.scroll + row));
