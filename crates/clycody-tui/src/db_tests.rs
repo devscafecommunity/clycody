@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use clycody_db::{Cell, Db, Error, Target};
+use clycody_db::{Catalog, Cell, Db, Error, Table, Target};
 use clycody_layout::{Action, Rect, TabContent};
 use crossbeam_channel::{Receiver, Sender, unbounded};
 
@@ -43,6 +43,7 @@ fn open(tag: &str) -> (App, Threads, PathBuf) {
     let (target, _) = Target::parse("shop.db", &d).unwrap();
     let mut db = Db::connect(&target, None).unwrap();
     db.query(
+        "",
         "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, age INT);
          INSERT INTO users VALUES (1, 'Ana', 30), (2, 'Rui', NULL);
          CREATE TABLE loose (x); INSERT INTO loose VALUES ('only');
@@ -174,10 +175,13 @@ fn queries_and_the_question_before_harm() {
     assert!(status(&a).0.contains("2 rows changed"));
     run(&mut a, "create table fresh (a int)");
     work(&mut a, &mut pool);
-    let Link::Up(tables) = &a.db.all[0].link else {
+    let Link::Up(all) = &a.db.all[0].link else {
         panic!("connected");
     };
-    assert!(tables.iter().any(|t| t.name == "fresh"), "the list follows");
+    assert!(
+        all.tables.iter().any(|t| t.name == "fresh"),
+        "the list follows"
+    );
 }
 
 #[test]
@@ -232,4 +236,56 @@ fn splitting_does_not_make_a_second_one() {
         a.ws.tabs()
             .filter(|(_, t)| t.content == TabContent::Databases);
     assert_eq!(all.count(), 1);
+}
+
+#[test]
+fn databases_without_tables_are_listed_and_queries_run_in_them() {
+    let (mut a, _) = app("db-empty");
+    a.run(Action::DatabasesToggle);
+    key(&mut a, "a");
+    typ(&mut a, "mysql://root:x@127.0.0.1");
+    key(&mut a, "enter");
+    let target = a.db_out.pop().unwrap().target;
+    let answer = |schemas: &[&str]| DbEvent {
+        target: target.clone(),
+        answer: Answer::Tables(Ok(Catalog {
+            schemas: schemas.iter().map(ToString::to_string).collect(),
+            tables: vec![Table {
+                schema: "shop".into(),
+                name: "users".into(),
+                view: false,
+            }],
+        })),
+    };
+    a.db_event(answer(&["shop", "vollink"]));
+    let shown = screen(&mut a).concat();
+    assert!(shown.contains("vollink (no tables)") && !shown.contains("shop (no tables)"));
+    key(&mut a, "end");
+    // One more above it: the same one stays selected.
+    a.db_event(answer(&["another", "shop", "vollink"]));
+    key(&mut a, "enter");
+    assert!(a.prompt.as_ref().unwrap().title.contains("SQL on vollink"));
+    typ(&mut a, "drop table a");
+    key(&mut a, "enter");
+    assert!(a.prompt.as_ref().unwrap().title.contains("on vollink?"));
+    key(&mut a, "enter");
+    let job = Job::Query("vollink".into(), "drop table a".into());
+    assert_eq!(a.db_out.pop().unwrap().job, job);
+}
+
+#[test]
+fn tables_made_elsewhere_appear() {
+    let (mut a, mut pool, d) = open("db-outside");
+    let (target, _) = Target::parse("shop.db", &d).unwrap();
+    let mut other = Db::connect(&target, None).unwrap();
+    other.query("", "CREATE TABLE migrated (a)").unwrap();
+    key(&mut a, "r");
+    work(&mut a, &mut pool);
+    assert!(screen(&mut a).concat().contains("migrated"));
+    other.query("", "CREATE TABLE later (a)").unwrap();
+    std::fs::write(d.join("a.txt"), "").unwrap();
+    a.open_path(&d.join("a.txt")).unwrap();
+    a.run(Action::DatabasesToggle);
+    work(&mut a, &mut pool);
+    assert!(screen(&mut a).concat().contains("later"));
 }

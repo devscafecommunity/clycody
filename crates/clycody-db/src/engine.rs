@@ -9,7 +9,7 @@ use rusqlite::fallible_iterator::FallibleIterator;
 use rusqlite::types::ValueRef;
 
 use crate::sql::{name, reads, value};
-use crate::{Cell, Engine, Error, Grid, MAX_ROWS, Outcome, PAGE, Table, Target};
+use crate::{Catalog, Cell, Engine, Error, Grid, MAX_ROWS, Outcome, PAGE, Table, Target};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -247,8 +247,29 @@ impl Db {
         Ok(Self { engine, conn })
     }
 
-    /// Tables and views, without those of the system.
-    pub fn tables(&mut self) -> Result<Vec<Table>, Error> {
+    /// Schemas and tables, without those of the system.
+    pub fn catalog(&mut self) -> Result<Catalog, Error> {
+        let sql = match self.engine {
+            Engine::MySql => {
+                "SELECT schema_name FROM information_schema.schemata \
+                 WHERE schema_name NOT IN \
+                 ('information_schema', 'mysql', 'performance_schema', 'sys') \
+                 ORDER BY 1 LIMIT 100000"
+            }
+            Engine::Postgres => {
+                "SELECT nspname FROM pg_catalog.pg_namespace \
+                 WHERE nspname <> 'information_schema' AND nspname NOT LIKE 'pg\\_%' ORDER BY 1"
+            }
+            Engine::Sqlite => "SELECT ''",
+        };
+        let raw = self.conn.run(sql, usize::MAX)?;
+        Ok(Catalog {
+            schemas: raw.rows.iter().map(|r| text(r.first()).into()).collect(),
+            tables: self.tables()?,
+        })
+    }
+
+    fn tables(&mut self) -> Result<Vec<Table>, Error> {
         let sql = match self.engine {
             Engine::MySql => {
                 "SELECT table_schema, table_name, table_type FROM information_schema.tables \
@@ -329,8 +350,13 @@ impl Db {
         Ok(grid(raw, PAGE, key.unwrap_or_default()))
     }
 
-    /// Runs what the user typed.
-    pub fn query(&mut self, sql: &str) -> Result<Outcome, Error> {
+    /// Runs what the user typed, in MySQL inside database `schema` unless
+    /// that is empty.
+    pub fn query(&mut self, schema: &str, sql: &str) -> Result<Outcome, Error> {
+        if self.engine == Engine::MySql && !schema.is_empty() {
+            self.conn
+                .run(&format!("USE {}", name(self.engine, schema)), 0)?;
+        }
         let raw = self.conn.run(sql, MAX_ROWS + 1)?;
         Ok(match raw.columns.is_empty() {
             true => Outcome::Changed(raw.changed),

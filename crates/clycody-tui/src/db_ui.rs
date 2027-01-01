@@ -11,7 +11,7 @@ use std::fmt;
 use std::path::PathBuf;
 use std::{fs, thread};
 
-use clycody_db::{Cell, Db, Error, Grid, Outcome, PAGE, Table, Target};
+use clycody_db::{Catalog, Cell, Db, Error, Grid, Outcome, PAGE, Table, Target};
 use clycody_layout::{Key, PaneId, Rect, TabContent};
 use unicode_width::UnicodeWidthStr;
 
@@ -45,8 +45,10 @@ pub enum Job {
     Connect(Option<Secret>),
     /// Read rows of a table from this one on.
     Rows(Table, usize),
-    /// Run what was typed.
-    Query(String),
+    /// Read the list of tables again.
+    Tables,
+    /// Run what was typed inside this schema; empty for none.
+    Query(String, String),
     /// Change a value.
     Update(Table, RowKey, String, Option<String>),
     /// Delete a row.
@@ -68,7 +70,7 @@ pub struct DbRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Answer {
     /// Connected, or the tables changed.
-    Tables(Result<Vec<Table>, Error>),
+    Tables(Result<Catalog, Error>),
     /// Rows of a table.
     Rows(Table, usize, Result<Grid, Error>),
     /// A query ran.
@@ -132,18 +134,18 @@ fn serve(target: &Target, queue: &crossbeam_channel::Receiver<Job>, emit: &dyn F
             return;
         };
         match job {
-            Job::Connect(_) => say(Answer::Tables(db.tables())),
+            Job::Connect(_) | Job::Tables => say(Answer::Tables(db.catalog())),
             Job::Rows(t, from) => {
                 let rows = db.rows(&t, from);
                 say(Answer::Rows(t, from, rows));
             }
-            Job::Query(sql) => {
-                let result = db.query(&sql);
-                let changed = matches!(result, Ok(Outcome::Changed(_)));
+            Job::Query(schema, sql) => {
+                let result = db.query(&schema, &sql);
+                let only_read = matches!(result, Ok(Outcome::Rows(_)));
                 say(Answer::Query(result));
-                if changed {
+                if !only_read {
                     // Perhaps a table was made or dropped.
-                    say(Answer::Tables(db.tables()));
+                    say(Answer::Tables(db.catalog()));
                 }
             }
             Job::Update(t, key, column, new) => {
@@ -169,7 +171,7 @@ pub enum Link {
     /// Connecting.
     Connecting,
     /// Connected.
-    Up(Vec<Table>),
+    Up(Catalog),
     /// Why it did not connect.
     Failed(String),
 }
@@ -181,6 +183,8 @@ pub struct Connection {
     pub target: Target,
     /// How it is doing.
     pub link: Link,
+    /// Schema the last query ran in.
+    using: String,
 }
 
 /// A row of the list.
@@ -188,7 +192,7 @@ pub struct Connection {
 pub enum Row {
     /// A database, by index.
     Database(usize),
-    /// Heading of the schema of a table, by both indexes.
+    /// A schema, by both indexes.
     Schema(usize, usize),
     /// A table, by both indexes.
     Table(usize, usize),
@@ -265,6 +269,14 @@ impl Sheet {
         };
         let key: RowKey = g.key.iter().map(part).collect::<Option<_>>()?;
         (!key.is_empty()).then_some(key)
+    }
+}
+
+/// Name of a schema, or of the connection without one.
+fn place(target: &Target, schema: &str) -> String {
+    match schema {
+        "" => target.name(),
+        schema => schema.into(),
     }
 }
 
@@ -360,28 +372,64 @@ impl DbState {
         }
     }
 
+    /// What stays the same about a row when the list changes.
+    fn key(&self, row: Row) -> Option<(Target, String, String)> {
+        let (Row::Database(i) | Row::Schema(i, _) | Row::Table(i, _)) = row;
+        let c = self.all.get(i)?;
+        let (schema, table) = match (row, &c.link) {
+            (Row::Schema(_, s), Link::Up(all)) => (all.schemas.get(s)?.clone(), String::new()),
+            (Row::Table(_, t), Link::Up(all)) => {
+                let t = all.tables.get(t)?;
+                (t.schema.clone(), t.name.clone())
+            }
+            _ => Default::default(),
+        };
+        Some((c.target.clone(), schema, table))
+    }
+
+    /// Applies `change` and lists everything again, with the same row
+    /// selected.
+    fn update(&mut self, change: impl FnOnce(&mut Self)) {
+        let row = self.rows.get(self.pos.selected);
+        let keep = row.and_then(|r| self.key(*r));
+        change(self);
+        self.refresh_rows();
+        let is_it = |r: &Row| keep.is_some() && self.key(*r) == keep;
+        if let Some(row) = self.rows.iter().position(is_it) {
+            self.select(row, 1);
+        }
+    }
+
     fn refresh_rows(&mut self) {
         self.rows.clear();
         for (i, c) in self.all.iter().enumerate() {
             self.rows.push(Row::Database(i));
-            let Link::Up(tables) = &c.link else {
+            let Link::Up(all) = &c.link else {
                 continue;
             };
-            let mut schema = "";
-            for (t, table) in tables.iter().enumerate() {
-                if table.schema != schema {
-                    schema = &table.schema;
-                    self.rows.push(Row::Schema(i, t));
+            for (s, schema) in all.schemas.iter().enumerate() {
+                if !schema.is_empty() {
+                    self.rows.push(Row::Schema(i, s));
                 }
-                self.rows.push(Row::Table(i, t));
+                let tables = all.tables.iter().enumerate();
+                let inside = tables.filter(|(_, t)| t.schema == *schema);
+                self.rows.extend(inside.map(|(t, _)| Row::Table(i, t)));
             }
         }
         self.select(self.pos.selected, 1);
     }
 
     fn select(&mut self, row: usize, by: isize) {
-        let heading = |i: usize| matches!(self.rows[i], Row::Schema(..));
-        self.pos.select(row, by, self.rows.len(), heading);
+        self.pos.select(row, by, self.rows.len(), |_| false);
+    }
+
+    /// Schema of the selected row; on a connection, the one used last.
+    fn schema(&self) -> String {
+        let row = self.rows.get(self.pos.selected).copied();
+        let schema = row.and_then(|r| self.key(r)).map(|k| k.1);
+        let last = || self.current().map(|c| c.using.clone());
+        let schema = schema.filter(|s| !s.is_empty()).or_else(last);
+        schema.unwrap_or_default()
     }
 
     /// The database of the selected row.
@@ -416,13 +464,28 @@ impl App {
             for line in text.unwrap_or_default().lines() {
                 if let Ok((target, _)) = Target::parse(line, &self.root) {
                     let link = Link::Off;
-                    self.db.all.push(Connection { target, link });
+                    self.db.all.push(Connection {
+                        target,
+                        link,
+                        using: String::new(),
+                    });
                 }
             }
             self.db.refresh_rows();
         }
         self.show_tab(TabContent::Databases);
         self.db.pos.reveal();
+        self.db_read_lists();
+    }
+
+    /// Reads the tables of every connection again: migrations and other
+    /// programs change them too.
+    fn db_read_lists(&mut self) {
+        let up = self.db.all.iter().filter(|c| matches!(c.link, Link::Up(_)));
+        let all: Vec<Target> = up.map(|c| c.target.clone()).collect();
+        for target in all {
+            self.db_send(&target, Job::Tables);
+        }
     }
 
     fn save_databases(&mut self) {
@@ -510,22 +573,33 @@ impl App {
         }
     }
 
-    fn db_tables(&mut self, target: &Target, result: Result<Vec<Table>, Error>) {
+    fn db_tables(&mut self, target: &Target, result: Result<Catalog, Error>) {
         // Disconnected, or removed, meanwhile.
-        let Some(c) = self.db.connection(target).filter(|c| c.link != Link::Off) else {
+        if self
+            .db
+            .connection(target)
+            .is_none_or(|c| c.link == Link::Off)
+        {
             return;
-        };
-        match result {
-            Ok(tables) => c.link = Link::Up(tables),
-            Err(Error::Password(why)) => {
-                c.link = Link::Failed(why.clone());
-                if self.tab_has_keys(TabContent::Databases) && self.prompt.is_none() {
-                    self.ask_password(target.clone(), &why);
-                }
-            }
-            Err(Error::Other(why)) => c.link = Link::Failed(why),
         }
-        self.db.refresh_rows();
+        let wrong = match &result {
+            Err(Error::Password(why)) => Some(why.clone()),
+            _ => None,
+        };
+        let link = match result {
+            Ok(all) => Link::Up(all),
+            Err(e) => Link::Failed(e.to_string()),
+        };
+        self.db.update(|d| {
+            if let Some(c) = d.connection(target) {
+                c.link = link;
+            }
+        });
+        if let Some(why) = wrong {
+            if self.tab_has_keys(TabContent::Databases) && self.prompt.is_none() {
+                self.ask_password(target.clone(), &why);
+            }
+        }
     }
 
     /// Reads the rows on screen again.
@@ -599,9 +673,10 @@ impl App {
             return self.info("Enter connects to it first");
         }
         let (target, last) = (c.target.clone(), self.db.last_query.clone());
-        let title = format!(" SQL on {} ", target.name());
+        let schema = self.db.schema();
+        let title = format!(" SQL on {} ", place(&target, &schema));
         self.open_prompt(
-            Purpose::DbQuery(target, false),
+            Purpose::DbQuery(target, schema, false),
             title,
             Some(LineInput::new(last.clone(), last.len())),
             "Enter: run · Esc: cancel",
@@ -616,6 +691,7 @@ impl App {
             self.db.all.push(Connection {
                 target: target.clone(),
                 link,
+                using: String::new(),
             });
             self.save_databases();
         }
@@ -638,6 +714,7 @@ impl App {
     pub(crate) fn db_query(
         &mut self,
         target: &Target,
+        schema: &str,
         sql: &str,
         sure: bool,
     ) -> Result<(), String> {
@@ -648,24 +725,27 @@ impl App {
         self.db.last_query = sql.into();
         if let Some(why) = clycody_db::dangerous(sql).filter(|_| !sure) {
             self.open_prompt(
-                Purpose::DbQuery(target.clone(), true),
-                format!(" {why} Run it? "),
+                Purpose::DbQuery(target.clone(), schema.into(), true),
+                format!(" {why} Run it on {}? ", place(target, schema)),
                 None,
                 "Enter: yes · Esc: no",
             );
             return Ok(());
         }
         let sql = sql.to_string();
-        self.db_send(target, Job::Query(sql.clone()));
+        if let Some(c) = self.db.connection(target) {
+            c.using = schema.into();
+        }
+        self.db_send(target, Job::Query(schema.into(), sql.clone()));
         self.db.sheet = Some(Sheet::new(target.clone(), Source::Query(sql)));
         self.db.in_rows = true;
         Ok(())
     }
 
     /// The confirmed query is the one typed last.
-    pub(crate) fn db_query_sure(&mut self, target: &Target) -> Result<(), String> {
+    pub(crate) fn db_query_sure(&mut self, target: &Target, schema: &str) -> Result<(), String> {
         let sql = self.db.last_query.clone();
-        self.db_query(target, &sql, true)
+        self.db_query(target, schema, &sql, true)
     }
 
     /// The selected row: its table and key; says why if it cannot change.
@@ -771,7 +851,8 @@ impl App {
         let (Row::Database(i) | Row::Schema(i, _) | Row::Table(i, _)) = row;
         let c = d.all[i].clone();
         match (row, c.link) {
-            (Row::Table(_, t), Link::Up(tables)) => self.open_table(c.target, tables[t].clone()),
+            (Row::Table(_, t), Link::Up(all)) => self.open_table(c.target, all.tables[t].clone()),
+            (Row::Schema(..), _) => self.ask_query(),
             (_, Link::Up(_) | Link::Connecting) => self.db_disconnect(&c.target),
             _ => self.db_connect(&c.target, None),
         }
@@ -813,6 +894,7 @@ impl App {
             Key::PageDown => d.select(d.pos.selected + 10, 1),
             Key::Right if d.sheet.is_some() => d.in_rows = true,
             Key::Enter => self.db_enter(),
+            Key::Char('r') => self.db_read_lists(),
             Key::Delete | Key::Char('x') => self.db_forget(),
             Key::Esc => self.leave_tool(),
             _ => {}
@@ -861,7 +943,7 @@ impl App {
         if l.list.contains(col, row) {
             self.db.in_rows = false;
             let i = self.db.pos.scroll + (row - l.list.y) as usize;
-            if matches!(self.db.rows.get(i), None | Some(Row::Schema(..))) {
+            if i >= self.db.rows.len() {
                 return;
             }
             self.db.select(i, 1);

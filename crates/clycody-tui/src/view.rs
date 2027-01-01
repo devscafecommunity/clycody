@@ -1478,15 +1478,15 @@ fn draw_databases(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     let keys = app.tab_has_keys(TabContent::Databases) && app.palette.is_none();
     let (x, right) = (l.list.x + 1, l.list.right());
     for (y, i) in (l.list.y..l.list.bottom()).zip(d.pos.scroll..d.rows.len()) {
-        let selected = i == d.pos.selected && !matches!(d.rows[i], Row::Schema(..));
+        let selected = i == d.pos.selected;
         let base = match selected {
             true => theme::list_selected(keys && !d.in_rows),
             false => theme::text(),
         };
         fill(buf, Rect::new(l.list.x, y, l.list.w, 1), " ", base);
         let on = |style: Style| style.patch(bg_of(base));
-        let table = |c: usize, t: usize| match &d.all[c].link {
-            Link::Up(tables) => tables.get(t),
+        let inside = |c: usize| match &d.all[c].link {
+            Link::Up(all) => Some(all),
             _ => None,
         };
         match d.rows[i] {
@@ -1505,12 +1505,20 @@ fn draw_databases(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
                 let x = put(buf, x + 2, y, right, &c.target.name(), base);
                 put(buf, x + 1, y, right, state, on(style));
             }
-            Row::Schema(c, t) => {
-                let name = table(c, t).map_or("", |t| t.schema.as_str());
-                put(buf, x + 2, y, right, name, theme::dim());
+            Row::Schema(c, n) => {
+                let Some(all) = inside(c) else { continue };
+                let Some(name) = all.schemas.get(n) else {
+                    continue;
+                };
+                let x = put(buf, x + 2, y, right, name, on(theme::directory()));
+                if !all.tables.iter().any(|t| t.schema == *name) {
+                    put(buf, x + 1, y, right, "(no tables)", on(theme::dim()));
+                }
             }
             Row::Table(c, t) => {
-                let Some(t) = table(c, t) else { continue };
+                let Some(t) = inside(c).and_then(|all| all.tables.get(t)) else {
+                    continue;
+                };
                 let style = if t.view { on(theme::dim()) } else { base };
                 put(buf, x + 4, y, right, &t.name, style);
             }
@@ -1520,7 +1528,8 @@ fn draw_databases(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         put(buf, x, l.list.y, right, "A adds a database.", theme::dim());
     }
 
-    let mut hint = "Enter connect or open · Q query · A add · X remove from the list";
+    let mut hint =
+        "Enter connect or open · Q query · R read again · A add · X remove from the list";
     if let Some(s) = &d.sheet {
         let rows = s.rows();
         let (name, from) = match &s.source {

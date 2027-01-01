@@ -28,6 +28,16 @@ pub struct Table {
     pub view: bool,
 }
 
+/// What a server or file has.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Catalog {
+    /// Schemas (in MySQL, databases), also those without tables. SQLite has
+    /// one without a name.
+    pub schemas: Vec<String>,
+    /// Tables and views, by schema and name.
+    pub tables: Vec<Table>,
+}
+
 /// A value, as text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Cell {
