@@ -25,7 +25,8 @@ fn r(rect: Rect) -> ratatui::layout::Rect {
 
 /// Draws the whole UI. Call [`App::prepare`] first with the same area.
 pub fn render(f: &mut Frame<'_>, app: &App) {
-    let cursor = cursor_position(app);
+    // The keys go to the layout while the magic key is on.
+    let cursor = cursor_position(app).filter(|_| app.magic.is_none());
     draw(f.buffer_mut(), app);
     if let Some((x, y)) = cursor {
         f.set_cursor_position((x, y));
@@ -75,6 +76,7 @@ pub fn draw(buf: &mut Buffer, app: &App) {
     if let Some(d) = app.tab_drag.filter(|d| d.active) {
         draw_tab_drag(buf, app, &d);
     }
+    draw_magic(buf, app);
     draw_status(buf, app);
     if let Some(h) = &app.hover {
         draw_hover(buf, h);
@@ -598,6 +600,45 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     }
 }
 
+/// Marks `rect` as a landing place, keeping what is drawn there.
+fn tint(buf: &mut Buffer, rect: Rect) {
+    for y in rect.y..rect.bottom() {
+        for x in rect.x..rect.right() {
+            if let Some(c) = buf.cell_mut((x, y)) {
+                c.set_bg(theme::drop_zone());
+            }
+        }
+    }
+}
+
+/// Outline of the tab the magic key is moving, where it would land.
+fn draw_magic(buf: &mut Buffer, app: &App) {
+    let (Some(m), Some(landing)) = (app.magic, app.magic_landing()) else {
+        return;
+    };
+    let slots = app.frame.pane(m.from).map_or(&[][..], |p| &p.tabs);
+    if let Some(slot) = slots.iter().find(|s| s.tab == m.tab) {
+        tint(buf, slot.rect);
+    }
+    let zone = landing.zone;
+    if landing.target.is_some() {
+        tint(buf, zone);
+    }
+    if let Some((x, y)) = landing.caret {
+        put(buf, x, y, x + 1, "▌", theme::border_dragged());
+    }
+    if zone.w < 4 || zone.h < 2 {
+        return;
+    }
+    let tab = app.ws.tabs().find(|(_, t)| t.id == m.tab);
+    let title = tab.map_or_else(String::new, |(_, t)| app.tab_info(t.content).title);
+    Block::bordered()
+        .title(truncate(&format!(" {title} "), zone.w as usize - 2))
+        .border_style(theme::border_dragged())
+        .title_style(theme::border_dragged())
+        .render(r(zone), buf);
+}
+
 /// Drop zone of a dragged tab, and its title at the pointer.
 fn draw_tab_drag(buf: &mut Buffer, app: &App, d: &crate::arrange::TabDrag) {
     if let Some((target, rect)) = d.drop {
@@ -613,14 +654,7 @@ fn draw_tab_drag(buf: &mut Buffer, app: &App, d: &crate::arrange::TabDrag) {
                 );
             }
             _ => {
-                // Tint the zone, keeping what is drawn there.
-                for y in rect.y..rect.bottom() {
-                    for x in rect.x..rect.right() {
-                        if let Some(c) = buf.cell_mut((x, y)) {
-                            c.set_bg(theme::drop_zone());
-                        }
-                    }
-                }
+                tint(buf, rect);
             }
         }
     }
@@ -1302,6 +1336,20 @@ fn draw_status(buf: &mut Buffer, app: &App) {
         return;
     }
     fill(buf, area, " ", theme::status());
+    if let Some(hint) = app.magic_hint() {
+        let label = " Magic key ";
+        let x = area.x + label.width() as u16;
+        put(
+            buf,
+            area.x,
+            area.y,
+            area.right(),
+            label,
+            theme::status_item_active(),
+        );
+        put(buf, x + 1, area.y, area.right(), &hint, theme::status());
+        return;
+    }
     let editor = app.active_editor();
     let mut right = String::new();
     if let Some((_, tab, doc)) = editor {

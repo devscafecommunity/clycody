@@ -40,7 +40,7 @@ fn body(a: &App) -> Rect {
 }
 
 /// Titles of the tabs of each pane, without file icons.
-fn tabs(a: &App) -> Vec<Vec<String>> {
+pub(crate) fn tabs(a: &App) -> Vec<Vec<String>> {
     let title = |t: &clycody_layout::Tab| {
         let title = a.tab_info(t.content).title;
         title.trim_start_matches(['¶', '◆', ' ']).to_string()
@@ -58,7 +58,7 @@ fn start_agent(a: &mut App, label: &str) -> TermId {
 }
 
 /// App with notes.txt open and one shell, both on screen.
-fn with_shell(tag: &str) -> (App, TermId) {
+pub(crate) fn with_shell(tag: &str) -> (App, TermId) {
     let (mut a, d) = app(tag);
     a.open_path(&d.join("notes.txt")).unwrap();
     key(&mut a, "alt+t");
