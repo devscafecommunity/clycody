@@ -906,7 +906,7 @@ action = "dock.toggle_bottom"
     a.ws.left.size = 33;
     a.reload_config(load(
         &d,
-        "[editor]\ninsert_spaces = false\n[layout]\nleft_dock_width = 40",
+        "[editor]\ninsert_spaces = false\ndetect_indent = false\n[layout]\nleft_dock_width = 40",
     ));
     assert_eq!(a.ws.left.size, 33);
     assert_eq!(a.ws.bottom.size, 10, "removed settings return to default");

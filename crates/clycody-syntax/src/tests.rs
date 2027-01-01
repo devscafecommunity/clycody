@@ -294,3 +294,35 @@ fn fence_names() {
     assert_eq!(Lang::from_name("text"), None);
     assert_eq!(Lang::from_name(""), None);
 }
+
+#[test]
+fn brackets_come_from_the_code_only() {
+    let cases: &[(Lang, &str, &str)] = &[
+        (
+            Lang::Rust,
+            "#[a]\nfn f() { \"(\"; '{'; /* [ */ }\n",
+            "[](){}",
+        ),
+        (
+            Lang::Php,
+            "<p>:)</p><?php $a = [\"{$b['c']}\", ')'];\n",
+            "[{[]}]",
+        ),
+        (Lang::JavaScript, "f(`(${a[0]}`, /[(]/); // {\n", "({[]})"),
+        (
+            Lang::Bash,
+            "case $a in\n  x) b=\"$(c ${d})\" ;;\nesac\n",
+            "({})",
+        ),
+        (Lang::Ruby, "f(\"#{a[0]}\")\n", "({[]})"),
+    ];
+    for (lang, src, want) in cases {
+        let rope = Rope::from_str(src);
+        let mut s = Syntax::new(*lang).unwrap();
+        s.parse(&rope);
+        let found = s.brackets(&rope);
+        let text: String = found.iter().map(|(_, c)| c).collect();
+        assert_eq!(text, *want, "{lang:?}");
+        assert!(found.iter().all(|(pos, c)| rope.char(*pos) == *c));
+    }
+}

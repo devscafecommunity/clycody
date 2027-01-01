@@ -207,6 +207,27 @@ pub fn line_nr_active() -> Style {
 pub fn selection() -> Style {
     token("editor.selection")
 }
+/// Indentation guide.
+pub fn indent_guide(active: bool) -> Style {
+    token(if active {
+        "editor.indentGuide.active"
+    } else {
+        "editor.indentGuide"
+    })
+}
+/// A bracket with `depth` pairs around it; `paired`: it has the other one.
+pub fn bracket(depth: usize, paired: bool) -> Style {
+    const LEVELS: [&str; 3] = ["bracket.1", "bracket.2", "bracket.3"];
+    token(if paired {
+        LEVELS[depth % LEVELS.len()]
+    } else {
+        "bracket.unmatched"
+    })
+}
+/// The pair at the cursor.
+pub fn bracket_match() -> Style {
+    token("bracket.match")
+}
 /// Matches of the find bar.
 pub fn find_match() -> Style {
     token("editor.findMatch")

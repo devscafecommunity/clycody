@@ -141,6 +141,13 @@ tokens, so they match every theme, including the colour-vision ones.
 | `editor.selection` | Selected text (usually only a background) |
 | `editor.findMatch` | Matches of the find bar, except the selected one |
 | `editor.foldMarker` | The … after a folded line |
+| `editor.indentGuide` | Indentation guides |
+| `editor.indentGuide.active` | Indentation guide of the block with the cursor |
+| `bracket.1` | Brackets of the first level, and every third one after it |
+| `bracket.2` | Brackets of the second level |
+| `bracket.3` | Brackets of the third level |
+| `bracket.match` | The pair of brackets at the cursor (on top of their colour) |
+| `bracket.unmatched` | Brackets without a pair |
 | `tabBar` | Tab strip background and chrome |
 | `tab.active` | Active tab of an unfocused group |
 | `tab.active.focused` | Active tab of the focused group |

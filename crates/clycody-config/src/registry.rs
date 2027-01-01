@@ -213,6 +213,30 @@ pub fn settings() -> Vec<SettingInfo> {
             true,
         ),
         s(
+            "editor.detect_indent",
+            "Editor",
+            "Detect Indentation",
+            "Indent each file as it already is. New files get what their language usually has: tabs in Go, 2 spaces in JavaScript, JSON, YAML, HTML, CSS and Ruby. Everywhere else, and when off, Tab Size applies.",
+            SettingKind::Bool,
+            true,
+        ),
+        s(
+            "editor.indent_guides",
+            "Editor",
+            "Indentation Guides",
+            "Vertical lines that show the indentation. The one of the block with the cursor stands out.",
+            SettingKind::Bool,
+            true,
+        ),
+        s(
+            "editor.bracket_colors",
+            "Editor",
+            "Bracket Colors",
+            "Each level of (), [] and {} in its own colour, and those without a pair marked as errors. The pair at the cursor is always highlighted.",
+            SettingKind::Bool,
+            true,
+        ),
+        s(
             "editor.fold_mode",
             "Editor",
             "Folding",
@@ -345,6 +369,9 @@ impl Config {
             "editor.insert_spaces" => Bool(e.insert_spaces),
             "editor.auto_complete" => Bool(e.auto_complete),
             "editor.minimap" => Bool(e.minimap),
+            "editor.detect_indent" => Bool(e.detect_indent),
+            "editor.indent_guides" => Bool(e.indent_guides),
+            "editor.bracket_colors" => Bool(e.bracket_colors),
             "editor.fold_mode" => Text(
                 match e.fold_mode {
                     FoldMode::Auto => "auto",

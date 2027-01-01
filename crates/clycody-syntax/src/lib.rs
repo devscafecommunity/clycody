@@ -204,6 +204,33 @@ impl Syntax {
         }
     }
 
+    /// Brackets of the code, in order, without those in strings and comments.
+    pub fn brackets(&self, rope: &Rope) -> Vec<(usize, char)> {
+        let mut out = Vec::new();
+        let Some(tree) = self.tree.as_ref() else {
+            return out;
+        };
+        let mut cursor = tree.walk();
+        loop {
+            if cursor.goto_first_child() {
+                continue;
+            }
+            let node = cursor.node();
+            if let Some(c) = bracket(node) {
+                // `${` opens at its last char.
+                let byte = node.end_byte() - 1;
+                if byte < rope.len_bytes() {
+                    out.push((rope.byte_to_char(byte), c));
+                }
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return out;
+                }
+            }
+        }
+    }
+
     /// Applies edits to the current tree so the next parse is incremental.
     pub fn edit(&mut self, edits: &[InputEdit]) {
         if let Some(tree) = self.tree.as_mut() {
@@ -275,6 +302,22 @@ impl Syntax {
         }
         out
     }
+}
+
+/// The bracket a token is, if any.
+fn bracket(node: Node<'_>) -> Option<char> {
+    let (lead, c) = match node.kind().as_bytes() {
+        [c] => (b'$', *c),
+        [lead, c @ (b'(' | b'[' | b'{')] => (*lead, *c),
+        _ => return None,
+    };
+    let known = b"$#@<>.%".contains(&lead) && b"()[]{}".contains(&c);
+    if !known || node.is_missing() || node.byte_range().is_empty() {
+        return None;
+    }
+    // `pattern)` in a shell `case` opens nowhere.
+    let case = node.parent().is_some_and(|p| p.kind() == "case_item");
+    (!case).then_some(c as char)
 }
 
 /// Converts char-based edits (applied in order, as in

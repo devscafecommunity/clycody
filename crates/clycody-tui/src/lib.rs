@@ -37,6 +37,7 @@ pub mod search;
 pub mod search_ui;
 pub mod sessions;
 pub mod settings_ui;
+pub mod structure;
 pub mod terminal;
 pub mod theme;
 pub mod ui_loop;
@@ -61,6 +62,8 @@ mod magic_tests;
 mod search_tests;
 #[cfg(test)]
 mod sessions_tests;
+#[cfg(test)]
+mod structure_tests;
 
 pub use app::App;
 pub use ui_loop::run;

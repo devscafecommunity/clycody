@@ -34,6 +34,9 @@ struct PartialEditor {
     scroll_lines: Option<Bounded<1, 100>>,
     auto_complete: Option<bool>,
     minimap: Option<bool>,
+    detect_indent: Option<bool>,
+    indent_guides: Option<bool>,
+    bracket_colors: Option<bool>,
     fold_mode: Option<crate::FoldMode>,
 }
 
@@ -230,6 +233,9 @@ impl PartialEditor {
         set(&mut out.scroll_lines, self.scroll_lines);
         set(&mut out.auto_complete, self.auto_complete);
         set(&mut out.minimap, self.minimap);
+        set(&mut out.detect_indent, self.detect_indent);
+        set(&mut out.indent_guides, self.indent_guides);
+        set(&mut out.bracket_colors, self.bracket_colors);
         set(&mut out.fold_mode, self.fold_mode);
     }
 }

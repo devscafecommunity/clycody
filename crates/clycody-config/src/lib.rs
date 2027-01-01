@@ -49,6 +49,12 @@ pub struct EditorSettings {
     pub minimap: bool,
     /// Where fold regions come from.
     pub fold_mode: FoldMode,
+    /// Indent like the file already does, or as its language usually does.
+    pub detect_indent: bool,
+    /// Lines that show the indentation.
+    pub indent_guides: bool,
+    /// Brackets coloured by depth.
+    pub bracket_colors: bool,
 }
 
 /// Source of fold regions (`editor.fold_mode`).
@@ -74,6 +80,9 @@ impl Default for EditorSettings {
             auto_complete: true,
             minimap: true,
             fold_mode: FoldMode::Auto,
+            detect_indent: true,
+            indent_guides: true,
+            bracket_colors: true,
         }
     }
 }
