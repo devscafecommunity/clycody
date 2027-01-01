@@ -484,7 +484,7 @@ impl App {
 }
 
 /// The one edit that turns `old` into `new`, and the cursor after it.
-fn minimal(old: &[char], new: &[char], cursor: usize) -> Change {
+pub(crate) fn minimal(old: &[char], new: &[char], cursor: usize) -> Change {
     let same = |(a, b): &(&char, &char)| a == b;
     let head = old.iter().zip(new).take_while(same).count();
     let (rest_old, rest_new) = (&old[head..], &new[head..]);

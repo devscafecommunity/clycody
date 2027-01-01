@@ -286,7 +286,7 @@ impl App {
 
     /// Queues a search for what the fields say. The old results stay until
     /// the first new ones arrive.
-    fn start_search(&mut self) {
+    pub(crate) fn start_search(&mut self) {
         let s = &mut self.search;
         s.due = None;
         // Whatever is still running is out of date.

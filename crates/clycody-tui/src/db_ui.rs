@@ -602,6 +602,15 @@ impl App {
         }
     }
 
+    /// Reads the lists and the open table again. A query is not run twice.
+    pub(crate) fn db_reload_all(&mut self) {
+        self.db_read_lists();
+        let sheet = self.db.sheet.as_ref();
+        if sheet.is_some_and(|s| matches!(s.source, Source::Table(..))) {
+            self.db_reload();
+        }
+    }
+
     /// Reads the rows on screen again.
     fn db_reload(&mut self) {
         let Some(s) = &self.db.sheet else {

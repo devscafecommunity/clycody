@@ -58,6 +58,7 @@ until `Enter`.
 | `Enter` / `Esc` | move / cancel |
 | `Space` | focus the next window: the explorer (if open), then each group. Hold `Ctrl+T` and keep pressing `Space` to go on; from the bottom panel, back to the group |
 | `X` | close the tab (twice if it has unsaved changes) |
+| `L` | reload the tab: the file from disk, the program from the start, the list again (twice if it has unsaved changes or a running agent) |
 | `Z` | the tab takes the whole screen; again, or going to another group or dock, puts all back |
 | `S` | swap: arrows or `Tab` choose the other tab, in any group; `Enter` swaps |
 | `R` | resize: arrows push the borders of the group, `=` evens them out, `Enter` keeps, `Esc` undoes |
