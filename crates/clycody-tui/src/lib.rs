@@ -38,6 +38,7 @@ pub mod nav;
 pub mod preview;
 pub mod prompt;
 pub mod quick;
+pub mod reload;
 pub mod search;
 pub mod search_ui;
 pub mod sessions;
@@ -73,6 +74,8 @@ mod format_tests;
 mod git_tests;
 #[cfg(test)]
 mod magic_tests;
+#[cfg(test)]
+mod reload_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]

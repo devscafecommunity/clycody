@@ -146,7 +146,7 @@ impl App {
         self.tunnels.pos.reveal();
     }
 
-    fn read_servers(&mut self) {
+    pub(crate) fn read_servers(&mut self) {
         let t = &mut self.tunnels;
         // What could not be saved is only in memory.
         if let Some(path) = t.files.saved.as_ref().filter(|_| !t.unsaved) {

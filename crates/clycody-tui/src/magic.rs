@@ -22,6 +22,7 @@ pub(crate) const COMMANDS: &[(char, Action, &str)] = &[
     ('z', Action::ZoomToggle, "full"),
     ('s', Action::TabSwap, "swap"),
     ('r', Action::GroupResize, "size"),
+    ('l', Action::TabReload, "reload"),
     ('j', Action::DockToggleBottom, "panel"),
     ('g', Action::CommandCenter, "all"),
 ];

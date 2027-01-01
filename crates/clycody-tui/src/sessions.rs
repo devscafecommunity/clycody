@@ -98,6 +98,8 @@ pub struct TermSession {
     pub kind: SessionKind,
     /// Name on its tab.
     pub label: String,
+    /// Program and arguments, to start it again; no program is the shell.
+    run: (Option<String>, Vec<String>),
     /// Screen.
     pub emu: Emulator,
     /// Why it ended, once it has.
@@ -217,6 +219,7 @@ const KEPT_LAYOUT: &[Action] = &[
     Action::TabClose,
     Action::TabNext,
     Action::TabPrev,
+    Action::TabReload,
     Action::TabSwap,
     Action::GroupResize,
     Action::ZoomToggle,
@@ -454,6 +457,7 @@ impl App {
             id,
             kind,
             label,
+            run: (command.clone(), args.clone()),
             emu: Emulator::new(rows, cols, SCROLLBACK),
             exited: None,
             up: false,
@@ -578,6 +582,28 @@ impl App {
         let s = self.session(TermId(n))?;
         let agent = matches!(s.kind, SessionKind::Agent(_)) && s.exited.is_none();
         agent.then_some(s.label.as_str())
+    }
+
+    /// Ends session `id` and starts the same program in its tab.
+    pub(crate) fn restart_session(&mut self, tab: TabId, id: TermId) {
+        let Some(i) = self.terms.sessions.iter().position(|s| s.id == id) else {
+            return;
+        };
+        let old = self.terms.sessions.remove(i);
+        self.term_out.push(TermRequest::Kill { id });
+        let (command, args) = old.run;
+        let label = match old.kind {
+            // The old one may name a folder it had gone to.
+            SessionKind::Shell => shell_name(),
+            _ => old.label,
+        };
+        let new = self.spawn(old.kind, label, command, args);
+        self.ws.set_content(tab, TabContent::Session(new.0));
+        for last in [&mut self.terms.shell, &mut self.terms.agent] {
+            if *last == Some(id) {
+                *last = Some(new);
+            }
+        }
     }
 
     /// Ends session `id` and closes its tab.

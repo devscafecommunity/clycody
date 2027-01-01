@@ -180,7 +180,7 @@ impl App {
         self.docker_refresh();
     }
 
-    fn docker_refresh(&mut self) {
+    pub(crate) fn docker_refresh(&mut self) {
         self.docker.asked = Some(Instant::now());
         self.docker.waiting = true;
         self.docker_out.push(DockerRequest::Refresh);

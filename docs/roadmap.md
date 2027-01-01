@@ -56,6 +56,7 @@ Also planned for Phase 2:
 - [x] Tunnels tab: servers of the SSH configuration, terminals on them, forwarded ports, a quick action, and the connection on the status bar (`clycody-ssh`, `clycody-tui/src/tunnels.rs`)
 - [x] Docker tab: containers by Compose project, images, volumes; start, stop, restart, remove, logs, shell, compose up (`clycody-docker`, `clycody-tui/src/docker_ui.rs`)
 - [x] Databases tab: MySQL, MariaDB, PostgreSQL, SQLite; tables, rows, changing values, queries (`clycody-db`, `clycody-tui/src/db_ui.rs`)
+- [x] Reload the active tab (magic key, `L`): files from disk, programs from the start, lists again (`clycody-tui/src/reload.rs`)
 - [ ] Open and edit the files of a server
 - [x] Magic key (`Ctrl+T`): move the active tab with the arrows, previewing where it lands; close, full screen, swap, resize (`clycody-tui/src/magic.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)

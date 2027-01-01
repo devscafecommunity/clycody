@@ -370,6 +370,14 @@ impl DocumentBuffer {
         Ok(())
     }
 
+    /// The text is now what `disk`, just read from the same file, holds: not
+    /// dirty, with its line endings. The history stays.
+    pub fn mark_read(&mut self, disk: &Self) {
+        debug_assert_eq!(self.rope, disk.rope);
+        self.line_ending = disk.line_ending;
+        self.clean_depth = Some(self.undo.len());
+    }
+
     /// Rebinds to `path` and saves.
     pub fn save_as(&mut self, path: impl Into<PathBuf>) -> Result<(), BufferError> {
         self.path = Some(path.into());

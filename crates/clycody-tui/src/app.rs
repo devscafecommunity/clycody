@@ -135,6 +135,7 @@ pub struct Status {
 enum Armed {
     Quit,
     Close(TabId),
+    Reload(TabId),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -781,6 +782,16 @@ impl App {
         self.armed = Some(Armed::Close(tab));
     }
 
+    /// Asks for the reload of `tab` to be repeated. Returns whether it was.
+    pub(crate) fn confirm_reload(&mut self, tab: TabId, why: &str) -> bool {
+        let sure = self.armed.take() == Some(Armed::Reload(tab));
+        if !sure {
+            self.armed = Some(Armed::Reload(tab));
+            self.warn(format!("{why} — reload again to confirm"));
+        }
+        sure
+    }
+
     /// Cancels a pending "again to confirm".
     pub(crate) fn disarm(&mut self) {
         self.armed = None;
@@ -983,7 +994,7 @@ impl App {
     pub fn run(&mut self, action: Action) {
         if !matches!(
             action,
-            Action::AppQuit | Action::TabClose | Action::MagicKey
+            Action::AppQuit | Action::TabClose | Action::TabReload | Action::MagicKey
         ) {
             self.armed = None;
         }
@@ -1165,6 +1176,7 @@ impl App {
             Action::BracketMatch => self.match_bracket(),
             Action::FoldToggle => self.toggle_fold(),
             Action::MagicKey => self.start_magic(MagicMode::Move),
+            Action::TabReload => self.reload_tab(),
             Action::TabSwap => self.start_swap(),
             Action::GroupResize => self.start_resize(),
             Action::ZoomToggle => self.toggle_zoom(),

@@ -295,6 +295,7 @@ actions! {
     FoldAll => "fold.all", "Fold All";
     UnfoldAll => "fold.unfold_all", "Unfold All";
     MagicKey => "magic.open", "Magic Key: Move Tab…";
+    TabReload => "tab.reload", "Reload Tab";
     TabSwap => "tab.swap", "Swap Two Tabs…";
     GroupResize => "layout.resize", "Resize Group with the Arrows…";
     ZoomToggle => "view.zoom", "View: Toggle Full Screen Tab";
