@@ -211,6 +211,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Alt+Arrows` / `Ctrl+Alt+Arrows` | Move focus / move the tab to the group on that side |
 | `F12` / `Shift+F12` / `Alt+I` | Go to definition / references / hover |
 | `Alt+B` | Go to the matching bracket, or to the start of the block |
+| `(` `[` `{` `"` `'` `<tag>` | The closing half comes by itself; typing it steps over it. With text selected, the pair goes around it. `</` closes the open tag. Off: *Close Brackets, Quotes and Tags* in the settings |
 | `Ctrl+Space` / `F8` | Suggestions / next problem |
 | `Alt+V` / `Alt+Shift+V` | Markdown preview beside / in place |
 

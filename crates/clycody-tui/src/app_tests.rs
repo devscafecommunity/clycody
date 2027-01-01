@@ -1377,7 +1377,7 @@ fn completion_popup_filters_and_inserts() {
     let rect = a.completion.as_ref().unwrap().rect;
     click(&mut a, rect.x + 8, rect.y + 2);
     assert!(
-        active_text(&a).ends_with("pri.(second"),
+        active_text(&a).ends_with("pri.(second)"),
         "{}",
         active_text(&a)
     );

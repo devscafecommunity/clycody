@@ -16,6 +16,7 @@
 pub mod app;
 pub mod appearance;
 pub mod arrange;
+pub mod autoclose;
 pub mod bars;
 pub mod center;
 pub mod clipboard;
@@ -46,6 +47,8 @@ pub mod walk;
 
 #[cfg(test)]
 mod app_tests;
+#[cfg(test)]
+mod autoclose_tests;
 #[cfg(test)]
 mod bars_tests;
 #[cfg(test)]

@@ -37,6 +37,7 @@ struct PartialEditor {
     detect_indent: Option<bool>,
     indent_guides: Option<bool>,
     bracket_colors: Option<bool>,
+    auto_close: Option<bool>,
     fold_mode: Option<crate::FoldMode>,
 }
 
@@ -236,6 +237,7 @@ impl PartialEditor {
         set(&mut out.detect_indent, self.detect_indent);
         set(&mut out.indent_guides, self.indent_guides);
         set(&mut out.bracket_colors, self.bracket_colors);
+        set(&mut out.auto_close, self.auto_close);
         set(&mut out.fold_mode, self.fold_mode);
     }
 }

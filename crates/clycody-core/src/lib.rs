@@ -11,6 +11,7 @@ pub mod edit;
 pub mod fold;
 pub mod indent;
 pub mod ops;
+pub mod pairs;
 pub mod patch;
 
 pub use buffer::{BufferError, DocId, DocVersion, DocumentBuffer, LineEnding};

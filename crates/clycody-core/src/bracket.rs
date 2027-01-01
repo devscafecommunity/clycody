@@ -5,6 +5,8 @@
 pub struct Bracket {
     /// Char index.
     pub pos: usize,
+    /// It is the opening one.
+    pub opens: bool,
     /// How many pairs are around it.
     pub depth: usize,
     /// The other one of the pair; `None` if it was never closed or opened.
@@ -34,6 +36,7 @@ impl Brackets {
         for (pos, c) in found {
             let mut new = Bracket {
                 pos,
+                opens: closer(c).is_some(),
                 depth: open.len(),
                 partner: None,
             };
@@ -68,6 +71,13 @@ impl Brackets {
     /// The bracket a cursor at `pos` is on, else the one just before it.
     pub fn beside(&self, pos: usize) -> Option<Bracket> {
         self.at(pos).or_else(|| self.at(pos.checked_sub(1)?))
+    }
+
+    /// The last one opened before `pos` and not closed before it.
+    pub fn open_at(&self, pos: usize) -> Option<Bracket> {
+        let before = &self.0[..self.0.partition_point(|b| b.pos < pos)];
+        let open = |b: &&Bracket| b.opens && b.partner.is_none_or(|p| p >= pos);
+        before.iter().rev().find(open).copied()
     }
 
     /// The one that opens the innermost pair around `pos`.
@@ -118,5 +128,8 @@ mod tests {
         assert_eq!(b.around(4).unwrap().pos, 3);
         assert_eq!(b.around(7).unwrap().pos, 0);
         assert!(b.around(0).is_none() && b.around(9).is_none());
+        let b = pair("( [ ] { ");
+        assert_eq!(b.open_at(6).unwrap().pos, 0);
+        assert_eq!(b.open_at(8).unwrap().pos, 6, "closed or not");
     }
 }

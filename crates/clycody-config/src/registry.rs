@@ -213,6 +213,14 @@ pub fn settings() -> Vec<SettingInfo> {
             true,
         ),
         s(
+            "editor.auto_close",
+            "Editor",
+            "Close Brackets, Quotes and Tags",
+            "Typing the first half adds the second. Typing the second steps over it, Backspace in an empty pair deletes both, and with text selected the pair goes around it.",
+            SettingKind::Bool,
+            true,
+        ),
+        s(
             "editor.detect_indent",
             "Editor",
             "Detect Indentation",
@@ -372,6 +380,7 @@ impl Config {
             "editor.detect_indent" => Bool(e.detect_indent),
             "editor.indent_guides" => Bool(e.indent_guides),
             "editor.bracket_colors" => Bool(e.bracket_colors),
+            "editor.auto_close" => Bool(e.auto_close),
             "editor.fold_mode" => Text(
                 match e.fold_mode {
                     FoldMode::Auto => "auto",

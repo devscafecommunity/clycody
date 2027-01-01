@@ -708,6 +708,17 @@ impl App {
         Ok(tab)
     }
 
+    /// Parses `doc` if it changed since the last time.
+    pub(crate) fn sync_syntax(&mut self, doc: DocId) {
+        let (Some(buf), Some(s)) = (self.docs.get(&doc), self.syntax.get_mut(&doc)) else {
+            return;
+        };
+        if s.parsed != Some(buf.version()) {
+            s.syntax.parse(buf.rope());
+            s.parsed = Some(buf.version());
+        }
+    }
+
     /// Sets up highlighting and the language server for `doc`'s path.
     pub(crate) fn attach_language(&mut self, doc: DocId) {
         self.structure.remove(&doc);
@@ -1765,6 +1776,15 @@ impl App {
             .map_or(20, |p| p.body.h as usize)
             .saturating_sub(1);
         let sel = self.views.get(&tab).map(|v| v.sel).unwrap_or_default();
+        if let Some(change) = self.pair_key(doc, sel, key) {
+            if change.edits.is_empty() {
+                self.set_selection(tab, change.selection);
+            } else {
+                self.apply_change(tab, doc, change, false);
+            }
+            self.after_editor_key(key.text);
+            return;
+        }
         let cfg = self.doc_cfg(doc);
         match editor::handle_key(&self.docs[&doc], sel, key, page, &cfg) {
             EditorKey::Moved(s) => {
@@ -2217,15 +2237,8 @@ impl App {
             let Some(doc) = self.doc_of(tab) else {
                 continue;
             };
+            self.sync_syntax(doc);
             let buf = &self.docs[&doc];
-            if let Some(s) = self
-                .syntax
-                .get_mut(&doc)
-                .filter(|s| s.parsed != Some(buf.version()))
-            {
-                s.syntax.parse(buf.rope());
-                s.parsed = Some(buf.version());
-            }
             {
                 let view = self.views.entry(tab).or_default();
                 view.sel = view.sel.clamp(buf);
