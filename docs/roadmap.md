@@ -39,6 +39,7 @@ Also planned for Phase 2:
 - [x] Go to definition / references, hover, go back (`Alt+-`)
 - [x] Completion: popup while typing or with `Ctrl+Space`, fuzzy filtering, server trigger characters, auto-imports (`additionalTextEdits`), `editor.auto_complete`
 - [x] Indentation guides, brackets coloured by depth, the pair at the cursor, brackets without a pair marked, indentation detected per file (`clycody-core/src/bracket.rs`, `indent.rs`, `clycody-tui/src/structure.rs`)
+- [x] Suggestions without a language server: words of the open files and keywords (`clycody-tui/src/words.rs`)
 - [x] Brackets, quotes and tags close while typing; Enter and closing brackets indent (`clycody-core/src/pairs.rs`, `clycody-tui/src/autoclose.rs`)
 - [x] Folding: syntax tree (indentation fallback), gutter markers, `Alt+Z`, fold/unfold all, `editor.fold_mode`
 - [x] Config layering + hot reload, keymap overrides

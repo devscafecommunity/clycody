@@ -326,3 +326,17 @@ fn brackets_come_from_the_code_only() {
         assert!(found.iter().all(|(pos, c)| rope.char(*pos) == *c));
     }
 }
+
+#[test]
+fn grammars_know_their_keywords() {
+    for (lang, some) in [
+        (Lang::Php, ["foreach", "function"]),
+        (Lang::Rust, ["match", "impl"]),
+        (Lang::Python, ["lambda", "while"]),
+        (Lang::Tsx, ["interface", "return"]),
+    ] {
+        let all = lang.keywords();
+        assert!(some.iter().all(|k| all.contains(k)), "{lang:?}: {all:?}");
+    }
+    assert!(Lang::Markdown.keywords().is_empty());
+}

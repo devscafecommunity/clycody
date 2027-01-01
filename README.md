@@ -265,7 +265,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Alt+Z` (or `Ctrl+Shift+[`), click `▾`/`▸` in the gutter | Fold / unfold the block at the cursor |
 | `Alt+Shift+F` / `Alt+Shift+U` | Fold all / unfold all |
 | `Alt+V` / `Alt+Shift+V` | Markdown preview beside (follows the editor) / in place |
-| `Ctrl+Space` | Suggestions (they also open while typing; `↑`/`↓` pick, `Enter`/`Tab` insert, `Esc` closes) |
+| `Ctrl+Space` | Suggestions (they also open while typing; `↑`/`↓` pick, `Enter`/`Tab` insert, `Esc` closes). Without a language server: words of the open files and keywords, where `Enter` inserts only after picking with the arrows |
 | `Ctrl+Shift+M` | Show and focus the problems panel (arrows, `Enter`; `Esc` returns to the editor) |
 | `Ctrl+Q` | Quit (asks again if there are unsaved files) |
 

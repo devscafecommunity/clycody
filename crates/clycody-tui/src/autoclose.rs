@@ -51,7 +51,7 @@ impl App {
     }
 
     /// `(in a string, in a comment)` for a cursor at `pos`.
-    fn literal_at(&self, doc: DocId, pos: usize) -> (bool, bool) {
+    pub(crate) fn literal_at(&self, doc: DocId, pos: usize) -> (bool, bool) {
         let (Some(buf), Some(s)) = (self.docs.get(&doc), self.syntax.get(&doc)) else {
             return (false, false);
         };

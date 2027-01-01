@@ -44,6 +44,7 @@ pub mod theme;
 pub mod ui_loop;
 pub mod view;
 pub mod walk;
+pub mod words;
 
 #[cfg(test)]
 mod app_tests;
@@ -67,6 +68,8 @@ mod search_tests;
 mod sessions_tests;
 #[cfg(test)]
 mod structure_tests;
+#[cfg(test)]
+mod words_tests;
 
 pub use app::App;
 pub use ui_loop::run;

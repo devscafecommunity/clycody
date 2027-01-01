@@ -11,6 +11,7 @@ use crate::app::{App, Focus};
 use crate::input::KeyInput;
 use crate::nav::resolve;
 use crate::view;
+use crate::words::MIN_TYPED;
 
 /// Most rows shown at once.
 pub const COMPLETION_ROWS: usize = 10;
@@ -32,6 +33,10 @@ pub struct Completion {
     incomplete: bool,
     /// Opened with Ctrl+Space (report an empty answer).
     manual: bool,
+    /// From the open files, not from a server.
+    words: bool,
+    /// A row was chosen with the arrows.
+    picked: bool,
     /// Indices into `items` that match, best first, with matched char positions.
     pub shown: Vec<(usize, Vec<usize>)>,
     /// Selected row of `shown`.
@@ -159,15 +164,8 @@ impl App {
         let Some((tab, doc, sel)) = self.cursor() else {
             return;
         };
-        if self.language_id(doc).is_none() {
-            if manual {
-                self.info("No language server for this file");
-            }
-            return;
-        }
-        if manual && self.completion_triggers(doc).is_none() && self.lsp_ready(doc) {
-            self.info("The language server does not complete");
-            return;
+        if self.completion_triggers(doc).is_none() {
+            return self.complete_words(manual);
         }
         let start = word_start(&self.docs[&doc], sel.head);
         self.completion_seq += 1;
@@ -188,6 +186,8 @@ impl App {
                 .map_or(PositionEncoding::Utf16, |c| c.encoding),
             incomplete: false,
             manual,
+            words: false,
+            picked: false,
             shown: kept.map(|c| c.shown).unwrap_or_default(),
             selected: 0,
             scroll: 0,
@@ -206,6 +206,38 @@ impl App {
                 line_text: buf.line_text(line),
             })
         });
+    }
+
+    /// Suggests words of the open files, for lack of a server that completes.
+    fn complete_words(&mut self, manual: bool) {
+        let Some((tab, doc, sel)) = self.cursor() else {
+            return;
+        };
+        let start = word_start(&self.docs[&doc], sel.head);
+        self.completion = Some(Completion {
+            id: 0,
+            tab,
+            doc,
+            start,
+            items: self.word_items(doc, start),
+            encoding: PositionEncoding::Utf16,
+            incomplete: false,
+            manual,
+            words: true,
+            picked: false,
+            shown: Vec::new(),
+            selected: 0,
+            scroll: 0,
+            rect: Rect::default(),
+        });
+        self.refilter();
+        let empty = self.completion.as_ref().is_none_or(|c| c.shown.is_empty());
+        if empty {
+            self.completion = None;
+            if manual {
+                self.info("No suggestions");
+            }
+        }
     }
 
     /// Whether `id` belongs to the open completion session.
@@ -278,6 +310,11 @@ impl App {
         };
         let waiting = c.items.is_empty();
         c.filter(&typed);
+        // The word as it is typed already is no suggestion.
+        if c.words {
+            let items = &c.items;
+            c.shown.retain(|(i, _)| items[*i].label != typed);
+        }
         if c.shown.is_empty() && !waiting {
             self.completion = None;
         }
@@ -310,6 +347,17 @@ impl App {
                     self.complete(false, None);
                 }
             }
+            None if !open && self.cfg.auto_complete && self.completion_triggers(doc).is_none() => {
+                let start = word_start(&self.docs[&doc], sel.head);
+                let number = self.docs[&doc]
+                    .char_at(start)
+                    .is_some_and(|c| c.is_ascii_digit());
+                let enough = start + MIN_TYPED == sel.head && !number;
+                self.sync_syntax(doc);
+                if enough && self.words_while_typing(doc, sel.head) {
+                    self.complete_words(false);
+                }
+            }
             None => {}
         }
     }
@@ -332,6 +380,11 @@ impl App {
         }
         let page = c.visible().max(1);
         let last = c.shown.len() - 1;
+        // Guesses must not get in the way of ending a line.
+        if key.chord.key == Key::Enter && c.words && !c.picked && !c.manual {
+            self.completion = None;
+            return false;
+        }
         let row = match key.chord.key {
             Key::Up if c.selected == 0 => last,
             Key::Up => c.selected - 1,
@@ -346,6 +399,7 @@ impl App {
             }
             _ => return false,
         };
+        c.picked = true;
         c.select(row);
         true
     }
@@ -433,11 +487,6 @@ impl App {
         }
     }
 
-    fn lsp_ready(&self, doc: DocId) -> bool {
-        self.language_id(doc)
-            .is_some_and(|l| self.completion_triggers.contains_key(server_key(l)))
-    }
-
     /// Trigger characters of `doc`'s server; `None` if it cannot complete or
     /// is not ready.
     fn completion_triggers(&self, doc: DocId) -> Option<&Vec<char>> {
@@ -470,6 +519,8 @@ mod tests {
             encoding: PositionEncoding::Utf16,
             incomplete: false,
             manual: false,
+            words: false,
+            picked: false,
             shown: Vec::new(),
             selected: 0,
             scroll: 0,
