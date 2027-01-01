@@ -51,7 +51,7 @@ until `Enter`.
 | Arrows | that side of the group (a new split), then the next group; the opposite arrow goes back |
 | `Tab` / `Shift+Tab` | position among the group's tabs |
 | `Enter` / `Esc` | move / cancel |
-| `Space` | focus the next group; from the explorer or the bottom panel, back to the group |
+| `Space` | focus the next window: the explorer (if open), then each group. Hold `Ctrl+T` and keep pressing `Space` to go on; from the bottom panel, back to the group |
 | `X` | close the tab (twice if it has unsaved changes) |
 | `Z` | the tab takes the whole screen; again, or going to another group or dock, puts all back |
 | `S` | swap: arrows or `Tab` choose the other tab, in any group; `Enter` swaps |
@@ -62,6 +62,7 @@ until `Enter`.
 Any other key ends the mode and does what it always does. More commands are rows of `COMMANDS` in
 `clycody-tui/src/magic.rs`. It works
 in terminal tabs too: there, `Ctrl+T` twice sends one `Ctrl+T` to the program. Elsewhere, twice cancels.
+Holding it down is not pressing it twice: that has to be within 0.3 s.
 
 ## Mouse (SGR 1006)
 

@@ -261,7 +261,7 @@ actions! {
     FocusEditor => "focus.editor", "View: Focus Editor";
     SplitVertical => "split.vertical", "Split Editor Right";
     SplitHorizontal => "split.horizontal", "Split Editor Down";
-    FocusNext => "focus.next", "Focus Next Group";
+    FocusNext => "focus.next", "Focus Next Window";
     FocusLeft => "focus.left", "Focus Pane Left";
     FocusRight => "focus.right", "Focus Pane Right";
     FocusUp => "focus.up", "Focus Pane Above";

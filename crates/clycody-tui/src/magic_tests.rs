@@ -1,5 +1,7 @@
 //! The magic key, end to end.
 
+use std::time::{Duration, Instant};
+
 use clycody_layout::{Direction, Key, Mods, PaneId, Rect};
 
 use crate::app::{App, Focus};
@@ -304,27 +306,83 @@ fn r_resizes_until_enter_or_undoes_with_esc() {
 }
 
 #[test]
-fn space_focuses_the_next_group() {
+fn space_focuses_the_next_window() {
     let mut a = two("magic-next");
+    a.ws.left.open = false;
     key(&mut a, "ctrl+t");
     key(&mut a, "space");
-    assert!(a.status.is_some(), "only one group");
+    assert!(a.status.is_some(), "nowhere to go");
     key(&mut a, "ctrl+alt+right");
     key(&mut a, "alt+shift+h");
     let order = a.ws.tree.panes();
     assert_eq!((order.len(), a.ws.focused()), (3, order[2]));
-    // Ctrl may stay held, and the mode ends each time.
-    for (want, second) in [(0, "space"), (1, "ctrl+space"), (2, "space")] {
+    for want in [0, 1] {
         key(&mut a, "ctrl+t");
-        key(&mut a, second);
+        key(&mut a, "space");
         assert_eq!(a.ws.focused(), order[want]);
-        assert!(a.magic.is_none() && a.completion.is_none());
+        assert!(a.magic.is_none());
     }
-    // From the explorer, back to the group.
-    key(&mut a, "ctrl+shift+e");
+    // Without Ctrl the next space is text.
+    let text = active_text(&a);
+    key(&mut a, "space");
+    assert_eq!(active_text(&a).len(), text.len() + 1);
+
+    // The explorer comes before the first group, while it is open.
+    a.ws.left.open = true;
+    a.ws.focus(order[2]);
     key(&mut a, "ctrl+t");
     key(&mut a, "space");
-    assert_eq!((a.focus, a.ws.focused()), (Focus::Editor, order[2]));
+    assert_eq!(a.focus, Focus::Explorer);
+    key(&mut a, "ctrl+t");
+    key(&mut a, "space");
+    assert_eq!((a.focus, a.ws.focused()), (Focus::Editor, order[0]));
+}
+
+#[test]
+fn ctrl_space_alone_never_changes_window() {
+    let mut a = two("magic-alone");
+    key(&mut a, "ctrl+alt+right");
+    for focus in [Focus::Editor, Focus::Explorer] {
+        a.focus = focus;
+        let before = (a.focus, a.ws.focused(), a.ws.tabs().count());
+        for _ in 0..2 {
+            key(&mut a, "ctrl+space");
+            assert_eq!((a.focus, a.ws.focused(), a.ws.tabs().count()), before);
+        }
+    }
+}
+
+#[test]
+fn holding_the_magic_key_goes_through_the_windows() {
+    let mut a = two("magic-hold");
+    key(&mut a, "ctrl+alt+right");
+    let order = a.ws.tree.panes();
+    let here = |a: &App| (a.focus, a.ws.focused());
+    key(&mut a, "ctrl+t");
+    // T held down too: the keyboard repeats it.
+    a.magic.as_mut().unwrap().fresh = Instant::now().checked_sub(Duration::from_secs(1));
+    for _ in 0..3 {
+        key(&mut a, "ctrl+t");
+        assert!(a.magic.is_some());
+    }
+    for _ in 0..2 {
+        key(&mut a, "ctrl+space");
+        assert_eq!(here(&a), (Focus::Explorer, order[1]));
+        key(&mut a, "ctrl+space");
+        assert_eq!(here(&a), (Focus::Editor, order[0]));
+        key(&mut a, "ctrl+space");
+        assert_eq!(here(&a), (Focus::Editor, order[1]));
+    }
+    assert!(a.completion.is_none());
+    // Another key, or some time, ends it.
+    key(&mut a, "right");
+    key(&mut a, "ctrl+space");
+    assert_eq!(here(&a), (Focus::Editor, order[1]));
+    key(&mut a, "ctrl+t");
+    key(&mut a, "ctrl+space");
+    a.cycling = Instant::now().checked_sub(Duration::from_secs(9));
+    key(&mut a, "ctrl+space");
+    assert_eq!(a.focus, Focus::Explorer);
 }
 
 #[test]
