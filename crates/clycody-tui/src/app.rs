@@ -31,6 +31,7 @@ use crate::find::Find;
 use crate::folding::{LineShift, ViewFolds};
 use crate::git_ui::GitState;
 use crate::input::{Button, InputEvent, KeyInput, MouseInput, MouseKind};
+use crate::magic::MagicMode;
 use crate::nav::{self, Hover, Nav, Panel, PanelState, Places};
 use crate::preview::Preview;
 use crate::prompt::Prompt;
@@ -252,6 +253,8 @@ pub struct App {
     pub tab_drag: Option<TabDrag>,
     /// Tab being moved with the magic key.
     pub magic: Option<crate::magic::Magic>,
+    /// Layout from before the magic key resized it.
+    pub(crate) resize_undo: Option<crate::magic::Sizes>,
     /// The settings window, when open.
     pub settings_ui: Option<SettingsState>,
     /// Available colour themes.
@@ -328,6 +331,7 @@ impl App {
             previews: HashMap::new(),
             tab_drag: None,
             magic: None,
+            resize_undo: None,
             settings_ui: None,
             themes: clycody_theme::ThemeSet::builtin(),
             applied_theme: None,
@@ -858,7 +862,10 @@ impl App {
 
     /// Runs a canonical action.
     pub fn run(&mut self, action: Action) {
-        if !matches!(action, Action::AppQuit | Action::TabClose) {
+        if !matches!(
+            action,
+            Action::AppQuit | Action::TabClose | Action::MagicKey
+        ) {
             self.armed = None;
         }
         let editor = self.active_editor();
@@ -1034,7 +1041,12 @@ impl App {
             Action::LspHover => self.ask(RequestKind::Hover),
             Action::LspComplete => self.complete(true, None),
             Action::FoldToggle => self.toggle_fold(),
-            Action::MagicKey => self.start_magic(),
+            Action::MagicKey => {
+                self.start_magic(MagicMode::Move);
+            }
+            Action::TabSwap => self.start_swap(),
+            Action::GroupResize => self.start_resize(),
+            Action::ZoomToggle => self.toggle_zoom(),
             Action::TabMoveLeft => self.move_tab_dir(Direction::Left),
             Action::TabMoveRight => self.move_tab_dir(Direction::Right),
             Action::TabMoveUp => self.move_tab_dir(Direction::Up),
@@ -2084,6 +2096,7 @@ impl App {
     /// Lays out the frame for `area`: recomputes rectangles and hit targets,
     /// scrolls views to their cursors and positions the palette.
     pub fn prepare(&mut self, area: Rect) {
+        self.ws.sync_zoom();
         self.frame = frame::compute(&self.ws, area, self.layout_cfg, |t| {
             self.tab_info(t.content)
         });

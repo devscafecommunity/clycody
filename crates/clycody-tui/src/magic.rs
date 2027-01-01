@@ -2,8 +2,10 @@
 //!
 //! Arrows pick a landing place, the same ones dragging with the mouse offers:
 //! a half of a group (a new split) or another group. Nothing moves until
-//! Enter. [`COMMANDS`] holds the other things the key can do.
+//! Enter. [`COMMANDS`] holds the other things the key can do; two of them,
+//! swapping and resizing, give the arrows another meaning ([`MagicMode`]).
 
+use clycody_layout::tree::SplitTree;
 use clycody_layout::{Action, Direction, Key, PaneId, Rect, TabId, Workspace};
 
 use crate::app::App;
@@ -12,7 +14,32 @@ use crate::input::KeyInput;
 
 /// Keys that run something else: key, action, and name on the status bar.
 /// They work with Ctrl still held.
-pub(crate) const COMMANDS: &[(char, Action, &str)] = &[('j', Action::DockToggleBottom, "panel")];
+pub(crate) const COMMANDS: &[(char, Action, &str)] = &[
+    ('x', Action::TabClose, "close"),
+    ('z', Action::ZoomToggle, "full"),
+    ('s', Action::TabSwap, "swap"),
+    ('r', Action::GroupResize, "size"),
+    ('j', Action::DockToggleBottom, "panel"),
+];
+
+/// What the arrows do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MagicMode {
+    /// Choose where the tab lands.
+    Move,
+    /// Choose the tab to change places with.
+    Swap(TabId),
+    /// Push the borders of the group.
+    Resize,
+}
+
+/// Split ratios and dock sizes, to go back to.
+#[derive(Debug, Clone)]
+pub(crate) struct Sizes {
+    tree: SplitTree,
+    left: u16,
+    bottom: u16,
+}
 
 /// Part of a group a tab can land on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +57,8 @@ pub struct Magic {
     pub from: PaneId,
     /// The tab.
     pub tab: TabId,
+    /// What the arrows do.
+    pub mode: MagicMode,
     pane: PaneId,
     spot: Spot,
 }
@@ -37,10 +66,10 @@ pub struct Magic {
 /// What to draw.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Landing {
-    /// What Enter does; `None` while the tab is where it already was.
-    pub target: Option<DropTarget>,
     /// Area to outline.
     pub zone: Rect,
+    /// Enter changes something there.
+    pub changes: bool,
     /// Where it goes in the tab strip.
     pub caret: Option<(u16, u16)>,
 }
@@ -56,22 +85,74 @@ fn arrow(key: Key) -> Option<Direction> {
 }
 
 impl App {
-    /// Starts moving the active tab.
-    pub(crate) fn start_magic(&mut self) {
+    /// Starts a mode on the active tab. Returns whether there is one.
+    pub(crate) fn start_magic(&mut self, mode: MagicMode) -> bool {
         let pane = self.ws.focused_pane();
         let Some(tab) = pane.active_tab().map(|t| t.id) else {
-            self.info("No tab to move");
-            return;
+            self.info("No tab open");
+            return false;
         };
         self.magic = Some(Magic {
             from: pane.id,
             tab,
+            mode,
             pane: pane.id,
             spot: Spot::Strip(pane.active),
         });
         self.hover = None;
         self.completion = None;
         self.status = None;
+        true
+    }
+
+    /// Starts choosing a tab to change places with the active one.
+    pub(crate) fn start_swap(&mut self) {
+        let Some(tab) = self.ws.active_tab().map(|t| t.id) else {
+            return self.info("No tab open");
+        };
+        let pane = self.ws.focused();
+        let beside = |dir| Workspace::neighbour_of(pane, dir, &self.frame.pane_rects());
+        let near = [
+            Direction::Right,
+            Direction::Left,
+            Direction::Down,
+            Direction::Up,
+        ];
+        let first = self
+            .next_tab_in(pane, tab, 1)
+            .or_else(|| self.next_tab_in(pane, tab, -1))
+            .or_else(|| {
+                near.into_iter()
+                    .find_map(|d| self.shown_tab(beside(d)?, tab))
+            });
+        match first {
+            Some(with) => {
+                self.ws.unzoom();
+                self.start_magic(MagicMode::Swap(with));
+            }
+            None => self.info("There is no other tab to swap with"),
+        }
+    }
+
+    /// Starts pushing borders with plain arrows.
+    pub(crate) fn start_resize(&mut self) {
+        self.ws.unzoom();
+        if self.ws.panes().count() == 1 && !self.ws.left.open && !self.ws.bottom.open {
+            return self.info("No border to move: there is only one group");
+        }
+        if self.start_magic(MagicMode::Resize) {
+            self.resize_undo = Some(Sizes {
+                tree: self.ws.tree.clone(),
+                left: self.ws.left.size,
+                bottom: self.ws.bottom.size,
+            });
+        }
+    }
+
+    /// Gives the active tab the whole screen, or puts everything back.
+    pub(crate) fn toggle_zoom(&mut self) {
+        self.ws.toggle_zoom();
+        self.focus = crate::app::Focus::Editor;
     }
 
     /// Handles a key while the magic key is active. Returns `false`, with the
@@ -82,23 +163,16 @@ impl App {
         };
         let mods = key.chord.mods;
         let plain = !mods.alt && !mods.shift;
-        if plain {
-            if let Some(dir) = arrow(key.chord.key) {
-                self.magic = Some(self.magic_step(m, dir));
-                return true;
-            }
+        if let Some(dir) = arrow(key.chord.key).filter(|_| plain) {
+            self.magic_arrow(m, dir);
+            return true;
         }
         match key.chord.key {
-            Key::Tab if plain => self.magic = Some(self.magic_shift(m, 1)),
-            Key::Tab | Key::BackTab if !mods.alt => self.magic = Some(self.magic_shift(m, -1)),
-            Key::Esc => self.magic = None,
-            Key::Enter => {
-                let target = self.magic_landing().and_then(|l| l.target);
-                self.magic = None;
-                if let Some(target) = target {
-                    self.land_tab(m.from, m.tab, target);
-                }
-            }
+            Key::Tab if plain => self.magic_tab(m, 1),
+            Key::Tab | Key::BackTab if !mods.alt => self.magic_tab(m, -1),
+            Key::Esc => self.cancel_magic(m),
+            Key::Enter => self.accept_magic(m),
+            Key::Char('=') if m.mode == MagicMode::Resize => self.equalize(),
             Key::Char(c) if plain => {
                 self.magic = None;
                 let Some((_, action, _)) = COMMANDS.iter().find(|(k, ..)| *k == c) else {
@@ -114,13 +188,126 @@ impl App {
         true
     }
 
+    fn magic_arrow(&mut self, m: Magic, dir: Direction) {
+        let next = match m.mode {
+            MagicMode::Move => {
+                // The other groups are places to go.
+                self.ws.unzoom();
+                self.magic_step(m, dir)
+            }
+            MagicMode::Swap(with) => Magic {
+                mode: MagicMode::Swap(self.swap_step(m, with, dir)),
+                ..m
+            },
+            MagicMode::Resize => return self.resize_dir(dir),
+        };
+        self.magic = Some(next);
+    }
+
+    /// Tab key: along the group's tabs, or along every tab when swapping.
+    fn magic_tab(&mut self, m: Magic, delta: isize) {
+        let next = match m.mode {
+            MagicMode::Move => self.magic_shift(m, delta),
+            MagicMode::Swap(with) => {
+                let all = self.ws.panes().flat_map(|p| &p.tabs).map(|t| t.id);
+                let all: Vec<TabId> = all.filter(|t| *t != m.tab).collect();
+                let at = all.iter().position(|t| *t == with).unwrap_or(0) as isize;
+                let at = (at + delta).rem_euclid(all.len().max(1) as isize) as usize;
+                Magic {
+                    mode: MagicMode::Swap(all.get(at).copied().unwrap_or(with)),
+                    ..m
+                }
+            }
+            MagicMode::Resize => return,
+        };
+        self.magic = Some(next);
+    }
+
+    fn accept_magic(&mut self, m: Magic) {
+        let target = self.magic_target();
+        self.magic = None;
+        match m.mode {
+            MagicMode::Move => {
+                if let Some(target) = target {
+                    self.land_tab(m.from, m.tab, target);
+                }
+            }
+            MagicMode::Swap(with) if self.ws.swap_tabs(m.tab, with) => {
+                self.focus = crate::app::Focus::Editor;
+            }
+            MagicMode::Swap(_) => self.info("One of the groups already shows that file"),
+            MagicMode::Resize => {}
+        }
+    }
+
+    fn cancel_magic(&mut self, m: Magic) {
+        self.magic = None;
+        let Some(before) = self.resize_undo.take() else {
+            return;
+        };
+        // A group that closed meanwhile makes the old sizes useless.
+        if m.mode == MagicMode::Resize && before.tree.panes() == self.ws.tree.panes() {
+            self.ws.tree = before.tree;
+            self.ws.left.size = before.left;
+            self.ws.bottom.size = before.bottom;
+        }
+    }
+
+    /// The tab `delta` places from `tab` in `pane`.
+    fn next_tab_in(&self, pane: PaneId, tab: TabId, delta: isize) -> Option<TabId> {
+        let tabs = &self.ws.pane(pane)?.tabs;
+        let at = tabs.iter().position(|t| t.id == tab)?;
+        tabs.get(at.checked_add_signed(delta)?).map(|t| t.id)
+    }
+
+    /// The tab on screen in `pane`, or its first one if that is `except`.
+    fn shown_tab(&self, pane: PaneId, except: TabId) -> Option<TabId> {
+        let p = self.ws.pane(pane)?;
+        let mut tabs = p.active_tab().into_iter().chain(&p.tabs).map(|t| t.id);
+        tabs.find(|t| *t != except)
+    }
+
+    /// One arrow while swapping: along the strip, then the next group.
+    fn swap_step(&self, m: Magic, with: TabId, dir: Direction) -> TabId {
+        let Some((pane, _)) = self.ws.tabs().find(|(_, t)| t.id == with) else {
+            return with;
+        };
+        // The moving tab itself is stepped over.
+        let along = |delta| {
+            let next = self.next_tab_in(pane, with, delta)?;
+            if next == m.tab {
+                self.next_tab_in(pane, next, delta)
+            } else {
+                Some(next)
+            }
+        };
+        let next = match dir {
+            Direction::Left => along(-1),
+            Direction::Right => along(1),
+            Direction::Up | Direction::Down => None,
+        };
+        if let Some(next) = next {
+            return next;
+        }
+        Workspace::neighbour_of(pane, dir, &self.frame.pane_rects())
+            .and_then(|next| self.shown_tab(next, m.tab))
+            .unwrap_or(with)
+    }
+
     /// Drops the mode if its tab or target is gone (a program that ended).
     pub(crate) fn prepare_magic(&mut self) {
         let valid = |m: &Magic| {
             let tab = |p: &clycody_layout::Pane| p.tabs.iter().any(|t| t.id == m.tab);
-            self.ws.pane(m.from).is_some_and(tab) && self.ws.pane(m.pane).is_some()
+            let other = match m.mode {
+                MagicMode::Swap(with) => self.ws.tabs().any(|(_, t)| t.id == with),
+                _ => true,
+            };
+            self.ws.pane(m.from).is_some_and(tab) && self.ws.pane(m.pane).is_some() && other
         };
         self.magic = self.magic.filter(valid);
+        if self.magic.is_none() {
+            self.resize_undo = None;
+        }
     }
 
     /// Tabs of `pane` other than the one moving.
@@ -178,50 +365,86 @@ impl App {
         }
     }
 
-    /// Where the tab would land, for the current frame.
+    /// What Enter does to a tab being moved; `None` while it is where it was.
+    pub fn magic_target(&self) -> Option<DropTarget> {
+        let m = self.magic.filter(|m| m.mode == MagicMode::Move)?;
+        let pane = m.pane;
+        match m.spot {
+            Spot::Side(dir) => Some(DropTarget::Split { pane, dir }),
+            Spot::Strip(index) if self.magic_home(m) == Some(index) => None,
+            Spot::Strip(index) => Some(DropTarget::Into { pane, index }),
+        }
+    }
+
+    /// What to mark, for the current frame.
     pub fn magic_landing(&self) -> Option<Landing> {
         let m = self.magic?;
-        let pl = self.frame.pane(m.pane)?;
+        let pane = match m.mode {
+            MagicMode::Swap(with) => self.ws.tabs().find(|(_, t)| t.id == with)?.0,
+            _ => m.pane,
+        };
+        let pl = self.frame.pane(pane)?;
         let body = pl.rect.take_top(1).1;
-        let pane = m.pane;
-        let index = match m.spot {
-            Spot::Side(dir) => {
+        let plain = Landing {
+            zone: body,
+            changes: pane != m.from,
+            caret: None,
+        };
+        let index = match self.magic_target() {
+            None => return Some(plain),
+            Some(DropTarget::Split { dir, .. }) => {
                 return Some(Landing {
-                    target: Some(DropTarget::Split { pane, dir }),
                     zone: half(body, dir),
+                    changes: true,
                     caret: None,
                 });
             }
-            Spot::Strip(index) => index,
+            Some(DropTarget::Into { index, .. }) => index,
         };
-        if self.magic_home(m) == Some(index) {
-            return Some(Landing {
-                target: None,
-                zone: body,
-                caret: None,
-            });
-        }
         let others = self.magic_others(m);
         let slot = |t: &TabId| pl.tabs.iter().find(|s| s.tab == *t).map(|s| s.rect);
         let x = match others.get(index) {
             Some(next) => slot(next).map(|r| r.x),
             None => others.last().and_then(slot).map(Rect::right),
         };
-        let caret = x.map(|x| (x.saturating_sub(1).max(pl.tab_bar.x), pl.tab_bar.y));
         Some(Landing {
-            target: Some(DropTarget::Into { pane, index }),
-            zone: body,
-            caret,
+            caret: x.map(|x| (x.saturating_sub(1).max(pl.tab_bar.x), pl.tab_bar.y)),
+            changes: true,
+            ..plain
         })
     }
 
-    /// Status-bar text while the mode is on.
-    pub(crate) fn magic_hint(&self) -> Option<String> {
-        self.magic?;
-        let mut hint = String::from("←↑↓→ place   Tab order   Enter move   Esc cancel");
-        for (key, _, name) in COMMANDS {
-            hint.push_str(&format!("   {} {name}", key.to_ascii_uppercase()));
+    /// Text on the outline.
+    pub(crate) fn magic_title(&self, zone: Rect) -> Option<String> {
+        let m = self.magic?;
+        let name = |id: TabId| {
+            let (_, tab) = self.ws.tabs().find(|(_, t)| t.id == id)?;
+            Some(self.tab_info(tab.content).title.trim().to_string())
+        };
+        let own = name(m.tab)?;
+        Some(match m.mode {
+            MagicMode::Move => own,
+            MagicMode::Swap(with) => format!("{own} ↔ {}", name(with)?),
+            MagicMode::Resize => format!("{own}  {}×{}", zone.w, zone.h),
+        })
+    }
+
+    /// Status bar while a mode is on: its name, and the keys that fit `width`.
+    pub(crate) fn magic_hint(&self, width: usize) -> Option<(&'static str, String)> {
+        let (label, keys) = match self.magic?.mode {
+            MagicMode::Move => (" Tab ", "←↑↓→ move  Tab order  Enter ok  Esc cancel"),
+            MagicMode::Swap(_) => (" Swap ", "←↑↓→ choose  Tab next  Enter swap  Esc cancel"),
+            MagicMode::Resize => (" Size ", "←↑↓→ move border  = equal  Enter keep  Esc undo"),
+        };
+        if self.magic?.mode != MagicMode::Move {
+            return Some((label, keys.into()));
         }
-        Some(hint)
+        let names = COMMANDS
+            .iter()
+            .map(|(key, _, name)| format!("{} {name}", key.to_ascii_uppercase()));
+        let commands = names.collect::<Vec<_>>().join("  ");
+        let full = format!("{keys} │ {commands}");
+        let fits = full.chars().count() + label.len() < width;
+        Some((label, if fits { full } else { commands }))
     }
 }

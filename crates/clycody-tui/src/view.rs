@@ -15,6 +15,7 @@ use crate::arrange::Border;
 use crate::bars::{Bar, Scrolls};
 use crate::editor::{self, View};
 use crate::find::{COUNT_WIDTH as FIND_COUNT, Field, Find};
+use crate::magic::MagicMode;
 use crate::nav::{Hover, Panel, Place};
 use crate::prompt::Prompt;
 use crate::theme::{self, DrawnIcon};
@@ -611,17 +612,21 @@ fn tint(buf: &mut Buffer, rect: Rect) {
     }
 }
 
-/// Outline of the tab the magic key is moving, where it would land.
+/// Outline of the tab the magic key acts on, or of where it would go.
 fn draw_magic(buf: &mut Buffer, app: &App) {
     let (Some(m), Some(landing)) = (app.magic, app.magic_landing()) else {
         return;
     };
-    let slots = app.frame.pane(m.from).map_or(&[][..], |p| &p.tabs);
-    if let Some(slot) = slots.iter().find(|s| s.tab == m.tab) {
+    let marked = match m.mode {
+        MagicMode::Swap(with) => with,
+        _ => m.tab,
+    };
+    let mut slots = app.frame.panes.iter().flat_map(|p| &p.tabs);
+    if let Some(slot) = slots.find(|s| s.tab == marked) {
         tint(buf, slot.rect);
     }
     let zone = landing.zone;
-    if landing.target.is_some() {
+    if landing.changes {
         tint(buf, zone);
     }
     if let Some((x, y)) = landing.caret {
@@ -630,8 +635,7 @@ fn draw_magic(buf: &mut Buffer, app: &App) {
     if zone.w < 4 || zone.h < 2 {
         return;
     }
-    let tab = app.ws.tabs().find(|(_, t)| t.id == m.tab);
-    let title = tab.map_or_else(String::new, |(_, t)| app.tab_info(t.content).title);
+    let title = app.magic_title(zone).unwrap_or_default();
     Block::bordered()
         .title(truncate(&format!(" {title} "), zone.w as usize - 2))
         .border_style(theme::border_dragged())
@@ -1336,8 +1340,7 @@ fn draw_status(buf: &mut Buffer, app: &App) {
         return;
     }
     fill(buf, area, " ", theme::status());
-    if let Some(hint) = app.magic_hint() {
-        let label = " Magic key ";
+    if let Some((label, hint)) = app.magic_hint(area.w as usize) {
         let x = area.x + label.width() as u16;
         put(
             buf,
@@ -1372,6 +1375,9 @@ fn draw_status(buf: &mut Buffer, app: &App) {
     }
     if let Some(s) = app.lsp_status() {
         right.push_str(&format!("{}  ", truncate(&s, 30)));
+    }
+    if app.ws.zoomed().is_some() {
+        right.push_str("FULL  ");
     }
     right.push_str("cua ");
     let rw = right.width() as u16;

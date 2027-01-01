@@ -97,8 +97,17 @@ pub struct Workspace {
     pub left: Dock,
     /// Bottom dock.
     pub bottom: Dock,
+    zoom: Option<Zoom>,
     next_pane: u64,
     next_tab: u64,
+}
+
+/// A pane that has the whole screen, and the docks to bring back after it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Zoom {
+    pane: PaneId,
+    left: bool,
+    bottom: bool,
 }
 
 impl Default for Workspace {
@@ -132,6 +141,7 @@ impl Workspace {
                 open: false,
                 size: 10,
             },
+            zoom: None,
             next_pane: 2,
             next_tab: 1,
         }
@@ -427,6 +437,70 @@ impl Workspace {
         best.map(|&(p, _)| p)
     }
 
+    /// The pane that has the whole screen.
+    pub fn zoomed(&self) -> Option<PaneId> {
+        self.zoom.map(|z| z.pane)
+    }
+
+    /// Gives the focused pane the whole screen, or puts everything back.
+    pub fn toggle_zoom(&mut self) {
+        if self.zoom.is_some() {
+            return self.unzoom();
+        }
+        self.zoom = Some(Zoom {
+            pane: self.focused,
+            left: std::mem::take(&mut self.left.open),
+            bottom: std::mem::take(&mut self.bottom.open),
+        });
+    }
+
+    /// Shows every pane again, and the docks that were open.
+    pub fn unzoom(&mut self) {
+        if let Some(z) = self.zoom.take() {
+            self.left.open |= z.left;
+            self.bottom.open |= z.bottom;
+        }
+    }
+
+    /// Ends the zoom when the focus went to another pane or a dock opened.
+    pub fn sync_zoom(&mut self) {
+        let other = |z: Zoom| z.pane != self.focused || self.left.open || self.bottom.open;
+        if self.zoom.is_some_and(other) {
+            self.unzoom();
+        }
+    }
+
+    /// Exchanges the places of two tabs, of one pane or two, and focuses
+    /// `tab`. Refused if a pane would show the same content twice.
+    pub fn swap_tabs(&mut self, tab: TabId, with: TabId) -> bool {
+        let place = |id: TabId| {
+            self.panes.values().find_map(|p| {
+                let i = p.tabs.iter().position(|t| t.id == id)?;
+                Some((p.id, i))
+            })
+        };
+        let (Some((pa, ia)), Some((pb, ib))) = (place(tab), place(with)) else {
+            return false;
+        };
+        let (a, b) = (
+            self.panes[&pa].tabs[ia].clone(),
+            self.panes[&pb].tabs[ib].clone(),
+        );
+        let twice = |pane: PaneId, new: &Tab, old: &Tab| {
+            let mut tabs = self.panes[&pane].tabs.iter();
+            tabs.any(|t| t.id != old.id && t.content == new.content)
+        };
+        if pa != pb && (twice(pb, &a, &b) || twice(pa, &b, &a)) {
+            return false;
+        }
+        for (pane, i, new) in [(pa, ia, b), (pb, ib, a)] {
+            if let Some(p) = self.panes.get_mut(&pane) {
+                p.tabs[i] = new;
+            }
+        }
+        self.activate(pb, tab)
+    }
+
     /// Dock by side.
     pub fn dock_mut(&mut self, side: DockSide) -> &mut Dock {
         match side {
@@ -439,6 +513,55 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swaps_tabs_within_and_between_panes() {
+        let mut ws = Workspace::new();
+        let doc = |n| TabContent::Document(DocId(n));
+        let left = ws.focused();
+        let a = ws.open(left, doc(1)).unwrap();
+        let b = ws.open(left, doc(2)).unwrap();
+        let c = ws.open(left, doc(3)).unwrap();
+        let ids = |ws: &Workspace, p| -> Vec<TabId> {
+            ws.pane(p).unwrap().tabs.iter().map(|t| t.id).collect()
+        };
+        assert!(ws.swap_tabs(c, a));
+        assert_eq!(ids(&ws, left), [c, b, a]);
+        assert_eq!(ws.active_tab().unwrap().id, c);
+        let right = ws
+            .move_tab_to_split(left, c, left, Direction::Right)
+            .unwrap();
+        assert!(ws.swap_tabs(c, a));
+        assert_eq!((ids(&ws, left), ids(&ws, right)), (vec![b, c], vec![a]));
+        assert_eq!((ws.focused(), ws.active_tab().unwrap().id), (left, c));
+        // Document 2 is already on the left.
+        let b2 = ws.open(right, doc(2)).unwrap();
+        assert!(!ws.swap_tabs(c, b2));
+        assert!(ws.swap_tabs(b, b2), "the same document in both places");
+        assert!(!ws.swap_tabs(c, TabId(99)));
+    }
+
+    #[test]
+    fn zoom_ends_with_the_focus_or_a_dock() {
+        let mut ws = Workspace::new();
+        ws.bottom.open = true;
+        ws.left.open = false;
+        let first = ws.focused();
+        ws.toggle_zoom();
+        ws.sync_zoom();
+        assert_eq!(ws.zoomed(), Some(first));
+        assert!(!ws.bottom.open);
+        ws.toggle_zoom();
+        assert!(ws.zoomed().is_none() && ws.bottom.open && !ws.left.open);
+        ws.toggle_zoom();
+        ws.left.open = true;
+        ws.sync_zoom();
+        assert!(ws.zoomed().is_none() && ws.bottom.open && ws.left.open);
+        ws.toggle_zoom();
+        ws.split_focused(Axis::Vertical);
+        ws.sync_zoom();
+        assert!(ws.zoomed().is_none());
+    }
 
     #[test]
     fn moving_tabs_between_panes() {

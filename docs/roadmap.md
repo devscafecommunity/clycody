@@ -48,7 +48,7 @@ Also planned for Phase 2:
 - [ ] Session snapshot + WAL recovery
 - [ ] `vim-lite` preset
 - [x] Markdown preview: beside (`Alt+V`, follows the editor) or in place, `--read` reader mode, clickable links (`clycody-tui/src/markdown.rs`, `preview.rs`)
-- [x] Magic key (`Ctrl+J`): move the active tab with the arrows, previewing where it lands (`clycody-tui/src/magic.rs`)
+- [x] Magic key (`Ctrl+J`): move the active tab with the arrows, previewing where it lands; close, full screen, swap, resize (`clycody-tui/src/magic.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
 - [x] New file / folder, rename or move, move to trash, from the explorer and the palette (`clycody-tui/src/files.rs`)
 - [x] Find / replace in file (`Ctrl+F` / `Ctrl+H`, regex, case, whole word) and workspace search in the bottom panel (`clycody-tui/src/find.rs`, `search.rs`)

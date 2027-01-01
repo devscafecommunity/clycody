@@ -51,6 +51,10 @@ until `Enter`.
 | Arrows | that side of the group (a new split), then the next group; the opposite arrow goes back |
 | `Tab` / `Shift+Tab` | position among the group's tabs |
 | `Enter` / `Esc` | move / cancel |
+| `X` | close the tab (twice if it has unsaved changes) |
+| `Z` | the tab takes the whole screen; again, or going to another group or dock, puts all back |
+| `S` | swap: arrows or `Tab` choose the other tab, in any group; `Enter` swaps |
+| `R` | resize: arrows push the borders of the group, `=` evens them out, `Enter` keeps, `Esc` undoes |
 | `J` | toggle the bottom panel |
 
 Any other key ends the mode and does what it always does. More commands are rows of `COMMANDS` in

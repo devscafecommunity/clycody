@@ -87,6 +87,8 @@ pub struct FrameLayout {
     pub panes: Vec<PaneLayout>,
     /// Split dividers.
     pub dividers: Vec<Divider>,
+    /// Rectangles of every pane as if none had the whole screen.
+    rects: Vec<(PaneId, Rect)>,
     /// Hit targets.
     pub hits: HitMap,
 }
@@ -97,9 +99,10 @@ impl FrameLayout {
         self.panes.iter().find(|p| p.pane == pane)
     }
 
-    /// Pane rectangles, for directional focus.
+    /// Pane rectangles, for directional focus. They include the panes hidden
+    /// behind one that has the whole screen.
     pub fn pane_rects(&self) -> Vec<(PaneId, Rect)> {
-        self.panes.iter().map(|p| (p.pane, p.rect)).collect()
+        self.rects.clone()
     }
 }
 
@@ -152,9 +155,14 @@ pub fn compute(
     }
     f.editor = rest;
 
-    let tree = ws
+    let mut tree = ws
         .tree
         .layout(rest, cfg.min_pane_width, cfg.min_pane_height);
+    f.rects.clone_from(&tree.panes);
+    if let Some(pane) = ws.zoomed() {
+        tree.panes = vec![(pane, rest)];
+        tree.dividers.clear();
+    }
     for d in &tree.dividers {
         f.hits.push(d.rect, 3, HitTarget::Divider { node: d.node });
     }
