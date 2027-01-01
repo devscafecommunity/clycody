@@ -269,6 +269,14 @@ pub fn settings() -> Vec<SettingInfo> {
             true,
         ),
         s(
+            "files.auto_save",
+            "Files",
+            "Auto Save",
+            "Save each file by itself, half a second after the last key. It does not format, and never writes over a file that something else changed.",
+            SettingKind::Bool,
+            true,
+        ),
+        s(
             "files.hide_ignored",
             "Files",
             "Hide Files Ignored by Git",
@@ -408,6 +416,7 @@ impl Config {
             "editor.scroll_off" => Int(e.scroll_off as i64),
             "editor.scroll_lines" => Int(e.scroll_lines as i64),
             "files.hide_ignored" => Bool(self.files.hide_ignored),
+            "files.auto_save" => Bool(self.files.auto_save),
             "format.on_save" => Bool(self.format.on_save),
             "format.run_project_code" => Bool(self.format.run_project_code),
             "layout.left_dock_width" => Int(l.left_dock_width.into()),

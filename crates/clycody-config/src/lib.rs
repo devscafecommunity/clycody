@@ -95,6 +95,8 @@ impl Default for EditorSettings {
 pub struct FilesSettings {
     /// Leave what Git ignores out of the explorer, Go to File and search.
     pub hide_ignored: bool,
+    /// Save files by themselves, shortly after the last key.
+    pub auto_save: bool,
 }
 
 /// `[format]` settings.

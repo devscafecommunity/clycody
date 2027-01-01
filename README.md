@@ -122,6 +122,12 @@ tree-sitter **highlighting** and **folding** for 20 languages, incremental as yo
 <tr>
 <td>
 
+### Auto save
+
+Turn on *Auto Save* in the settings (`Ctrl+T` `G`, type `auto save`, `Enter`) and each file is saved
+half a second after the last key: handy with hot reload. If something else changed the file
+meanwhile, clycody says so instead of writing over it.
+
 ### Formatting
 
 `Alt+Shift+I` lays the file out the way its language does it, with the settings your project already

@@ -44,6 +44,7 @@ minimap = true                 # miniature of the file, in panes of 80 columns o
 fold_mode = "auto"             # "auto" (syntax tree, else indentation), "indent" or "off"
 
 [files]
+auto_save = false              # save half a second after the last key; not over a file changed by something else
 hide_ignored = false           # true: leave out of the explorer, Go to File and search what .gitignore excludes
 
 [format]

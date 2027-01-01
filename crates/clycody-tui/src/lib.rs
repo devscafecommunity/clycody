@@ -17,6 +17,7 @@ pub mod app;
 pub mod appearance;
 pub mod arrange;
 pub mod autoclose;
+pub mod autosave;
 pub mod bars;
 pub mod center;
 pub mod clipboard;
@@ -56,6 +57,8 @@ pub mod words;
 mod app_tests;
 #[cfg(test)]
 mod autoclose_tests;
+#[cfg(test)]
+mod autosave_tests;
 #[cfg(test)]
 mod bars_tests;
 #[cfg(test)]

@@ -331,6 +331,8 @@ pub struct App {
     /// Pane where a document last had the focus.
     doc_pane: Option<PaneId>,
     armed: Option<Armed>,
+    /// Files to save by themselves, and when.
+    pub(crate) autosaves: HashMap<DocId, Instant>,
     drag: Option<Drag>,
     last_click: Option<(Instant, u16, u16, u8)>,
     next_doc: u64,
@@ -411,6 +413,7 @@ impl App {
             lsp_pending: HashMap::new(),
             doc_pane: None,
             armed: None,
+            autosaves: HashMap::new(),
             drag: None,
             last_click: None,
             next_doc: 1,
@@ -551,6 +554,9 @@ impl App {
 
     /// Expires old status messages. Returns true if something changed.
     pub fn tick(&mut self, now: Instant) -> bool {
+        if self.autosave_tick(now) {
+            return true;
+        }
         // Large documents' folds recompute on the next frame.
         let due = [
             self.fold_deadline(),
@@ -797,25 +803,26 @@ impl App {
         self.armed = None;
     }
 
+    /// Writes `doc` to its file and tells git and the language server.
+    pub(crate) fn write(&mut self, doc: DocId) -> Result<(), String> {
+        let buf = self.docs.get_mut(&doc).ok_or("the file is closed")?;
+        buf.save().map_err(|e| e.to_string())?;
+        self.autosaves.remove(&doc);
+        self.git_refresh();
+        // The server must see the saved text before `didSave`.
+        self.flush_change(doc);
+        self.lsp_request(doc, |path, _| LspCommand::DidSave { path });
+        Ok(())
+    }
+
     pub(crate) fn save(&mut self, doc: DocId) -> bool {
         let shown = self.display_path(doc);
-        let Some(buf) = self.docs.get_mut(&doc) else {
-            return false;
-        };
-        match buf.save() {
-            Ok(()) => {
-                self.info(format!("Saved {shown}"));
-                self.git_refresh();
-                // The server must see the saved text before `didSave`.
-                self.flush_change(doc);
-                self.lsp_request(doc, |path, _| LspCommand::DidSave { path });
-                true
-            }
-            Err(e) => {
-                self.warn(format!("Save failed: {e}"));
-                false
-            }
+        let result = self.write(doc);
+        match &result {
+            Ok(()) => self.info(format!("Saved {shown}")),
+            Err(e) => self.warn(format!("Save failed: {e}")),
         }
+        result.is_ok()
     }
 
     pub(crate) fn close_tab(&mut self, pane: PaneId, tab: TabId) {
@@ -833,6 +840,9 @@ impl App {
             .filter(|(_, t)| t.content == TabContent::Document(doc))
             .count()
             > 1;
+        if !shared {
+            self.autosave(doc);
+        }
         let dirty = self.docs.get(&doc).is_some_and(DocumentBuffer::is_dirty);
         if dirty && !shared && self.armed != Some(Armed::Close(tab)) {
             self.armed = Some(Armed::Close(tab));
@@ -851,6 +861,7 @@ impl App {
             self.lsp_request(doc, |path, _| LspCommand::DidClose { path });
             self.lsp_pending.remove(&doc);
             self.diagnostics.remove(&doc);
+            self.autosaves.remove(&doc);
             self.docs.remove(&doc);
             self.syntax.remove(&doc);
         }
@@ -1018,6 +1029,7 @@ impl App {
             Action::FileRename => self.ask_rename(),
             Action::FileDelete => self.ask_delete(),
             Action::AppQuit => {
+                self.autosave_all();
                 let dirty = self.dirty_docs().len();
                 if dirty == 0 || self.armed == Some(Armed::Quit) {
                     self.should_quit = true;
@@ -1294,6 +1306,7 @@ impl App {
     }
 
     fn doc_changed(&mut self, doc: DocId) {
+        self.plan_autosave(doc);
         if let Some(id) = self.language_id(doc) {
             let delay = self.settings.lsp_debounce(id).unwrap_or(LSP_DEBOUNCE);
             // Trailing debounce: the timer restarts on every edit.
@@ -1340,6 +1353,7 @@ impl App {
             self.search_deadline(),
             self.format_deadline(),
             self.docker_deadline(),
+            self.autosave_deadline(),
         ]
         .into_iter()
         .flatten()
