@@ -204,7 +204,8 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Ctrl+P` / `Ctrl+Shift+P` (`F1`) | Go to file / command palette |
 | `Ctrl+,` (`F10`) | Settings and shortcuts |
 | `Ctrl+S` / `Ctrl+W` / `Ctrl+Q` | Save / close tab / quit |
-| `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
+| `Ctrl+B` / `Alt+J` | Toggle explorer / bottom panel |
+| `Ctrl+J` (`Alt+Shift+J`) | **Magic key**: move the tab with the arrows |
 | ``Ctrl+` `` (`Alt+T`) / `Alt+A` | Toggle terminal / agents |
 | `Ctrl+\` / `Alt+Shift+H` | Split right / down |
 | `Alt+Arrows` / `Ctrl+Alt+Arrows` | Move focus / move the tab to the group on that side |
@@ -231,7 +232,8 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Alt+F` (`Ctrl+Shift+F`) | Search in the workspace; results open in the bottom panel |
 | `Alt+M` | Show / hide the minimap (*Minimap* in the settings keeps the choice) |
 | Drag or click a scrollbar or the minimap | Scroll; marks on the bar show matches and problems |
-| `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
+| `Ctrl+B` / `Alt+J` (or `Ctrl+J` twice) | Toggle explorer / bottom panel |
+| `Ctrl+J`, or `Alt+Shift+J` also in a terminal | Magic key: outlines the active tab. Arrows choose a side of the group or the next group, `Tab` / `Shift+Tab` the position among its tabs, `Enter` moves it, `Esc` cancels |
 | ``Ctrl+` `` / `Alt+T` | Go to the terminal (starts a shell the first time) and back to the document |
 | ``Ctrl+Shift+` `` / `Alt+Shift+T` | New terminal tab |
 | `Alt+A` / `Alt+Shift+A` | Go to the agent and back / start another agent |

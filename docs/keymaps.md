@@ -23,7 +23,8 @@ are optional, never required.
 | Global | `Alt+F` / `Ctrl+Shift+F` | `search.workspace` |
 | Global | `Alt+M` | `view.toggle_minimap` |
 | Global | `Ctrl+B` | `dock.toggle_left` |
-| Global | `Ctrl+J` | `dock.toggle_bottom` |
+| Global | `Ctrl+J` / `Alt+Shift+J` | `magic.open` (see below) |
+| Global | `Alt+J` | `dock.toggle_bottom` |
 | Global | ``Ctrl+` `` / `Alt+T` | `terminal.toggle` |
 | Global | `Alt+Shift+T` | `terminal.new` |
 | Global | `Alt+A` / `Alt+Shift+A` | `agents.toggle` / `agents.new` |
@@ -39,6 +40,21 @@ are optional, never required.
 | Global | `Ctrl+Shift+M` | `panel.problems` |
 | Diff review | `Alt+]` / `Alt+[` | `diff.next_hunk` / `diff.prev_hunk` |
 | Diff review | `Alt+A` / `Alt+R` | `diff.accept_hunk` / `diff.reject_hunk` |
+
+## Magic key
+
+One chord, then plain keys (Ctrl may stay held). The active tab gets an outline and nothing moves
+until `Enter`.
+
+| Key | Effect |
+|---|---|
+| Arrows | that side of the group (a new split), then the next group; the opposite arrow goes back |
+| `Tab` / `Shift+Tab` | position among the group's tabs |
+| `Enter` / `Esc` | move / cancel |
+| `J` | toggle the bottom panel |
+
+Any other key ends the mode and does what it always does. More commands are rows of `COMMANDS` in
+`clycody-tui/src/magic.rs`. `Ctrl+J` goes to the program in a terminal tab, so use `Alt+Shift+J` there.
 
 ## Mouse (SGR 1006)
 

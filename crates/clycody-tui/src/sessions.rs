@@ -187,6 +187,7 @@ const KEPT_LAYOUT: &[Action] = &[
     Action::TabClose,
     Action::TabNext,
     Action::TabPrev,
+    Action::MagicKey,
     Action::TabMoveLeft,
     Action::TabMoveRight,
     Action::TabMoveUp,

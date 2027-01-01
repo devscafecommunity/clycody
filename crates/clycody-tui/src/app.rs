@@ -250,6 +250,8 @@ pub struct App {
     pub previews: HashMap<TabId, Preview>,
     /// Tab being dragged with the mouse.
     pub tab_drag: Option<TabDrag>,
+    /// Tab being moved with the magic key.
+    pub magic: Option<crate::magic::Magic>,
     /// The settings window, when open.
     pub settings_ui: Option<SettingsState>,
     /// Available colour themes.
@@ -325,6 +327,7 @@ impl App {
             folds: HashMap::new(),
             previews: HashMap::new(),
             tab_drag: None,
+            magic: None,
             settings_ui: None,
             themes: clycody_theme::ThemeSet::builtin(),
             applied_theme: None,
@@ -1031,6 +1034,7 @@ impl App {
             Action::LspHover => self.ask(RequestKind::Hover),
             Action::LspComplete => self.complete(true, None),
             Action::FoldToggle => self.toggle_fold(),
+            Action::MagicKey => self.start_magic(),
             Action::TabMoveLeft => self.move_tab_dir(Direction::Left),
             Action::TabMoveRight => self.move_tab_dir(Direction::Right),
             Action::TabMoveUp => self.move_tab_dir(Direction::Up),
@@ -1554,6 +1558,7 @@ impl App {
             InputEvent::Key(k) => self.handle_key(k),
             InputEvent::Mouse(m) => self.handle_mouse(m),
             InputEvent::Paste(text) => {
+                self.magic = None;
                 self.hover = None;
                 self.completion = None;
                 if self.prompt.is_some() {
@@ -1593,6 +1598,9 @@ impl App {
             {
                 self.run(a);
             }
+            return;
+        }
+        if self.magic_key(key) {
             return;
         }
         if self.terminal_has_keys() {
@@ -1757,7 +1765,10 @@ impl App {
             return;
         }
         match m.kind {
-            MouseKind::Down(button) => self.mouse_down(m, button),
+            MouseKind::Down(button) => {
+                self.magic = None;
+                self.mouse_down(m, button);
+            }
             MouseKind::Drag(Button::Left) if self.tab_drag.is_some() => self.drag_tab(m.col, m.row),
             MouseKind::Drag(Button::Left) => self.mouse_drag(m),
             MouseKind::Up(_) => {
@@ -2083,6 +2094,7 @@ impl App {
         {
             self.doc_pane = Some(self.ws.focused());
         }
+        self.prepare_magic();
         self.prepare_find();
         self.reserve_bars();
         for pl in self.frame.panes.clone() {

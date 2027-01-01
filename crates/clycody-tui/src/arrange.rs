@@ -62,12 +62,23 @@ pub enum Border {
     Dock(DockSide),
 }
 
-fn opposite(dir: Direction) -> Direction {
+pub(crate) fn opposite(dir: Direction) -> Direction {
     match dir {
         Direction::Left => Direction::Right,
         Direction::Right => Direction::Left,
         Direction::Up => Direction::Down,
         Direction::Down => Direction::Up,
+    }
+}
+
+/// The half of `body` a new split on side `dir` would take.
+pub(crate) fn half(body: Rect, dir: Direction) -> Rect {
+    let (hw, hh) = (body.w / 2, body.h / 2);
+    match dir {
+        Direction::Left => Rect::new(body.x, body.y, hw, body.h),
+        Direction::Right => Rect::new(body.x + body.w - hw, body.y, hw, body.h),
+        Direction::Up => Rect::new(body.x, body.y, body.w, hh),
+        Direction::Down => Rect::new(body.x, body.y + body.h - hh, body.w, hh),
     }
 }
 
@@ -224,14 +235,20 @@ impl App {
         let Some(d) = self.tab_drag.take() else {
             return;
         };
-        match d.drop {
-            Some((DropTarget::Into { pane, index }, _)) => {
-                self.ws.move_tab(d.pane, d.tab, pane, index);
+        if let Some((target, _)) = d.drop {
+            self.land_tab(d.pane, d.tab, target);
+        }
+    }
+
+    /// Puts `tab` of pane `from` where it was dropped.
+    pub(crate) fn land_tab(&mut self, from: PaneId, tab: TabId, target: DropTarget) {
+        match target {
+            DropTarget::Into { pane, index } => {
+                self.ws.move_tab(from, tab, pane, index);
             }
-            Some((DropTarget::Split { pane, dir }, _)) => {
-                self.ws.move_tab_to_split(d.pane, d.tab, pane, dir);
+            DropTarget::Split { pane, dir } => {
+                self.ws.move_tab_to_split(from, tab, pane, dir);
             }
-            None => return,
         }
         self.focus = Focus::Editor;
     }
@@ -290,14 +307,7 @@ impl App {
                     .expect("four edges");
                 let alone = self.ws.pane(d.pane)?.tabs.len() == 1;
                 if dist < EDGE_ZONE && !(alone && pane == d.pane) {
-                    let (hw, hh) = (body.w / 2, body.h / 2);
-                    let half = match dir {
-                        Direction::Left => Rect::new(body.x, body.y, hw, body.h),
-                        Direction::Right => Rect::new(body.x + body.w - hw, body.y, hw, body.h),
-                        Direction::Up => Rect::new(body.x, body.y, body.w, hh),
-                        Direction::Down => Rect::new(body.x, body.y + body.h - hh, body.w, hh),
-                    };
-                    return Some((DropTarget::Split { pane, dir }, half));
+                    return Some((DropTarget::Split { pane, dir }, half(body, dir)));
                 }
                 if pane == d.pane {
                     return None;

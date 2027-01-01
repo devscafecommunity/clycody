@@ -395,7 +395,12 @@ impl Workspace {
 
     /// Nearest pane in `dir` from the focused one, given this frame's pane rects.
     pub fn neighbour(&self, dir: Direction, rects: &[(PaneId, Rect)]) -> Option<PaneId> {
-        let &(_, cur) = rects.iter().find(|(p, _)| *p == self.focused)?;
+        Self::neighbour_of(self.focused, dir, rects)
+    }
+
+    /// The pane nearest `from` in `dir`.
+    pub fn neighbour_of(from: PaneId, dir: Direction, rects: &[(PaneId, Rect)]) -> Option<PaneId> {
+        let &(_, cur) = rects.iter().find(|(p, _)| *p == from)?;
         let (cx, cy) = (
             cur.x as i32 * 2 + cur.w as i32,
             cur.y as i32 * 2 + cur.h as i32,
@@ -403,7 +408,7 @@ impl Workspace {
         let best = rects
             .iter()
             .filter(|(p, r)| {
-                *p != self.focused
+                *p != from
                     && match dir {
                         Direction::Left => r.right() <= cur.x,
                         Direction::Right => r.x >= cur.right(),

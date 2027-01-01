@@ -290,6 +290,7 @@ actions! {
     FoldToggle => "fold.toggle", "Fold / Unfold";
     FoldAll => "fold.all", "Fold All";
     UnfoldAll => "fold.unfold_all", "Unfold All";
+    MagicKey => "magic.open", "Magic Key: Move Tab…";
     TabMoveLeft => "tab.move_left", "Move Tab to the Group on the Left";
     TabMoveRight => "tab.move_right", "Move Tab to the Group on the Right";
     TabMoveUp => "tab.move_up", "Move Tab to the Group Above";
@@ -359,7 +360,10 @@ impl Keymap {
             (x, "delete", FileDelete),
             (g, "ctrl+q", AppQuit),
             (g, "ctrl+b", DockToggleLeft),
-            (g, "ctrl+j", DockToggleBottom),
+            (g, "ctrl+j", MagicKey),
+            // `Ctrl+J` is a new line for the programs in terminal tabs.
+            (g, "alt+shift+j", MagicKey),
+            (g, "alt+j", DockToggleBottom),
             (g, "ctrl+shift+e", FocusExplorer),
             (g, "ctrl+\\", SplitVertical),
             (g, "alt+shift+d", SplitVertical),
