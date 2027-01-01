@@ -154,3 +154,11 @@ fn the_list_is_read_while_it_is_on_screen_only() {
     }
     assert!(a.docker_deadline().is_none());
 }
+
+#[test]
+fn splitting_does_not_make_a_second_one() {
+    let mut a = open("dock-split");
+    a.run(Action::SplitVertical);
+    let all = a.ws.tabs().filter(|(_, t)| t.content == TabContent::Docker);
+    assert_eq!(all.count(), 1);
+}

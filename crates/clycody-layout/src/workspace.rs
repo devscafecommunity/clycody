@@ -315,7 +315,11 @@ impl Workspace {
         let once = |c: &TabContent| {
             matches!(
                 c,
-                TabContent::Session(_) | TabContent::Git | TabContent::Search | TabContent::Tunnels
+                TabContent::Session(_)
+                    | TabContent::Git
+                    | TabContent::Search
+                    | TabContent::Tunnels
+                    | TabContent::Docker
             )
         };
         let content = self.active_tab().map(|t| t.content).filter(|c| !once(c));
