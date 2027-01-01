@@ -268,8 +268,14 @@ impl App {
                 let caret = Rect::new(x.saturating_sub(1).max(pl.tab_bar.x), pl.tab_bar.y, 1, 1);
                 Some((DropTarget::Into { pane, index }, caret))
             }
-            HitTarget::EditorBody { pane } => {
-                let body = self.frame.pane(pane)?.body;
+            // The minimap and scrollbars are part of their pane here.
+            HitTarget::EditorBody { .. } | HitTarget::Slider(_) => {
+                let pl = self
+                    .frame
+                    .panes
+                    .iter()
+                    .find(|p| p.rect.contains(col, row))?;
+                let (pane, body) = (pl.pane, pl.rect.take_top(1).1);
                 let fx = f32::from(col - body.x) / f32::from(body.w.max(1));
                 let fy = f32::from(row - body.y) / f32::from(body.h.max(1));
                 let edges = [

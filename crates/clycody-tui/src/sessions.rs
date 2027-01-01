@@ -1,5 +1,5 @@
-//! Terminal and agent sessions in the bottom panel, and the quick buttons on
-//! the status bar.
+//! Terminal and agent sessions, each in a tab like any other, and the quick
+//! buttons on the status bar.
 //!
 //! The app never touches a process: it queues [`TermRequest`]s in
 //! `term_out` for the UI loop, which owns the `PtyManager`, and gets output
@@ -7,9 +7,9 @@
 //! so everything but the process itself is testable.
 
 use clycody_agent::driver::{AgentProfile, Transport};
-use clycody_layout::{Action, Key, Rect, Scope};
+use clycody_layout::{Action, Chord, Direction, Key, PaneId, Rect, Scope, TabContent, TabId};
 use clycody_term::{Emulator, MouseButton, MouseEvent, SpawnSpec, TermEvent, TermId, find_program};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use crate::app::{App, Focus};
 use crate::input::KeyInput;
@@ -19,6 +19,13 @@ use crate::nav::Panel;
 const SCROLLBACK: usize = 5000;
 /// Lines the wheel scrolls.
 const WHEEL_LINES: isize = 3;
+/// Columns of a session's title on its tab.
+const TITLE_WIDTH: usize = 24;
+/// First launcher row, below the heading.
+const LAUNCHER_TOP: u16 = 2;
+/// A pane smaller than this is not split to make room for a terminal (rows)
+/// or an agent (columns).
+const SPLIT_MIN: (u16, u16) = (16, 110);
 
 /// Work for the UI loop.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +44,7 @@ pub enum TermRequest {
         /// Bytes.
         bytes: Vec<u8>,
     },
-    /// The panel changed size.
+    /// The tab changed size.
     Resize {
         /// Session.
         id: TermId,
@@ -53,12 +60,12 @@ pub enum TermRequest {
     },
 }
 
-/// Which list a session belongs to.
+/// What a session runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SessionKind {
-    /// A shell in the Terminal panel.
+    /// A shell.
     Shell,
-    /// An agent CLI in the Agents panel (profile name).
+    /// An agent CLI (profile name).
     Agent(String),
 }
 
@@ -69,7 +76,7 @@ pub struct TermSession {
     pub id: TermId,
     /// Terminal or agent.
     pub kind: SessionKind,
-    /// Name on its chip.
+    /// Name on its tab.
     pub label: String,
     /// Screen.
     pub emu: Emulator,
@@ -79,25 +86,14 @@ pub struct TermSession {
     pub sel: Option<((u16, u16), (u16, u16))>,
 }
 
-/// A clickable part of the panel header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Chip {
-    /// Show this session.
-    Session(TermId),
-    /// Close it.
-    Close(TermId),
-    /// Start another (terminal) / show the launcher (agents).
-    New,
-}
-
 /// A quick button on the status bar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusItem {
     /// Problems panel (shows the error and warning counts).
     Problems,
-    /// Terminal panel.
+    /// Terminals.
     Terminal,
-    /// Agents panel.
+    /// Agents.
     Agents,
 }
 
@@ -106,18 +102,14 @@ pub enum StatusItem {
 pub struct Terminals {
     /// Sessions, in creation order.
     pub sessions: Vec<TermSession>,
-    /// Session shown in the Terminal panel.
+    /// Shell used last.
     pub shell: Option<TermId>,
-    /// Session shown in the Agents panel (`None`: the launcher).
+    /// Agent used last.
     pub agent: Option<TermId>,
     /// Selected launcher row.
     pub launcher: usize,
-    /// Screen area of the panel body this frame.
-    pub area: Rect,
-    /// Header chips placed this frame.
-    pub chips: Vec<(Chip, Rect)>,
-    /// Launcher rows placed this frame.
-    pub launcher_rows: Vec<Rect>,
+    /// Tab to return to from a terminal or agent.
+    back: Option<(PaneId, TabId)>,
     next: u64,
 }
 
@@ -176,17 +168,49 @@ const KEPT: &[Action] = &[
     Action::TerminalToggle,
     Action::TerminalNew,
     Action::AgentsToggle,
+    Action::AgentNew,
     Action::TerminalCopy,
     Action::TerminalPaste,
     Action::PaletteCommands,
     Action::PaletteFiles,
-    Action::DockToggleBottom,
-    Action::FocusUp,
-    Action::ResizeUp,
-    Action::ResizeDown,
     Action::SettingsOpen,
     Action::AppQuit,
 ];
+
+/// Tab and layout actions, kept only on chords that shells do not use.
+const KEPT_LAYOUT: &[Action] = &[
+    Action::TabClose,
+    Action::TabNext,
+    Action::TabPrev,
+    Action::TabMoveLeft,
+    Action::TabMoveRight,
+    Action::TabMoveUp,
+    Action::TabMoveDown,
+    Action::TabMovePrev,
+    Action::TabMoveNext,
+    Action::FocusLeft,
+    Action::FocusRight,
+    Action::FocusUp,
+    Action::FocusDown,
+    Action::FocusExplorer,
+    Action::ResizeLeft,
+    Action::ResizeRight,
+    Action::ResizeUp,
+    Action::ResizeDown,
+    Action::SplitVertical,
+    Action::SplitHorizontal,
+    Action::DockToggleLeft,
+    Action::DockToggleBottom,
+];
+
+/// Whether `action` runs in a terminal tab instead of `chord` being typed.
+/// Shells and agents use `Ctrl+letter` and `Alt+letter` themselves (`Ctrl+W`
+/// deletes a word), so a layout action needs another chord.
+fn is_kept(action: Action, chord: Chord) -> bool {
+    let m = chord.mods;
+    let typed = matches!(chord.key, Key::Char(_)) && !m.shift && !(m.ctrl && m.alt);
+    KEPT.contains(&action) || (KEPT_LAYOUT.contains(&action) && !typed)
+}
 
 fn shell_name() -> String {
     std::env::var("SHELL")
@@ -206,6 +230,27 @@ fn inside(r: Rect, col: u16, row: u16) -> bool {
     col >= r.x && col < r.right() && row >= r.y && row < r.bottom()
 }
 
+/// `text` cut to `max` columns.
+fn shorten(text: &str, max: usize) -> String {
+    if text.width() <= max {
+        return text.to_string();
+    }
+    let mut out = String::new();
+    for c in text.chars() {
+        if out.width() + c.width().unwrap_or(0) >= max {
+            break;
+        }
+        out.push(c);
+    }
+    out + "…"
+}
+
+/// Where launcher entry `i` is drawn in a tab's `body`, if it fits.
+pub fn launcher_row(body: Rect, i: usize) -> Option<Rect> {
+    let y = body.y + LAUNCHER_TOP + u16::try_from(i).ok()?;
+    (y < body.bottom()).then(|| Rect::new(body.x, y, body.w, 1))
+}
+
 impl App {
     fn session(&self, id: TermId) -> Option<&TermSession> {
         self.terms.sessions.iter().find(|s| s.id == id)
@@ -215,30 +260,137 @@ impl App {
         self.terms.sessions.iter_mut().find(|s| s.id == id)
     }
 
-    /// Session the bottom panel shows, if it shows one.
+    /// What the active tab of `pane` shows.
+    pub(crate) fn content_in(&self, pane: PaneId) -> Option<TabContent> {
+        self.ws.pane(pane)?.active_tab().map(|t| t.content)
+    }
+
+    /// Session on screen in `pane`.
+    pub(crate) fn session_in(&self, pane: PaneId) -> Option<&TermSession> {
+        match self.content_in(pane)? {
+            TabContent::Session(n) => self.session(TermId(n)),
+            _ => None,
+        }
+    }
+
+    /// Session in the focused pane's active tab.
     pub fn shown_session(&self) -> Option<&TermSession> {
-        let id = match self.panel.active {
-            Panel::Terminal => self.terms.shell?,
-            Panel::Agents => self.terms.agent?,
-            _ => return None,
-        };
-        self.session(id)
+        self.session_in(self.ws.focused())
     }
 
-    fn shown_id(&self) -> Option<TermId> {
-        self.shown_session().map(|s| s.id)
-    }
-
-    /// The keyboard goes to a terminal panel.
+    /// The keyboard goes to a program.
     pub(crate) fn terminal_has_keys(&self) -> bool {
-        self.focus == Focus::Panel
-            && self.ws.bottom.open
-            && matches!(self.panel.active, Panel::Terminal | Panel::Agents)
+        self.focus == Focus::Editor && self.shown_session().is_some()
     }
 
-    fn term_size(&self) -> (u16, u16) {
-        let a = self.terms.area;
-        if a.is_empty() { (12, 80) } else { (a.h, a.w) }
+    fn body_of(&self, pane: PaneId) -> Rect {
+        self.frame.pane(pane).map_or_else(Rect::default, |p| p.body)
+    }
+
+    /// Name of a session or launcher tab; `None` for documents.
+    pub(crate) fn tool_title(&self, content: TabContent) -> Option<String> {
+        Some(match content {
+            TabContent::Document(_) | TabContent::Preview(_) => return None,
+            TabContent::Agents => "✦ Agents".into(),
+            TabContent::Session(n) => {
+                let s = self.session(TermId(n))?;
+                let icon = match (&s.exited, &s.kind) {
+                    (Some(_), _) => "◌",
+                    (None, SessionKind::Shell) => "⌨",
+                    (None, SessionKind::Agent(_)) => "✦",
+                };
+                format!("{icon} {}", shorten(&s.label, TITLE_WIDTH))
+            }
+        })
+    }
+
+    fn is_shell(&self, content: TabContent) -> bool {
+        matches!(content, TabContent::Session(n)
+            if self.session(TermId(n)).is_some_and(|s| s.kind == SessionKind::Shell))
+    }
+
+    fn is_agent(&self, content: TabContent) -> bool {
+        content == TabContent::Agents
+            || (matches!(content, TabContent::Session(_)) && !self.is_shell(content))
+    }
+
+    // ----- placing tabs ---------------------------------------------------
+
+    /// Opens a tab for a tool: in the focused pane if that is empty or shows
+    /// a similar one, else beside a similar one, else in a new pane on side
+    /// `dir` of the document (or beside it, when there is no room to split).
+    fn open_tool(
+        &mut self,
+        content: TabContent,
+        similar: fn(&App, TabContent) -> bool,
+        dir: Direction,
+    ) {
+        self.remember_tab();
+        let focused = self.ws.focused();
+        let here = self.content_in(focused).is_none_or(|c| similar(self, c));
+        let beside = || {
+            let mut tabs = self.ws.tabs();
+            tabs.find(|(_, t)| similar(self, t.content)).map(|(p, _)| p)
+        };
+        let pane = if here { Some(focused) } else { beside() };
+        let pane = pane.unwrap_or_else(|| self.split_for_tool(self.document_pane(), dir));
+        self.ws.open(pane, content);
+        self.focus = Focus::Editor;
+    }
+
+    fn split_for_tool(&mut self, pane: PaneId, dir: Direction) -> PaneId {
+        let rect = self.frame.pane(pane).map_or_else(Rect::default, |p| p.rect);
+        let down = dir == Direction::Down;
+        let room = if down {
+            rect.h >= SPLIT_MIN.0
+        } else {
+            rect.w >= SPLIT_MIN.1
+        };
+        let Some(new) = room.then(|| self.ws.split_off(pane, dir)).flatten() else {
+            return pane;
+        };
+        let back = if down { Direction::Up } else { Direction::Left };
+        if let Some(node) = self.ws.tree.divider_beside(new, back) {
+            self.ws.tree.set_ratio(node, if down { 0.65 } else { 0.55 });
+        }
+        new
+    }
+
+    /// Notes the tab [`leave_tool`](Self::leave_tool) goes back to.
+    fn remember_tab(&mut self) {
+        let tool = |c| matches!(c, TabContent::Session(_) | TabContent::Agents);
+        if let Some(t) = self.ws.active_tab().filter(|t| !tool(t.content)) {
+            self.terms.back = Some((self.ws.focused(), t.id));
+        }
+    }
+
+    /// Back to the tab used before the terminal or agent, or any document.
+    fn leave_tool(&mut self) {
+        let back = self.terms.back.take();
+        if back.is_some_and(|(pane, tab)| self.ws.activate(pane, tab)) {
+            return;
+        }
+        let document = self
+            .ws
+            .tabs()
+            .find(|(_, t)| t.content.doc().is_some())
+            .map(|(p, t)| (p, t.id));
+        if let Some((pane, tab)) = document {
+            self.ws.activate(pane, tab);
+        }
+    }
+
+    /// Shows session `id`. Returns false if it is gone.
+    fn show_session(&mut self, id: Option<TermId>) -> bool {
+        let Some(TermId(n)) = id else { return false };
+        let content = TabContent::Session(n);
+        let at = self.ws.tabs().find(|(_, t)| t.content == content);
+        let Some((pane, tab)) = at.map(|(p, t)| (p, t.id)) else {
+            return false;
+        };
+        self.remember_tab();
+        self.focus = Focus::Editor;
+        self.ws.activate(pane, tab)
     }
 
     fn spawn(
@@ -250,7 +402,8 @@ impl App {
     ) -> TermId {
         self.terms.next += 1;
         let id = TermId(self.terms.next);
-        let (rows, cols) = self.term_size();
+        // The first frame gives it its tab's size.
+        let (rows, cols) = (24, 80);
         self.terms.sessions.push(TermSession {
             id,
             kind,
@@ -277,31 +430,50 @@ impl App {
         self.focus = Focus::Editor;
     }
 
-    /// Opens the Terminal panel (starting a shell if there is none), or
-    /// closes it when it already has focus.
+    /// Shows the terminal used last (starting a shell if there is none), or
+    /// goes back to the document when one already has the keyboard.
     pub(crate) fn toggle_terminal(&mut self) {
-        if self.terminal_has_keys() && self.panel.active == Panel::Terminal {
-            return self.close_dock();
+        let active = self.ws.active_tab().map(|t| t.content);
+        if self.focus == Focus::Editor && active.is_some_and(|c| self.is_shell(c)) {
+            return self.leave_tool();
         }
-        self.show_panel(Panel::Terminal);
-        if self.terms.shell.is_none() {
+        if !self.show_session(self.terms.shell) {
             self.new_terminal();
         }
     }
 
-    /// Starts another shell and shows it.
+    /// Starts another shell in its own tab.
     pub(crate) fn new_terminal(&mut self) {
         let id = self.spawn(SessionKind::Shell, shell_name(), None, Vec::new());
         self.terms.shell = Some(id);
-        self.show_panel(Panel::Terminal);
+        let content = TabContent::Session(id.0);
+        self.open_tool(content, App::is_shell, Direction::Down);
     }
 
-    /// Opens the Agents panel, or closes it when it already has focus.
+    /// Shows the agent used last (or the list of agents), or goes back to
+    /// the document when one already has the keyboard.
     pub(crate) fn toggle_agents(&mut self) {
-        if self.terminal_has_keys() && self.panel.active == Panel::Agents {
-            return self.close_dock();
+        let active = self.ws.active_tab().map(|t| t.content);
+        if self.focus == Focus::Editor && active.is_some_and(|c| self.is_agent(c)) {
+            return self.leave_tool();
         }
-        self.show_panel(Panel::Agents);
+        if !self.show_session(self.terms.agent) {
+            self.new_agent();
+        }
+    }
+
+    /// Opens the list of agents to start.
+    pub(crate) fn new_agent(&mut self) {
+        self.open_tool(TabContent::Agents, App::is_agent, Direction::Right);
+    }
+
+    /// Fills the pane just split off a terminal or agent: another one.
+    pub(crate) fn split_session(&mut self, from: TabContent) {
+        if self.is_shell(from) {
+            self.new_terminal();
+        } else {
+            self.new_agent();
+        }
     }
 
     /// Starts launcher entry `row`.
@@ -323,31 +495,63 @@ impl App {
             e.args,
         );
         self.terms.agent = Some(id);
-        self.show_panel(Panel::Agents);
+        // The agent takes the place of the list it was picked from.
+        let content = TabContent::Session(id.0);
+        match self.ws.active_tab() {
+            Some(t) if t.content == TabContent::Agents => {
+                let tab = t.id;
+                self.ws.set_content(tab, content);
+            }
+            _ => self.open_tool(content, App::is_agent, Direction::Right),
+        }
     }
 
-    /// Ends session `id` and removes it.
+    /// Starts an agent without needing one installed.
+    #[cfg(test)]
+    pub(crate) fn fake_agent(&mut self, label: &str) -> TermId {
+        let kind = SessionKind::Agent("fake".into());
+        let id = self.spawn(kind, label.into(), Some("fake".into()), Vec::new());
+        self.terms.agent = Some(id);
+        let tab = self.ws.active_tab().expect("the launcher").id;
+        self.ws.set_content(tab, TabContent::Session(id.0));
+        id
+    }
+
+    /// Name of the agent working in `tab`.
+    pub(crate) fn running_agent(&self, content: TabContent) -> Option<&str> {
+        let TabContent::Session(n) = content else {
+            return None;
+        };
+        let s = self.session(TermId(n))?;
+        let agent = matches!(s.kind, SessionKind::Agent(_)) && s.exited.is_none();
+        agent.then_some(s.label.as_str())
+    }
+
+    /// Ends session `id` and closes its tab.
     pub(crate) fn close_session(&mut self, id: TermId) {
         let Some(i) = self.terms.sessions.iter().position(|s| s.id == id) else {
             return;
         };
         let s = self.terms.sessions.remove(i);
         self.term_out.push(TermRequest::Kill { id });
+        let content = TabContent::Session(id.0);
+        let at = self.ws.tabs().find(|(_, t)| t.content == content);
+        if let Some((pane, tab)) = at.map(|(p, t)| (p, t.id)) {
+            self.ws.close(pane, tab);
+        }
         let shell = s.kind == SessionKind::Shell;
-        let next = self
-            .terms
-            .sessions
-            .iter()
-            .rev()
-            .find(|o| (o.kind == SessionKind::Shell) == shell)
-            .map(|o| o.id);
-        if shell && self.terms.shell == Some(id) {
-            self.terms.shell = next;
-            if next.is_none() && self.panel.active == Panel::Terminal {
-                self.close_dock();
-            }
-        } else if !shell && self.terms.agent == Some(id) {
-            self.terms.agent = next;
+        let rest = self.terms.sessions.iter().rev();
+        let next = rest
+            .filter(|o| (o.kind == SessionKind::Shell) == shell)
+            .map(|o| o.id)
+            .next();
+        let last = if shell {
+            &mut self.terms.shell
+        } else {
+            &mut self.terms.agent
+        };
+        if *last == Some(id) {
+            *last = next;
         }
     }
 
@@ -383,6 +587,7 @@ impl App {
     }
 
     fn send(&mut self, id: TermId, bytes: Vec<u8>) {
+        self.disarm();
         if let Some(s) = self.session_mut(id) {
             s.emu.scroll_to_bottom();
             s.sel = None;
@@ -390,42 +595,40 @@ impl App {
         self.term_out.push(TermRequest::Input { id, bytes });
     }
 
-    /// A key while a terminal panel has focus.
+    /// A key while a session has the keyboard.
     pub(crate) fn terminal_key(&mut self, key: KeyInput) {
-        if let Some(a) = self
-            .keymap
-            .resolve(&[Scope::Global], key.chord)
-            .filter(|a| KEPT.contains(a))
-        {
+        let Some(s) = self.shown_session() else {
+            return;
+        };
+        let (id, c) = (s.id, key.chord);
+        let ended = s.exited.is_some();
+        if ended && matches!(c.key, Key::Enter | Key::Esc) {
+            return self.close_session(id);
+        }
+        let action = self.keymap.resolve(&[Scope::Global], c);
+        if let Some(a) = action.filter(|a| ended || is_kept(*a, c)) {
             return self.run(a);
         }
-        let Some(id) = self.shown_id() else {
-            return self.launcher_key(key);
-        };
-        let s = self.session(id).expect("shown");
-        if s.exited.is_some() {
-            if matches!(key.chord.key, Key::Enter | Key::Esc) {
-                self.close_session(id);
-            }
+        if ended {
             return;
         }
         // Ctrl+C copies when something is selected, like VS Code.
-        let c = key.chord;
         if c.key == Key::Char('c') && c.mods.ctrl && !c.mods.shift && s.sel.is_some() {
             return self.terminal_copy();
         }
-        if let Some(bytes) = s.emu.encode_key(key.chord, key.text) {
+        if let Some(bytes) = s.emu.encode_key(c, key.text) {
             self.send(id, bytes);
         }
     }
 
-    fn launcher_key(&mut self, key: KeyInput) {
+    /// A key in the list of agents.
+    pub(crate) fn launcher_key(&mut self, key: KeyInput) {
         let last = agent_entries().len().saturating_sub(1);
         match key.chord.key {
             Key::Up => self.terms.launcher = self.terms.launcher.saturating_sub(1),
             Key::Down => self.terms.launcher = (self.terms.launcher + 1).min(last),
             Key::Enter => self.launch_agent(self.terms.launcher),
-            Key::Esc => self.focus = Focus::Editor,
+            Key::Esc => self.leave_tool(),
             _ => {}
         }
     }
@@ -467,37 +670,29 @@ impl App {
 
     // ----- mouse ----------------------------------------------------------
 
-    /// A press in a terminal panel's header or body. Returns whether it was
-    /// handled.
-    pub(crate) fn terminal_click(&mut self, col: u16, row: u16, button: MouseButton) -> bool {
-        if let Some(&(chip, _)) = self.terms.chips.iter().find(|(_, r)| inside(*r, col, row)) {
-            self.focus = Focus::Panel;
-            match chip {
-                Chip::Session(id) if self.panel.active == Panel::Terminal => {
-                    self.terms.shell = Some(id);
-                }
-                Chip::Session(id) => self.terms.agent = Some(id),
-                Chip::Close(id) => self.close_session(id),
-                Chip::New if self.panel.active == Panel::Terminal => self.new_terminal(),
-                Chip::New => self.terms.agent = None,
-            }
-            return true;
-        }
-        let a = self.terms.area;
-        if !inside(a, col, row) {
-            return false;
-        }
-        let (r, c) = (row - a.y, col - a.x);
-        self.focus = Focus::Panel;
-        let Some(id) = self.shown_id() else {
-            // The launcher.
-            if let Some(i) = self.terms.launcher_rows.iter().position(|x| x.y == row) {
+    /// A press in the body of a session or launcher tab. Returns whether a
+    /// drag may follow.
+    pub(crate) fn tool_click(
+        &mut self,
+        pane: PaneId,
+        col: u16,
+        row: u16,
+        button: MouseButton,
+    ) -> bool {
+        self.ws.focus(pane);
+        self.focus = Focus::Editor;
+        let a = self.body_of(pane);
+        let Some(s) = self.session_in(pane) else {
+            let entries = 0..agent_entries().len();
+            let hit = |i: &usize| launcher_row(a, *i).is_some_and(|r| r.y == row);
+            if let Some(i) = entries.into_iter().find(hit) {
                 self.terms.launcher = i;
                 self.launch_agent(i);
             }
-            return true;
+            return false;
         };
-        let s = self.session(id).expect("shown");
+        let id = s.id;
+        let (r, c) = (row - a.y, col - a.x);
         if s.emu.wants_mouse() && s.exited.is_none() {
             let ev = MouseEvent {
                 button,
@@ -518,11 +713,11 @@ impl App {
     }
 
     /// Pointer moved with the left button held (`release`: let go).
-    pub(crate) fn terminal_drag(&mut self, col: u16, row: u16, release: bool) {
-        let Some(id) = self.shown_id() else {
+    pub(crate) fn terminal_drag(&mut self, pane: PaneId, col: u16, row: u16, release: bool) {
+        let Some(id) = self.session_in(pane).map(|s| s.id) else {
             return;
         };
-        let a = self.terms.area;
+        let a = self.body_of(pane);
         if a.is_empty() {
             return;
         }
@@ -552,13 +747,12 @@ impl App {
 
     /// The wheel over a terminal: the program's own scrolling if it asked
     /// for the mouse or uses the full screen, else the history.
-    pub(crate) fn terminal_wheel(&mut self, col: u16, row: u16, up: bool) {
-        let Some(id) = self.shown_id() else {
+    pub(crate) fn terminal_wheel(&mut self, pane: PaneId, col: u16, row: u16, up: bool) {
+        let Some(s) = self.session_in(pane) else {
             return;
         };
-        let a = self.terms.area;
+        let (id, a) = (s.id, self.body_of(pane));
         let (r, c) = (row.saturating_sub(a.y), col.saturating_sub(a.x));
-        let s = self.session(id).expect("shown");
         let live = s.exited.is_none();
         if live && s.emu.wants_mouse() {
             let button = if up {
@@ -587,66 +781,36 @@ impl App {
 
     // ----- layout ---------------------------------------------------------
 
-    /// Places the header chips and keeps every screen the panel's size.
+    /// Gives every session on screen the size of its tab.
     pub(crate) fn prepare_terminals(&mut self) {
-        self.terms.chips.clear();
-        self.terms.launcher_rows.clear();
-        self.terms.area = Rect::default();
-        let Some(dock) = self.frame.bottom_dock else {
-            return;
-        };
-        if !matches!(self.panel.active, Panel::Terminal | Panel::Agents) {
-            return;
-        }
-        let area = Rect::new(dock.x, dock.y + 1, dock.w, dock.h.saturating_sub(1));
-        self.terms.area = area;
-        if !area.is_empty() {
-            for s in &mut self.terms.sessions {
-                if s.emu.size() != (area.h, area.w) {
-                    s.emu.resize(area.h, area.w);
-                    if s.exited.is_none() {
-                        self.term_out.push(TermRequest::Resize {
-                            id: s.id,
-                            rows: area.h,
-                            cols: area.w,
-                        });
-                    }
-                }
-            }
-        }
-        // Chips, right-aligned in the header: "name ×" per session, then "+".
-        let shell = self.panel.active == Panel::Terminal;
-        let mut chips: Vec<(Chip, String)> = Vec::new();
-        for s in self
-            .terms
-            .sessions
-            .iter()
-            .filter(|s| (s.kind == SessionKind::Shell) == shell)
+        if let Some((id, shell)) = self
+            .shown_session()
+            .map(|s| (s.id, s.kind == SessionKind::Shell))
         {
-            let mark = if s.exited.is_some() { "◌ " } else { "" };
-            chips.push((Chip::Session(s.id), format!(" {mark}{} ", s.label)));
-            chips.push((Chip::Close(s.id), "× ".into()));
-        }
-        let new = if shell { " + " } else { " + agent " };
-        chips.push((Chip::New, new.into()));
-        let width: u16 = chips.iter().map(|(_, l)| l.width() as u16).sum();
-        let tabs_end = self.panel.tabs.last().map_or(dock.x, |t| t.1.right() + 2);
-        let mut x = dock.right().saturating_sub(width + 1).max(tabs_end);
-        for (chip, label) in chips {
-            let w = label.width() as u16;
-            if x + w > dock.right() {
-                break;
+            if shell {
+                self.terms.shell = Some(id);
+            } else {
+                self.terms.agent = Some(id);
             }
-            self.terms.chips.push((chip, Rect::new(x, dock.y, w, 1)));
-            x += w;
         }
-        if !shell && self.terms.agent.is_none() {
-            let n = agent_entries().len();
-            for i in 0..n.min(area.h.saturating_sub(2) as usize) {
-                let y = area.y + 2 + i as u16;
-                self.terms
-                    .launcher_rows
-                    .push(Rect::new(area.x, y, area.w, 1));
+        let shown: Vec<(TermId, Rect)> = self
+            .frame
+            .panes
+            .iter()
+            .filter(|p| !p.body.is_empty())
+            .filter_map(|p| Some((self.session_in(p.pane)?.id, p.body)))
+            .collect();
+        for (id, Rect { h, w, .. }) in shown {
+            let Some(s) = self.session_mut(id).filter(|s| s.emu.size() != (h, w)) else {
+                continue;
+            };
+            s.emu.resize(h, w);
+            if s.exited.is_none() {
+                self.term_out.push(TermRequest::Resize {
+                    id,
+                    rows: h,
+                    cols: w,
+                });
             }
         }
     }
@@ -685,14 +849,17 @@ impl App {
         ]
     }
 
-    /// Whether the button's panel is on screen.
+    /// Whether what the button opens is on screen.
     pub fn status_item_active(&self, item: StatusItem) -> bool {
-        self.ws.bottom.open
-            && match item {
-                StatusItem::Problems => self.panel.active == Panel::Problems,
-                StatusItem::Terminal => self.panel.active == Panel::Terminal,
-                StatusItem::Agents => self.panel.active == Panel::Agents,
-            }
+        let shown = |like: fn(&App, TabContent) -> bool| {
+            let mut tabs = self.ws.panes().filter_map(|p| p.active_tab());
+            tabs.any(|t| like(self, t.content))
+        };
+        match item {
+            StatusItem::Problems => self.ws.bottom.open && self.panel.active == Panel::Problems,
+            StatusItem::Terminal => shown(App::is_shell),
+            StatusItem::Agents => shown(App::is_agent),
+        }
     }
 
     /// Positions of the status-bar buttons this frame.
@@ -719,11 +886,8 @@ impl App {
         else {
             return false;
         };
-        if self.status_item_active(item) {
-            self.close_dock();
-            return true;
-        }
         match item {
+            StatusItem::Problems if self.status_item_active(item) => self.close_dock(),
             StatusItem::Problems => self.show_panel(Panel::Problems),
             StatusItem::Terminal => self.toggle_terminal(),
             StatusItem::Agents => self.toggle_agents(),

@@ -11,7 +11,6 @@ use clycody_syntax::Highlight;
 
 use crate::app::{App, Focus};
 use crate::editor;
-use crate::nav::Panel;
 
 /// Columns of the minimap.
 const MAP_WIDTH: u16 = 10;
@@ -272,7 +271,7 @@ impl App {
             let tab = self.ws.pane(pane).and_then(|p| p.active_tab());
             let Some((tab, doc)) = tab.and_then(|t| match t.content {
                 TabContent::Document(doc) => Some((t.id, doc)),
-                TabContent::Preview(_) => None,
+                _ => None,
             }) else {
                 continue;
             };
@@ -359,11 +358,9 @@ impl App {
             bars.extend(Bar::new(Scrolls::Explorer, rect, total, page, e.scroll));
         }
         if let Some(rect) = list(self.frame.bottom_dock) {
-            if matches!(self.panel.active, Panel::Problems | Panel::Places) {
-                let (_, total) = self.panel_position();
-                let (page, scroll) = (rect.h as usize, self.panel.scroll);
-                bars.extend(Bar::new(Scrolls::Panel, rect, total, page, scroll));
-            }
+            let (_, total) = self.panel_position();
+            let (page, scroll) = (rect.h as usize, self.panel.scroll);
+            bars.extend(Bar::new(Scrolls::Panel, rect, total, page, scroll));
         }
         for (i, bar) in bars.iter().enumerate() {
             self.frame.hits.push(bar.rect, 4, HitTarget::Slider(i));

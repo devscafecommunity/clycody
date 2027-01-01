@@ -37,7 +37,7 @@ their extension lists are harder to clean up than to replace. clycody sits in be
 - **Keyboard *and* mouse.** VS Code-style shortcuts (`cua`), clickable tabs, draggable dividers,
   folding from the gutter. Nothing to memorize before you can type.
 - **Bring your own agent.** Claude Code, Codex, Gemini CLI, opencode and others run beside your
-  code in their own panel, so the editor core stays small instead of bloating around one agent.
+  code in their own tab, so the editor core stays small instead of bloating around one agent.
 - **Light.** One binary, no runtime, comfortable over SSH, in containers and on small laptops.
 
 > [!NOTE]
@@ -135,13 +135,13 @@ to a plain TOML file, comments kept.
 
 ### Terminal and agents
 
-A real **terminal** in the bottom panel: colours, full-screen programs, mouse, history and
-several sessions.
+A real **terminal**: colours, full-screen programs, mouse and history. Each one is a tab like any
+other: drag it beside your code, split it, or keep several in one group.
 
-The **agents** tab finds the coding agents you have installed and runs them in the workspace,
-next to your code.
+The **agents** tab finds the coding agents you have installed and runs each one in its own tab,
+in the workspace, next to your code.
 
-Quick buttons on the status bar open the problems, terminal and agents panels, like in VS Code.
+Quick buttons on the status bar open the problems, a terminal and the agents, like in VS Code.
 
 </td>
 </tr>
@@ -225,9 +225,9 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Alt+M` | Show / hide the minimap (*Minimap* in the settings keeps the choice) |
 | Drag or click a scrollbar or the minimap | Scroll; marks on the bar show matches and problems |
 | `Ctrl+B` / `Ctrl+J` | Toggle explorer / bottom panel |
-| ``Ctrl+` `` / `Alt+T` | Toggle the terminal (starts a shell the first time) |
-| ``Ctrl+Shift+` `` / `Alt+Shift+T` | New terminal |
-| `Alt+A` | Toggle the agents panel |
+| ``Ctrl+` `` / `Alt+T` | Go to the terminal (starts a shell the first time) and back to the document |
+| ``Ctrl+Shift+` `` / `Alt+Shift+T` | New terminal tab |
+| `Alt+A` / `Alt+Shift+A` | Go to the agent and back / start another agent |
 | `Ctrl+Shift+C` / `Ctrl+Shift+V` | Copy the terminal selection / paste into the terminal |
 | `Ctrl+Shift+E` / `Ctrl+E` | Focus explorer / editor |
 | `Ctrl+\` (or `Alt+Shift+D`) / `Alt+Shift+H` | Split right / down |
@@ -235,7 +235,7 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 | `Ctrl+Alt+Arrows` | Move the tab to the group on that side (a new group if there is none) |
 | `Ctrl+Shift+PgUp` / `Ctrl+Shift+PgDn` | Move the tab left / right within its group |
 | `Alt+Shift+Arrows` | Move the nearest border that way (split divider, or the explorer / bottom panel edge); *Equalize Split Sizes* in the palette resets |
-| `Ctrl+W`, `Ctrl+PgUp/PgDn` | Close tab, previous/next tab |
+| `Ctrl+W` (`Alt+Shift+W`), `Ctrl+PgUp/PgDn` | Close tab, previous/next tab; in a terminal only `Alt+Shift+W` closes, since shells use `Ctrl+W` |
 | `Ctrl+Z` / `Ctrl+Shift+Z`, `Ctrl+Y` | Undo / redo (typing is grouped per word) |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy / cut (whole line without a selection) / paste; also sets the system clipboard via OSC 52 |
 | `Ctrl+A`, `Ctrl+Shift+K` | Select all, delete line |
@@ -253,13 +253,17 @@ The default preset is VS Code-like (`cua`). Every command is also in the palette
 **Mouse:** click tabs (middle-click or `×` closes); drag a tab to another group's tab strip, to
 the middle of a group (joins it) or to an edge of one (new group on that side; `Esc` cancels);
 drag split dividers and dock borders; click to place the cursor, double/triple-click selects a
-word/line, drag or `Shift+click` to select, wheel scrolls. Status-bar buttons open and close
-their panel. In the Markdown preview and the terminal, drag to select and `Ctrl+C` copies.
+word/line, drag or `Shift+click` to select, wheel scrolls. Status-bar buttons go to
+the problems, terminal or agent, and back. In the Markdown preview and the terminal, drag to select and `Ctrl+C` copies.
 
-**While a terminal has focus** every key goes to the program, except ``Ctrl+` ``/`Alt+T`,
-`Alt+A`, `Ctrl+Shift+C`/`V`, `Ctrl+Shift+P`, `Ctrl+P`, `Ctrl+J`, `Alt+↑` (back to the editor),
-`Alt+Shift+↑/↓` (panel height), `Ctrl+,` and `Ctrl+Q`. `Ctrl+C` copies when text is selected
-and interrupts the program otherwise.
+**Terminals and agents are tabs**: move, split, reorder and close them with the same keys and
+mouse actions as files. A new terminal opens below the document and a new agent on its right when
+there is room. Splitting a terminal starts another one, and closing a working agent asks twice.
+
+**While a terminal has focus** every key goes to the program, except the chords above for tabs,
+groups and borders with arrows, `PgUp`/`PgDn` or `Shift`, ``Ctrl+` ``/`Alt+T`, `Alt+A`,
+`Ctrl+Shift+C`/`V`, `Ctrl+Shift+P`, `Ctrl+P`, `Ctrl+,` and `Ctrl+Q`. `Ctrl+C` copies when text is
+selected and interrupts the program otherwise.
 
 `Ctrl+Shift+…` and ``Ctrl+` `` need a terminal with the kitty keyboard protocol (kitty, WezTerm,
 Ghostty, foot, recent Alacritty); everything also has a fallback (`F1`, `F10`, `Alt+T`, the

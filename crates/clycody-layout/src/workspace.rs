@@ -22,13 +22,19 @@ pub enum TabContent {
     Document(DocId),
     /// Rendered Markdown preview of a document.
     Preview(DocId),
+    /// A running terminal or agent, by session number. It has one screen, so
+    /// it is in one tab only.
+    Session(u64),
+    /// The list of agents to start.
+    Agents,
 }
 
 impl TabContent {
     /// The document shown, whatever the presentation.
-    pub fn doc(self) -> DocId {
+    pub fn doc(self) -> Option<DocId> {
         match self {
-            Self::Document(d) | Self::Preview(d) => d,
+            Self::Document(d) | Self::Preview(d) => Some(d),
+            Self::Session(_) | Self::Agents => None,
         }
     }
 }
@@ -253,8 +259,21 @@ impl Workspace {
         true
     }
 
+    /// Replaces what `tab` shows, in place.
+    pub fn set_content(&mut self, tab: TabId, content: TabContent) -> bool {
+        let mut tabs = self.panes.values_mut().flat_map(|p| p.tabs.iter_mut());
+        match tabs.find(|t| t.id == tab) {
+            Some(t) => {
+                t.content = content;
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Splits the focused pane; the new pane shows the same content as the
-    /// active tab (if any) and receives focus.
+    /// active tab and receives focus. It is empty if there is no tab, or if
+    /// it is a session.
     pub fn split_focused(&mut self, axis: Axis) -> PaneId {
         let new = PaneId(self.next_pane);
         self.next_pane += 1;
@@ -267,7 +286,10 @@ impl Workspace {
                 active: 0,
             },
         );
-        let content = self.active_tab().map(|t| t.content);
+        let content = self
+            .active_tab()
+            .map(|t| t.content)
+            .filter(|c| !matches!(c, TabContent::Session(_)));
         self.focused = new;
         if let Some(c) = content {
             self.open(new, c);
@@ -328,6 +350,16 @@ impl Workspace {
             return None;
         }
         self.panes.get(&from)?.tabs.iter().find(|t| t.id == tab)?;
+        let new = self.split_off(target, dir)?;
+        self.move_tab(from, tab, new, 0)?;
+        Some(new)
+    }
+
+    /// Adds an empty pane on side `dir` of `target`. The focus stays.
+    pub fn split_off(&mut self, target: PaneId, dir: Direction) -> Option<PaneId> {
+        if !self.panes.contains_key(&target) {
+            return None;
+        }
         let new = PaneId(self.next_pane);
         self.next_pane += 1;
         let (axis, before) = match dir {
@@ -345,7 +377,6 @@ impl Workspace {
                 active: 0,
             },
         );
-        self.move_tab(from, tab, new, 0)?;
         Some(new)
     }
 
@@ -500,6 +531,22 @@ mod tests {
         assert!(!ws.focus(p2));
         let empty = ws.split_focused(Axis::Horizontal);
         assert_eq!(ws.pane(empty).unwrap().tabs.len(), 1);
+    }
+
+    #[test]
+    fn sessions_live_in_one_tab() {
+        let mut ws = Workspace::new();
+        let a = ws.focused();
+        let t = ws.open(a, TabContent::Agents).unwrap();
+        assert!(ws.set_content(t, TabContent::Session(7)));
+        assert!(!ws.set_content(TabId(99), TabContent::Agents));
+        assert_eq!(ws.active_tab().unwrap().content, TabContent::Session(7));
+        let b = ws.split_focused(Axis::Vertical);
+        assert!(ws.pane(b).unwrap().tabs.is_empty(), "not duplicated");
+        let c = ws.split_off(a, Direction::Up).unwrap();
+        assert_eq!(ws.tree.panes(), vec![c, a, b]);
+        assert_eq!(ws.focused(), b);
+        assert!(ws.split_off(PaneId(99), Direction::Up).is_none());
     }
 
     #[test]

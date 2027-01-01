@@ -304,6 +304,7 @@ actions! {
     TerminalToggle => "terminal.toggle", "View: Toggle Terminal";
     TerminalNew => "terminal.new", "Terminal: New Terminal";
     AgentsToggle => "agents.toggle", "View: Toggle Agents";
+    AgentNew => "agents.new", "Agents: New Agent…";
     TerminalCopy => "terminal.copy", "Terminal: Copy Selection";
     TerminalPaste => "terminal.paste", "Terminal: Paste";
     ThemeSelect => "theme.select", "Preferences: Color Theme";
@@ -366,6 +367,8 @@ impl Keymap {
             (g, "alt+up", FocusUp),
             (g, "alt+down", FocusDown),
             (g, "ctrl+w", TabClose),
+            // `Ctrl+W` belongs to the program in a terminal tab.
+            (g, "alt+shift+w", TabClose),
             (g, "ctrl+pagedown", TabNext),
             (g, "ctrl+pageup", TabPrev),
             (g, "alt+.", TabNext),
@@ -402,6 +405,7 @@ impl Keymap {
             (g, "ctrl+shift+`", TerminalNew),
             (g, "alt+shift+t", TerminalNew),
             (g, "alt+a", AgentsToggle),
+            (g, "alt+shift+a", AgentNew),
             (g, "ctrl+shift+c", TerminalCopy),
             (g, "ctrl+shift+v", TerminalPaste),
             (g, "f10", SettingsOpen),

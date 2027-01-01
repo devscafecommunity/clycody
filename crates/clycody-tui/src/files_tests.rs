@@ -171,7 +171,7 @@ fn delete_asks_and_closes_tabs() {
     assert_eq!(a.docs.len(), 1);
     assert!(
         a.ws.tabs()
-            .all(|(_, t)| a.title(t.content.doc()) == "notes.txt")
+            .all(|(_, t)| a.title(t.content.doc().unwrap()) == "notes.txt")
     );
     assert_eq!(a.files, ["notes.txt"]);
     assert!(!has(&mut a, "▾ src"));

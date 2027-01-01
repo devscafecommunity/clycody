@@ -113,7 +113,7 @@ enum Drag {
     Dock(DockSide),
     Select { pane: PaneId, tab: TabId },
     PreviewSelect { pane: PaneId, tab: TabId },
-    TermSelect,
+    TermSelect(PaneId),
     Bar(BarDrag),
 }
 
@@ -260,6 +260,8 @@ pub struct App {
     pub(crate) border_flash: Option<(Border, Instant)>,
     pub(crate) nav: Nav,
     pub(crate) lsp_pending: HashMap<DocId, Instant>,
+    /// Pane where a document last had the focus.
+    doc_pane: Option<PaneId>,
     armed: Option<Armed>,
     drag: Option<Drag>,
     last_click: Option<(Instant, u16, u16, u8)>,
@@ -324,6 +326,7 @@ impl App {
             border_flash: None,
             nav: Nav::default(),
             lsp_pending: HashMap::new(),
+            doc_pane: None,
             armed: None,
             drag: None,
             last_click: None,
@@ -339,18 +342,18 @@ impl App {
         let tab = self.ws.active_tab()?;
         match tab.content {
             TabContent::Document(doc) => Some((pane, tab.id, doc)),
-            TabContent::Preview(_) => None,
+            _ => None,
         }
     }
 
-    /// Document edited in `tab` (`None` for previews).
+    /// Document edited in `tab` (`None` for previews and tools).
     pub fn doc_of(&self, tab: TabId) -> Option<DocId> {
         self.ws
             .tabs()
             .find(|(_, t)| t.id == tab)
             .and_then(|(_, t)| match t.content {
                 TabContent::Document(d) => Some(d),
-                TabContent::Preview(_) => None,
+                _ => None,
             })
     }
 
@@ -361,6 +364,44 @@ impl App {
             Some(Drag::Dock(side)) => Some(Border::Dock(side)),
             _ => None,
         }
+    }
+
+    /// Name on a tab, and whether it has unsaved changes.
+    pub(crate) fn tab_info(&self, content: TabContent) -> TabInfo {
+        let Some(doc) = content.doc() else {
+            return TabInfo {
+                title: self.tool_title(content).unwrap_or_default(),
+                dirty: false,
+            };
+        };
+        let name = self.title(doc);
+        let preview = matches!(content, TabContent::Preview(_));
+        TabInfo {
+            title: match theme::file_icon(&name) {
+                _ if preview => format!("◉ {name}"),
+                Some(icon) => icon.text + &name,
+                None => name,
+            },
+            dirty: !preview && self.docs.get(&doc).is_some_and(DocumentBuffer::is_dirty),
+        }
+    }
+
+    /// Pane for a document opened from elsewhere: the focused one, unless it
+    /// only holds terminals and the like and another does not.
+    pub(crate) fn document_pane(&self) -> PaneId {
+        let fits = |id: PaneId| {
+            self.ws.pane(id).is_some_and(|p| {
+                p.tabs.is_empty() || p.tabs.iter().any(|t| t.content.doc().is_some())
+            })
+        };
+        let focused = self.ws.focused();
+        let last = self.doc_pane.into_iter();
+        [focused]
+            .into_iter()
+            .chain(last)
+            .chain(self.ws.panes().map(|p| p.id))
+            .find(|p| fits(*p))
+            .unwrap_or(focused)
     }
 
     /// Puts `text` on the clipboard (OSC 52 and the internal one).
@@ -564,7 +605,7 @@ impl App {
                 id
             }
         };
-        let pane = self.ws.focused();
+        let pane = self.document_pane();
         let tab = self
             .ws
             .open(pane, TabContent::Document(doc))
@@ -606,6 +647,11 @@ impl App {
         self.armed = Some(Armed::Close(tab));
     }
 
+    /// Cancels a pending "again to confirm".
+    pub(crate) fn disarm(&mut self) {
+        self.armed = None;
+    }
+
     fn save(&mut self, doc: DocId) -> bool {
         let shown = self.display_path(doc);
         let Some(buf) = self.docs.get_mut(&doc) else {
@@ -632,7 +678,9 @@ impl App {
             self.previews.remove(&tab);
             return;
         }
-        let Some(doc) = self.doc_of(tab) else { return };
+        let Some(doc) = self.doc_of(tab) else {
+            return self.close_tool(pane, tab);
+        };
         let shared = self
             .ws
             .tabs()
@@ -659,6 +707,31 @@ impl App {
             self.diagnostics.remove(&doc);
             self.docs.remove(&doc);
             self.syntax.remove(&doc);
+        }
+    }
+
+    /// Closes a terminal, agent or other tab without a document.
+    fn close_tool(&mut self, pane: PaneId, tab: TabId) {
+        let tabs = self.ws.pane(pane).map(|p| p.tabs.as_slice());
+        let Some(content) = tabs
+            .and_then(|t| t.iter().find(|t| t.id == tab))
+            .map(|t| t.content)
+        else {
+            return;
+        };
+        if let Some(name) = self.running_agent(content) {
+            if self.armed != Some(Armed::Close(tab)) {
+                let warning = format!("{name} is still running — close again to end it");
+                self.armed = Some(Armed::Close(tab));
+                return self.warn(warning);
+            }
+        }
+        self.armed = None;
+        match content {
+            TabContent::Session(n) => self.close_session(clycody_term::TermId(n)),
+            _ => {
+                self.ws.close(pane, tab);
+            }
         }
     }
 
@@ -831,7 +904,11 @@ impl App {
                     Axis::Horizontal
                 };
                 let src = editor.and_then(|(_, t, _)| self.views.get(&t).copied());
+                let content = self.ws.active_tab().map(|t| t.content);
                 self.ws.split_focused(axis);
+                if let Some(c @ TabContent::Session(_)) = content {
+                    return self.split_session(c);
+                }
                 if let (Some(tab), Some(v)) = (self.ws.active_tab().map(|t| t.id), src) {
                     self.views.insert(tab, View { reveal: true, ..v });
                 }
@@ -853,13 +930,15 @@ impl App {
                     _ => Focus::Editor,
                 };
             }
-            Action::TabClose => match editor.or(self.active_preview()) {
-                Some((pane, tab, _)) => self.close_tab(pane, tab),
-                None => {
-                    let pane = self.ws.focused();
-                    self.ws.remove_pane(pane);
+            Action::TabClose => {
+                let pane = self.ws.focused();
+                match self.ws.active_tab().map(|t| t.id) {
+                    Some(tab) => self.close_tab(pane, tab),
+                    None => {
+                        self.ws.remove_pane(pane);
+                    }
                 }
-            },
+            }
             Action::TabNext => self.ws.cycle_tab(1),
             Action::TabPrev => self.ws.cycle_tab(-1),
             Action::EditUndo | Action::EditRedo => {
@@ -912,6 +991,8 @@ impl App {
                 let (_, tab, _) = self.active_preview().expect("checked");
                 self.select_all_preview(tab);
             }
+            Action::EditCopy if self.shown_session().is_some() => self.terminal_copy(),
+            Action::EditPaste if self.shown_session().is_some() => self.terminal_paste(),
             Action::EditCopy => self.copy(false),
             Action::EditCut => self.copy(true),
             Action::EditPaste => {
@@ -954,6 +1035,7 @@ impl App {
             Action::TerminalToggle => self.toggle_terminal(),
             Action::TerminalNew => self.new_terminal(),
             Action::AgentsToggle => self.toggle_agents(),
+            Action::AgentNew => self.new_agent(),
             Action::TerminalCopy => self.terminal_copy(),
             Action::TerminalPaste => self.terminal_paste(),
             Action::ThemeSelect => self.open_settings_query("color theme"),
@@ -1509,6 +1591,9 @@ impl App {
     }
 
     fn editor_key(&mut self, key: KeyInput) {
+        if self.content_in(self.ws.focused()) == Some(TabContent::Agents) {
+            return self.launcher_key(key);
+        }
         if key.chord.key == Key::Esc && self.active_preview().is_none() {
             if let Some((_, tab, _)) = self.active_editor() {
                 let head = self.views[&tab].sel.head;
@@ -1640,8 +1725,8 @@ impl App {
                         self.release_preview(tab, doc);
                     }
                 }
-                if matches!(self.drag, Some(Drag::TermSelect)) {
-                    self.terminal_drag(m.col, m.row, true);
+                if let Some(Drag::TermSelect(pane)) = self.drag {
+                    self.terminal_drag(pane, m.col, m.row, true);
                 }
                 self.drag = None;
                 self.drop_tab();
@@ -1662,17 +1747,6 @@ impl App {
         if self.palette.is_none() && self.find_click(m.col, m.row) {
             return;
         }
-        let tb = match button {
-            Button::Left => clycody_term::MouseButton::Left,
-            Button::Middle => clycody_term::MouseButton::Middle,
-            Button::Right => clycody_term::MouseButton::Right,
-        };
-        if self.terminal_click(m.col, m.row, tb) {
-            if button == Button::Left {
-                self.drag = Some(Drag::TermSelect);
-            }
-            return;
-        }
         let Some(hit) = self.frame.hits.hit(m.col, m.row) else {
             return;
         };
@@ -1684,6 +1758,18 @@ impl App {
         }
         if !matches!(hit.target, HitTarget::Overlay | HitTarget::OverlayRow(_)) {
             self.completion = None;
+        }
+        if let HitTarget::EditorBody { pane } = hit.target {
+            if self.content_in(pane).is_some_and(|c| c.doc().is_none()) {
+                let b = match button {
+                    Button::Left => clycody_term::MouseButton::Left,
+                    Button::Middle => clycody_term::MouseButton::Middle,
+                    Button::Right => clycody_term::MouseButton::Right,
+                };
+                let drags = self.tool_click(pane, m.col, m.row, b) && button == Button::Left;
+                self.drag = drags.then_some(Drag::TermSelect(pane));
+                return;
+            }
         }
         match (hit.target, button) {
             (HitTarget::Backdrop, _) => self.close_palette(),
@@ -1797,7 +1883,7 @@ impl App {
                     self.layout_cfg.min_pane_height,
                 );
             }
-            Some(Drag::TermSelect) => self.terminal_drag(m.col, m.row, false),
+            Some(Drag::TermSelect(pane)) => self.terminal_drag(pane, m.col, m.row, false),
             Some(Drag::Bar(bar)) => {
                 self.drag = Some(Drag::Bar(self.drag_bar(bar, m.col, m.row)));
             }
@@ -1848,10 +1934,8 @@ impl App {
                     h.scroll_by(n);
                 }
             }
-            HitTarget::DockBody(DockSide::Bottom) | HitTarget::DockTab(..)
-                if matches!(self.panel.active, Panel::Terminal | Panel::Agents) =>
-            {
-                self.terminal_wheel(col, row, delta < 0);
+            HitTarget::EditorBody { pane } if self.session_in(pane).is_some() => {
+                self.terminal_wheel(pane, col, row, delta < 0);
             }
             HitTarget::DockBody(DockSide::Bottom) | HitTarget::DockTab(..) => {
                 self.scroll_panel(n);
@@ -1945,28 +2029,16 @@ impl App {
     /// Lays out the frame for `area`: recomputes rectangles and hit targets,
     /// scrolls views to their cursors and positions the palette.
     pub fn prepare(&mut self, area: Rect) {
-        let docs = &self.docs;
-        let frame = frame::compute(&self.ws, area, self.layout_cfg, |t| {
-            let buf = docs.get(&t.content.doc());
-            let name = buf
-                .and_then(|b| b.path())
-                .and_then(|p| p.file_name())
-                .map_or_else(|| "untitled".into(), |n| n.to_string_lossy().into_owned());
-            match t.content {
-                TabContent::Document(_) => TabInfo {
-                    title: match theme::file_icon(&name) {
-                        Some(icon) => icon.text + &name,
-                        None => name,
-                    },
-                    dirty: buf.is_some_and(DocumentBuffer::is_dirty),
-                },
-                TabContent::Preview(_) => TabInfo {
-                    title: format!("◉ {name}"),
-                    dirty: false,
-                },
-            }
+        self.frame = frame::compute(&self.ws, area, self.layout_cfg, |t| {
+            self.tab_info(t.content)
         });
-        self.frame = frame;
+        if self
+            .ws
+            .active_tab()
+            .is_some_and(|t| t.content.doc().is_some())
+        {
+            self.doc_pane = Some(self.ws.focused());
+        }
         self.prepare_find();
         self.reserve_bars();
         for pl in self.frame.panes.clone() {

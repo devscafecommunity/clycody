@@ -48,7 +48,7 @@ Also planned for Phase 2:
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
 - [x] New file / folder, rename or move, move to trash, from the explorer and the palette (`clycody-tui/src/files.rs`)
 - [x] Find / replace in file (`Ctrl+F` / `Ctrl+H`, regex, case, whole word) and workspace search in the bottom panel (`clycody-tui/src/find.rs`, `search.rs`)
-- [x] Integrated terminal tab in the bottom dock (PTY), several sessions, status-bar quick buttons (`clycody-term`, `clycody-tui/src/sessions.rs`)
+- [x] Integrated terminals (PTY), each a tab like any other, status-bar quick buttons (`clycody-term`, `clycody-tui/src/sessions.rs`)
 - [ ] Multiple cursors (`Ctrl+D`, `Alt+Click`)
 - [ ] Git gutter (added/modified/deleted lines) and branch in the status bar
 
@@ -59,7 +59,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 - [ ] Workspace trust store (needed before project configs can enable agent drivers, set LSP commands or override keys)
 - [x] Agent-neutral interface: profiles, commands and events (`clycody-agent/src/driver.rs`)
 - [ ] ACP driver (opencode, Gemini, Copilot, and Claude Code / Codex through adapters)
-- [x] Agents panel: launcher for agent CLIs, each run in its own terminal (the terminal transport, without hunk review yet)
+- [x] Agents tab: launcher for agent CLIs, each run in its own terminal tab (the terminal transport, without hunk review yet)
 - [ ] Agent profiles in the config
 - [ ] Context manifest + redaction (deny globs, byte budgets)
 - [ ] Hunk review UI (Ready / Shifted / Conflicted), single undo group per pass (`EditSource::AgentJob` already exists in `clycody-core`)

@@ -123,7 +123,7 @@ impl App {
             .find(|(_, t)| t.id == tab)
             .and_then(|(_, t)| match t.content {
                 TabContent::Preview(d) => Some(d),
-                TabContent::Document(_) => None,
+                _ => None,
             })
     }
 
@@ -132,7 +132,7 @@ impl App {
         let tab = self.ws.active_tab()?;
         match tab.content {
             TabContent::Preview(d) => Some((self.ws.focused(), tab.id, d)),
-            TabContent::Document(_) => None,
+            _ => None,
         }
     }
 

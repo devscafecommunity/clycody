@@ -3,7 +3,7 @@
 use clycody_core::{CharRange, DocId, DocumentBuffer};
 use clycody_layout::palette::Mode;
 use clycody_layout::tree::Axis;
-use clycody_layout::{DockSide, PaneId, PaneLayout, Rect, TabId, TabSlot};
+use clycody_layout::{DockSide, PaneId, PaneLayout, Rect, TabContent, TabId, TabSlot};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::style::Style;
@@ -490,9 +490,11 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         draw_welcome(buf, body);
         return;
     };
-    if app.preview_doc(tab.id).is_some() {
-        draw_preview(buf, app, tab.id, body);
-        return;
+    match tab.content {
+        TabContent::Document(_) => {}
+        TabContent::Preview(_) => return draw_preview(buf, app, tab.id, body),
+        TabContent::Session(_) => return draw_session(buf, app, pl),
+        TabContent::Agents => return draw_launcher(buf, app, pl),
     }
     let Some(doc) = app.doc_of(tab.id) else {
         return;
@@ -626,11 +628,8 @@ fn draw_tab_drag(buf: &mut Buffer, app: &App, d: &crate::arrange::TabDrag) {
         .tabs()
         .find(|(_, t)| t.id == d.tab)
         .map(|(_, t)| {
-            let name = app.title(t.content.doc());
-            match t.content {
-                clycody_layout::TabContent::Preview(_) => format!(" ◉ {name} "),
-                clycody_layout::TabContent::Document(_) => format!(" {name} "),
-            }
+            let title = app.tab_info(t.content).title;
+            format!(" {title} ")
         })
         .unwrap_or_default();
     let (x, y) = d.at;
@@ -914,9 +913,6 @@ fn draw_panel(buf: &mut Buffer, app: &App, dock: Rect) {
         };
         put(buf, rect.x, rect.y, rect.right(), label, style);
     }
-    if matches!(app.panel.active, Panel::Terminal | Panel::Agents) {
-        return draw_terminal_panel(buf, app);
-    }
     let (selected, len) = app.panel_position();
     if len == 0 && dock.h > 1 {
         let msg = match &app.lsp_status {
@@ -947,7 +943,6 @@ fn draw_panel(buf: &mut Buffer, app: &App, dock: Rect) {
         match app.panel.active {
             Panel::Problems => draw_problem(buf, app, line, base, &problems[row]),
             Panel::Places => draw_place(buf, app, line, base, &app.places.rows[row]),
-            Panel::Terminal | Panel::Agents => {}
         }
     }
 }
@@ -962,40 +957,12 @@ fn term_color(c: clycody_term::Color) -> Option<ratatui::style::Color> {
     }
 }
 
-/// Header chips, and the shown session's screen (or the agent launcher).
-fn draw_terminal_panel(buf: &mut Buffer, app: &App) {
-    use crate::sessions::Chip;
+/// The screen of a terminal or agent.
+fn draw_session(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     use ratatui::style::Modifier;
-    let shown = app.shown_session().map(|s| s.id);
-    for (chip, rect) in &app.terms.chips {
-        let label = match chip {
-            Chip::Session(id) => app
-                .terms
-                .sessions
-                .iter()
-                .find(|s| s.id == *id)
-                .map(|s| {
-                    let mark = if s.exited.is_some() { "◌ " } else { "" };
-                    format!(" {mark}{} ", s.label)
-                })
-                .unwrap_or_default(),
-            Chip::Close(_) => "× ".into(),
-            Chip::New if app.panel.active == Panel::Terminal => " + ".into(),
-            Chip::New => " + agent ".into(),
-        };
-        let style = match chip {
-            Chip::Session(id) if Some(*id) == shown => theme::tab_active_focused(),
-            Chip::New if shown.is_none() => theme::tab_active_focused(),
-            _ => theme::dim(),
-        };
-        put(buf, rect.x, rect.y, rect.right(), &label, style);
-    }
-    let area = app.terms.area;
-    if area.is_empty() {
+    let area = pl.body;
+    let Some(s) = app.session_in(pl.pane).filter(|_| !area.is_empty()) else {
         return;
-    }
-    let Some(s) = app.shown_session() else {
-        return draw_launcher(buf, app, area);
     };
     let sel = s.sel.map(|(a, b)| if a <= b { (a, b) } else { (b, a) });
     let selected = |r: u16, c: u16| sel.is_some_and(|(a, b)| (r, c) >= a && (r, c) <= b && a != b);
@@ -1047,25 +1014,28 @@ fn draw_terminal_panel(buf: &mut Buffer, app: &App) {
     }
 }
 
-/// Agents that can be started in the Agents panel.
-fn draw_launcher(buf: &mut Buffer, app: &App, area: Rect) {
+/// Agents that can be started.
+fn draw_launcher(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
+    let area = pl.body;
     put(
         buf,
         area.x + 1,
         area.y,
         area.right(),
-        "Start an agent in this panel (it runs in its own terminal, in the workspace folder):",
+        "Start an agent in this tab (it runs in the workspace folder):",
         theme::dim(),
     );
-    let entries = crate::sessions::agent_entries();
-    let focused = app.focus == Focus::Panel;
-    for (i, (rect, e)) in app.terms.launcher_rows.iter().zip(&entries).enumerate() {
+    let focused = pl.focused && app.focus == Focus::Editor;
+    for (i, e) in crate::sessions::agent_entries().iter().enumerate() {
+        let Some(rect) = crate::sessions::launcher_row(area, i) else {
+            break;
+        };
         let base = if i == app.terms.launcher {
             theme::list_selected(focused)
         } else {
             theme::text()
         };
-        fill(buf, *rect, " ", base);
+        fill(buf, rect, " ", base);
         let x = put(buf, rect.x + 2, rect.y, rect.right(), e.title, base);
         let detail = if e.installed {
             format!("  {}", e.command)
@@ -1423,7 +1393,7 @@ pub fn cursor_position(app: &App) -> Option<(u16, u16)> {
     if app.terminal_has_keys() {
         let s = app.shown_session()?;
         let (r, c) = s.emu.cursor()?;
-        let a = app.terms.area;
+        let a = app.frame.pane(app.ws.focused())?.body;
         return (s.exited.is_none() && r < a.h && c < a.w).then_some((a.x + c, a.y + r));
     }
     if app.focus != Focus::Editor {
