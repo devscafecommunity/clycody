@@ -16,6 +16,7 @@ use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 
 use crate::app::{App, IndexRequest};
+use crate::db_ui::{DbEvent, Pool};
 use crate::docker_ui::{self, DockerEvent, DockerRequest};
 use crate::format::{self, FormatError, FormatJob};
 use crate::input::{InputEvent, MouseKind, translate};
@@ -35,6 +36,8 @@ pub enum AppEvent {
     Lsp(LspEvent),
     /// Workspace search results.
     Search(SearchBatch),
+    /// A database answered.
+    Db(DbEvent),
     /// Docker answered.
     Docker(DockerEvent),
     /// A formatter finished.
@@ -184,6 +187,7 @@ fn apply(app: &mut App, ev: AppEvent, pending_drag: &mut Option<InputEvent>) {
         }
         AppEvent::ConfigReloaded(loaded) => app.reload_config(*loaded),
         AppEvent::Git(ev) => app.git_event(ev),
+        AppEvent::Db(ev) => app.db_event(ev),
         AppEvent::Docker(ev) => app.docker_event(ev),
         AppEvent::Term(ev) => app.term_event(ev),
         AppEvent::InputClosed => app.should_quit = true,
@@ -244,6 +248,7 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
             let _ = tx.send(AppEvent::Term(ev));
         })
     };
+    let mut databases = Pool::default();
     let latest_search = Arc::new(AtomicU64::new(0));
     let git = spawn_git(tx.clone(), app.root.clone());
 
@@ -268,6 +273,10 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
         }
         if let Some(req) = app.index_out.take() {
             spawn_indexer(tx.clone(), app.root.clone(), req);
+        }
+        for req in app.db_out.drain(..) {
+            let tx = tx.clone();
+            databases.send(req, move |ev| drop(tx.send(AppEvent::Db(ev))));
         }
         for req in app.docker_out.drain(..) {
             spawn_docker(tx.clone(), req);

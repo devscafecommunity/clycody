@@ -20,6 +20,7 @@ clycody-term.workspace = true
 clycody-git.workspace = true
 clycody-ssh.workspace = true
 clycody-docker.workspace = true
+clycody-db.workspace = true
 clycody-theme.workspace = true
 serde_json.workspace = true
 clycody-agent.workspace = true

@@ -9,6 +9,7 @@ members = [
     "crates/clycody-agent",
     "crates/clycody-term",
     "crates/clycody-git",
+    "crates/clycody-db",
     "crates/clycody-docker",
     "crates/clycody-ssh",
     "crates/clycody-theme",
@@ -34,6 +35,7 @@ clycody-config = { path = "crates/clycody-config" }
 clycody-agent = { path = "crates/clycody-agent" }
 clycody-term = { path = "crates/clycody-term" }
 clycody-git = { path = "crates/clycody-git" }
+clycody-db = { path = "crates/clycody-db" }
 clycody-docker = { path = "crates/clycody-docker" }
 clycody-ssh = { path = "crates/clycody-ssh" }
 clycody-theme = { path = "crates/clycody-theme" }
@@ -60,6 +62,10 @@ streaming-iterator = "0.1"
 portable-pty = "0.9"
 vt100 = "0.18"
 pulldown-cmark = { version = "0.13", default-features = false }
+# Without TLS: only databases of this machine are reached directly.
+mysql = { version = "28", default-features = false, features = ["minimal-rust"] }
+postgres = "0.19"
+rusqlite = { version = "0.40", features = ["bundled"] }
 tree-sitter-rust = "0.24"
 tree-sitter-python = "0.25"
 tree-sitter-javascript = "0.25"

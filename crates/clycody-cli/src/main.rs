@@ -165,6 +165,8 @@ fn main() -> ExitCode {
     app.configure(watcher.sources().load());
     app.set_config_sources(watcher.sources().clone());
     app.set_ssh_files(ssh_files());
+    let config = user_config_path(|name| std::env::var_os(name));
+    app.set_databases_file(config.map(|p| p.with_file_name("databases")));
     match (file, args.read) {
         (Some(f), read) => {
             if let Err(e) = app.open_path(&f) {

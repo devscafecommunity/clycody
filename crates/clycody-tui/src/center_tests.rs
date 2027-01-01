@@ -213,8 +213,9 @@ fn arrows_reach_the_quick_actions() {
         ("down", 2),
         ("down", 3),
         ("down", 4),
+        ("down", 5),
         ("down", 0),
-        ("up", 4),
+        ("up", 5),
     ] {
         key(&mut a, k);
         assert_eq!(quick(&a), Some(want));
