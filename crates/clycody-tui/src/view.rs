@@ -6,7 +6,7 @@ use clycody_layout::tree::Axis;
 use clycody_layout::{DockSide, PaneId, PaneLayout, Rect, TabContent, TabId, TabSlot};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::widgets::{Block, Widget};
 use unicode_width::UnicodeWidthStr;
 
@@ -1481,6 +1481,7 @@ fn draw_palette(buf: &mut Buffer, p: &PaletteState) {
         Mode::Files => " Go to File ",
         Mode::Commands => " Commands ",
         Mode::GotoLine => " Go to Line ",
+        Mode::Everything => " Command Center ",
     };
     fill(buf, rect, " ", theme::overlay());
     Block::bordered()
@@ -1498,12 +1499,37 @@ fn draw_palette(buf: &mut Buffer, p: &PaletteState) {
         &p.palette.query,
         theme::overlay(),
     );
+    if p.palette.mode() == Mode::Everything {
+        let dim = theme::dim().bg(theme::overlay_bg());
+        if p.palette.query.is_empty() {
+            let text = "Search commands, tabs, settings, themes and files";
+            put(buf, inner_x + 1, rect.y + 1, max_x, text, dim);
+        }
+        let keys = " ↑↓ choose  Tab section  Enter run  Esc close ";
+        let x = max_x.saturating_sub(keys.width() as u16 + 1).max(inner_x);
+        put(buf, x, rect.bottom() - 1, max_x, keys, dim);
+    }
     for row in 0..p.visible {
         let idx = p.palette.scroll + row;
         let Some(item) = p.items.get(idx) else { break };
         let y = rect.y + 2 + row as u16;
         if y >= rect.bottom() - 1 {
             break;
+        }
+        if item.action == PaletteAction::Heading {
+            let accent = theme::border_active().bg(theme::overlay_bg());
+            let rule = Rect::new(inner_x + 1, y, (max_x - inner_x).saturating_sub(2), 1);
+            fill(buf, rule, "─", theme::border().bg(theme::overlay_bg()));
+            let title = format!("{} ", item.label);
+            put(
+                buf,
+                inner_x + 1,
+                y,
+                max_x,
+                &title,
+                accent.add_modifier(Modifier::BOLD),
+            );
+            continue;
         }
         let selected = idx == p.palette.selected;
         let base = if selected {
@@ -1520,7 +1546,19 @@ fn draw_palette(buf: &mut Buffer, p: &PaletteState) {
             }
             _ => None,
         };
-        let mut x = put_icon(buf, (inner_x + 1, y), label_max, icon, base, selected);
+        let indent = if p.palette.mode() == Mode::Everything {
+            2
+        } else {
+            0
+        };
+        let mut x = put_icon(
+            buf,
+            (inner_x + 1 + indent, y),
+            label_max,
+            icon,
+            base,
+            selected,
+        );
         for (i, ch) in item.label.chars().enumerate() {
             let style = if item.positions.contains(&i) {
                 theme::matched().bg(base.bg.unwrap_or_default())

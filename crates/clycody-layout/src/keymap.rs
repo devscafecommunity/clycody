@@ -245,6 +245,7 @@ macro_rules! actions {
 actions! {
     PaletteFiles => "palette.open_files", "Go to File…";
     PaletteCommands => "palette.open_commands", "Show All Commands";
+    CommandCenter => "palette.everything", "Command Center";
     PaletteGotoLine => "palette.goto_line", "Go to Line…";
     FileSave => "file.save", "File: Save";
     FileSaveAll => "file.save_all", "File: Save All";

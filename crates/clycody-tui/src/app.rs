@@ -60,6 +60,14 @@ pub enum PaletteAction {
     Run(Action),
     /// Jump to 0-based `(line, col)`.
     GotoLine(usize, usize),
+    /// Show an open tab.
+    GoToTab(PaneId, TabId),
+    /// Change the setting with this key, or open it in the settings.
+    Setting(String),
+    /// Use the theme with this id.
+    Theme(String),
+    /// Title of a section (never selected).
+    Heading,
     /// Informational row.
     None,
 }
@@ -873,6 +881,7 @@ impl App {
             Action::PaletteFiles => self.open_palette(""),
             Action::PaletteCommands => self.open_palette(">"),
             Action::PaletteGotoLine => self.open_palette(":"),
+            Action::CommandCenter => self.open_palette_with(Palette::everything()),
             Action::FileSave => match editor {
                 Some((_, _, doc)) => {
                     self.save(doc);
@@ -1041,9 +1050,7 @@ impl App {
             Action::LspHover => self.ask(RequestKind::Hover),
             Action::LspComplete => self.complete(true, None),
             Action::FoldToggle => self.toggle_fold(),
-            Action::MagicKey => {
-                self.start_magic(MagicMode::Move);
-            }
+            Action::MagicKey => self.start_magic(MagicMode::Move),
             Action::TabSwap => self.start_swap(),
             Action::GroupResize => self.start_resize(),
             Action::ZoomToggle => self.toggle_zoom(),
@@ -1414,9 +1421,13 @@ impl App {
     // ----- palette -------------------------------------------------------
 
     fn open_palette(&mut self, prefix: &str) {
+        self.open_palette_with(Palette::with_prefix(prefix));
+    }
+
+    fn open_palette_with(&mut self, palette: Palette) {
         let return_focus = self.palette.as_ref().map_or(self.focus, |p| p.return_focus);
         self.palette = Some(PaletteState {
-            palette: Palette::with_prefix(prefix),
+            palette,
             items: Vec::new(),
             return_focus,
             rect: Rect::default(),
@@ -1425,7 +1436,7 @@ impl App {
         self.refresh_palette();
     }
 
-    fn close_palette(&mut self) {
+    pub(crate) fn close_palette(&mut self) {
         if let Some(p) = self.palette.take() {
             self.focus = p.return_focus;
         }
@@ -1451,24 +1462,13 @@ impl App {
                 let titles: Vec<&str> = Action::ALL.iter().map(|a| a.title()).collect();
                 palette::rank(&needle, &titles, 200)
                     .into_iter()
-                    .map(|r| {
-                        let a = Action::ALL[r.index];
-                        let detail = self
-                            .keymap
-                            .chords_for(a)
-                            .iter()
-                            .map(ToString::to_string)
-                            .collect::<Vec<_>>()
-                            .join("  ");
-                        PaletteItem {
-                            label: a.title().into(),
-                            detail,
-                            positions: r.positions,
-                            action: PaletteAction::Run(a),
-                        }
+                    .map(|r| PaletteItem {
+                        positions: r.positions,
+                        ..self.command_item(Action::ALL[r.index])
                     })
                     .collect()
             }
+            Mode::Everything => self.center_items(&needle),
             Mode::GotoLine => match state.palette.goto_target() {
                 Some((l, c)) => vec![PaletteItem {
                     label: format!("Go to line {}, column {}", l + 1, c + 1),
@@ -1486,6 +1486,8 @@ impl App {
                 .selected
                 .min(state.items.len().saturating_sub(1));
         }
+        // Off a section title.
+        self.palette_move(0);
     }
 
     fn execute_palette(&mut self, index: usize) {
@@ -1498,7 +1500,10 @@ impl App {
             return;
         };
         match item.action {
-            PaletteAction::None => {}
+            PaletteAction::None | PaletteAction::Heading => {}
+            a @ (PaletteAction::GoToTab(..)
+            | PaletteAction::Setting(_)
+            | PaletteAction::Theme(_)) => self.run_center(a),
             PaletteAction::OpenFile(rel) => {
                 self.close_palette();
                 let path = self.root.join(&rel);
@@ -1522,11 +1527,11 @@ impl App {
     }
 
     fn palette_key(&mut self, key: KeyInput) -> bool {
+        let center = self.in_center();
         let Some(state) = self.palette.as_mut() else {
             return false;
         };
         let visible = state.visible;
-        let len = state.items.len();
         let m = key.chord.mods;
         match key.chord.key {
             Key::Esc => self.close_palette(),
@@ -1534,12 +1539,13 @@ impl App {
                 let i = state.palette.selected;
                 self.execute_palette(i);
             }
-            Key::Up => state.palette.move_selection(-1, len, visible),
-            Key::Down => state.palette.move_selection(1, len, visible),
-            Key::PageUp => state
-                .palette
-                .move_selection(-(visible as isize), len, visible),
-            Key::PageDown => state.palette.move_selection(visible as isize, len, visible),
+            Key::Up => self.palette_move(-1),
+            Key::Down => self.palette_move(1),
+            Key::PageUp => self.palette_move(-(visible as isize)),
+            Key::PageDown => self.palette_move(visible as isize),
+            Key::Tab | Key::BackTab if center => {
+                self.palette_section(key.chord.key == Key::Tab && !m.shift);
+            }
             Key::Backspace if !m.ctrl && !m.alt => {
                 if !state.palette.backspace() {
                     self.close_palette();
@@ -1989,9 +1995,8 @@ impl App {
         let n = self.cfg.scroll_lines as isize * delta;
         match hit.target {
             HitTarget::OverlayRow(_) | HitTarget::Overlay => {
-                if let Some(p) = self.palette.as_mut() {
-                    let len = p.items.len();
-                    p.palette.move_selection(delta, len, p.visible);
+                if self.palette.is_some() {
+                    self.palette_move(delta);
                 } else if self.completion.is_some() {
                     self.scroll_completion(delta);
                 } else if let Some(h) = self.hover.as_mut() {
@@ -2167,16 +2172,21 @@ impl App {
         if let Some(p) = self.prompt.as_mut() {
             p.place(area);
         }
+        let center = self.in_center();
         if let Some(p) = self.palette.as_mut() {
             let w = area.w.saturating_sub(4).clamp(20.min(area.w), 90);
             let max_rows = (area.h.saturating_sub(5) as usize).min(PALETTE_ROWS);
-            let visible = p.items.len().clamp(1, max_rows.max(1));
-            let rect = Rect::new(
+            let mut visible = p.items.len().clamp(1, max_rows.max(1));
+            let mut rect = Rect::new(
                 area.x + (area.w - w) / 2,
                 area.y + 1.min(area.h),
                 w,
                 (visible as u16 + 3).min(area.h),
             );
+            if center {
+                rect = Self::center_rect(area);
+                visible = rect.h.saturating_sub(3).max(1) as usize;
+            }
             p.rect = rect;
             p.visible = visible;
             p.palette.ensure_visible(visible);

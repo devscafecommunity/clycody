@@ -20,6 +20,7 @@ pub(crate) const COMMANDS: &[(char, Action, &str)] = &[
     ('s', Action::TabSwap, "swap"),
     ('r', Action::GroupResize, "size"),
     ('j', Action::DockToggleBottom, "panel"),
+    ('k', Action::CommandCenter, "all"),
 ];
 
 /// What the arrows do.
@@ -31,6 +32,8 @@ pub enum MagicMode {
     Swap(TabId),
     /// Push the borders of the group.
     Resize,
+    /// Nothing: no tab is open, only [`COMMANDS`] work.
+    Idle,
 }
 
 /// Split ratios and dock sizes, to go back to.
@@ -85,12 +88,14 @@ fn arrow(key: Key) -> Option<Direction> {
 }
 
 impl App {
-    /// Starts a mode on the active tab. Returns whether there is one.
-    pub(crate) fn start_magic(&mut self, mode: MagicMode) -> bool {
+    /// Starts a mode on the active tab.
+    pub(crate) fn start_magic(&mut self, mode: MagicMode) {
         let pane = self.ws.focused_pane();
-        let Some(tab) = pane.active_tab().map(|t| t.id) else {
-            self.info("No tab open");
-            return false;
+        let active = pane.active_tab().map(|t| t.id);
+        // Ids of real tabs start at 1.
+        let (tab, mode) = match active {
+            Some(tab) => (tab, mode),
+            None => (TabId(0), MagicMode::Idle),
         };
         self.magic = Some(Magic {
             from: pane.id,
@@ -102,7 +107,6 @@ impl App {
         self.hover = None;
         self.completion = None;
         self.status = None;
-        true
     }
 
     /// Starts choosing a tab to change places with the active one.
@@ -140,13 +144,12 @@ impl App {
         if self.ws.panes().count() == 1 && !self.ws.left.open && !self.ws.bottom.open {
             return self.info("No border to move: there is only one group");
         }
-        if self.start_magic(MagicMode::Resize) {
-            self.resize_undo = Some(Sizes {
-                tree: self.ws.tree.clone(),
-                left: self.ws.left.size,
-                bottom: self.ws.bottom.size,
-            });
-        }
+        self.start_magic(MagicMode::Resize);
+        self.resize_undo = Some(Sizes {
+            tree: self.ws.tree.clone(),
+            left: self.ws.left.size,
+            bottom: self.ws.bottom.size,
+        });
     }
 
     /// Gives the active tab the whole screen, or puts everything back.
@@ -200,6 +203,7 @@ impl App {
                 ..m
             },
             MagicMode::Resize => return self.resize_dir(dir),
+            MagicMode::Idle => return,
         };
         self.magic = Some(next);
     }
@@ -218,7 +222,7 @@ impl App {
                     ..m
                 }
             }
-            MagicMode::Resize => return,
+            MagicMode::Resize | MagicMode::Idle => return,
         };
         self.magic = Some(next);
     }
@@ -236,7 +240,7 @@ impl App {
                 self.focus = crate::app::Focus::Editor;
             }
             MagicMode::Swap(_) => self.info("One of the groups already shows that file"),
-            MagicMode::Resize => {}
+            MagicMode::Resize | MagicMode::Idle => {}
         }
     }
 
@@ -297,6 +301,9 @@ impl App {
     /// Drops the mode if its tab or target is gone (a program that ended).
     pub(crate) fn prepare_magic(&mut self) {
         let valid = |m: &Magic| {
+            if m.mode == MagicMode::Idle {
+                return self.ws.active_tab().is_none();
+            }
             let tab = |p: &clycody_layout::Pane| p.tabs.iter().any(|t| t.id == m.tab);
             let other = match m.mode {
                 MagicMode::Swap(with) => self.ws.tabs().any(|(_, t)| t.id == with),
@@ -381,6 +388,7 @@ impl App {
         let m = self.magic?;
         let pane = match m.mode {
             MagicMode::Swap(with) => self.ws.tabs().find(|(_, t)| t.id == with)?.0,
+            MagicMode::Idle => return None,
             _ => m.pane,
         };
         let pl = self.frame.pane(pane)?;
@@ -426,17 +434,19 @@ impl App {
             MagicMode::Move => own,
             MagicMode::Swap(with) => format!("{own} ↔ {}", name(with)?),
             MagicMode::Resize => format!("{own}  {}×{}", zone.w, zone.h),
+            MagicMode::Idle => return None,
         })
     }
 
     /// Status bar while a mode is on: its name, and the keys that fit `width`.
     pub(crate) fn magic_hint(&self, width: usize) -> Option<(&'static str, String)> {
         let (label, keys) = match self.magic?.mode {
-            MagicMode::Move => (" Tab ", "←↑↓→ move  Tab order  Enter ok  Esc cancel"),
+            MagicMode::Move => (" Tab ", "←↑↓→ move  Tab order  Enter ok  Esc"),
             MagicMode::Swap(_) => (" Swap ", "←↑↓→ choose  Tab next  Enter swap  Esc cancel"),
+            MagicMode::Idle => (" Magic ", "Esc cancel"),
             MagicMode::Resize => (" Size ", "←↑↓→ move border  = equal  Enter keep  Esc undo"),
         };
-        if self.magic?.mode != MagicMode::Move {
+        if !matches!(self.magic?.mode, MagicMode::Move | MagicMode::Idle) {
             return Some((label, keys.into()));
         }
         let names = COMMANDS
