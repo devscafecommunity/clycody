@@ -87,6 +87,7 @@ fn check(root: &Path, id: &str, path: &Path, text: &str, want: &str) -> Result<S
                 last = text;
             }
             Ok(LspEvent::Response { result, .. }) => break result.map(|r| format!("{r:?}")),
+            Ok(LspEvent::Unavailable { command, .. }) => break Ok(format!("- needs {command}")),
             Ok(LspEvent::Exited { error, .. }) => break Err(format!("exited: {error:?}")),
             Ok(_) => {}
             Err(_) => break Err(last),

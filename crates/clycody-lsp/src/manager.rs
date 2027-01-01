@@ -199,6 +199,8 @@ impl LspManager {
                 return Slot::Unavailable;
             }
         };
+        let (preferred, expected) = (cfg.command, cfg.expected);
+        let stand_in = command != preferred;
         let (tx, rx) = mpsc::channel(256);
         let emit = self.emit.clone();
         let mut target = Target {
@@ -223,6 +225,15 @@ impl LspManager {
                         }
                     }
                 }
+            }
+            // Only a stand-in was installed and it did not work (an old `tsc`,
+            // say): what the user needs is the preferred one.
+            if let Some(error) = error.take_if(|_| stand_in && expected) {
+                return emit(LspEvent::Unavailable {
+                    language_id: target.id,
+                    command: preferred,
+                    error,
+                });
             }
             emit(LspEvent::Exited {
                 language_id: target.id,
@@ -313,6 +324,33 @@ mod tests {
         assert!(
             matches!(&ev[..], [LspEvent::Unavailable { language_id, command, .. }]
                 if language_id == "go" && command == "clycody-no-such-server"),
+            "{ev:?}"
+        );
+        m.shutdown(Duration::from_millis(200));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stand_in_that_fails_points_to_the_preferred_server() {
+        let (events, emit) = collector();
+        let mut m = LspManager::with_resolver("/", emit, |_| {
+            let mut c = one("clycody-no-such-server", &[]);
+            c.fallbacks.push(ServerCommand {
+                command: "false".into(),
+                args: Vec::new(),
+            });
+            Some(c)
+        })
+        .unwrap();
+        m.send("typescript", LspCommand::DidClose { path: "/x".into() });
+        let t = std::time::Instant::now();
+        while events.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ev = events.lock().unwrap().clone();
+        assert!(
+            matches!(&ev[..], [LspEvent::Unavailable { command, .. }]
+                if command == "clycody-no-such-server"),
             "{ev:?}"
         );
         m.shutdown(Duration::from_millis(200));
