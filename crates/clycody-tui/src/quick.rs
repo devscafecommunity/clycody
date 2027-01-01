@@ -31,6 +31,7 @@ pub const QUICK: &[Quick] = &[
     quick("terminal", "New terminal", Action::TerminalNew),
     quick("agents", "Agents", Action::AgentsFocus),
     quick("tunnels", "Servers and tunnels", Action::TunnelsToggle),
+    quick("databases", "Databases", Action::DatabasesToggle),
     quick("docker", "Docker", Action::DockerToggle),
 ];
 

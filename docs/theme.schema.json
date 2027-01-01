@@ -388,7 +388,7 @@
         },
         "actions": {
           "type": "object",
-          "description": "Quick action of the command center → icon: search, terminal, agents, tunnels, docker",
+          "description": "Quick action of the command center → icon: search, terminal, agents, tunnels, databases, docker",
           "additionalProperties": {
             "$ref": "#/$defs/icon"
           }

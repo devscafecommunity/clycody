@@ -215,6 +215,13 @@ impl App {
             Purpose::Rename(old) => self.rename_path(old, typed),
             Purpose::Delete(path) => self.delete_path(path),
             Purpose::Commit => self.commit(typed),
+            Purpose::AddDatabase => self.add_database(typed),
+            Purpose::DbPassword(target) => self.db_password(target, typed),
+            Purpose::DbQuery(target, true) => self.db_query_sure(target),
+            Purpose::DbQuery(target, false) => self.db_query(target, typed, false),
+            Purpose::DbCell(target, what) => self.db_set(target, what, Some(typed)),
+            Purpose::DbNull(target, what) => self.db_set(target, what, None),
+            Purpose::DbDelete(target, what) => self.db_delete(target, what),
             Purpose::DockerRemove(verb, ids) => {
                 self.docker_act(*verb, ids.clone());
                 Ok(())

@@ -200,6 +200,7 @@ const KEPT: &[Action] = &[
     Action::GitToggle,
     Action::TunnelsToggle,
     Action::DockerToggle,
+    Action::DatabasesToggle,
     Action::TerminalCopy,
     Action::TerminalPaste,
     Action::PaletteCommands,
@@ -334,6 +335,7 @@ impl App {
             TabContent::Search => "⌕ Search".into(),
             TabContent::Tunnels => "⇄ Tunnels".into(),
             TabContent::Docker => "▣ Docker".into(),
+            TabContent::Databases => "≡ Databases".into(),
             TabContent::Session(n) => {
                 let s = self.session(TermId(n))?;
                 let icon = match (&s.exited, &s.kind) {
@@ -750,6 +752,7 @@ impl App {
             Some(TabContent::Search) => Some(App::search_click),
             Some(TabContent::Tunnels) => Some(App::tunnels_click),
             Some(TabContent::Docker) => Some(App::docker_click),
+            Some(TabContent::Databases) => Some(App::db_click),
             _ => None,
         };
         if let Some(click) = click {

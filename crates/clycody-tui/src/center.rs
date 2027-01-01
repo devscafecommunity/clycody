@@ -31,7 +31,14 @@ pub(crate) const COMMAND_SECTIONS: &[(&str, &[&str])] = &[
     ("Edit", &["edit", "fold"]),
     (
         "Terminal and tools",
-        &["terminal", "agents", "tunnels", "docker", "git"],
+        &[
+            "terminal",
+            "agents",
+            "tunnels",
+            "databases",
+            "docker",
+            "git",
+        ],
     ),
     (
         "Preferences and preview",

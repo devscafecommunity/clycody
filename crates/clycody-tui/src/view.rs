@@ -509,6 +509,7 @@ fn draw_editor(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
         TabContent::Search => return draw_search(buf, app, pl),
         TabContent::Tunnels => return draw_tunnels(buf, app, pl),
         TabContent::Docker => return draw_docker(buf, app, pl),
+        TabContent::Databases => return draw_databases(buf, app, pl),
     }
     let Some(doc) = app.doc_of(tab.id) else {
         return;
@@ -1457,6 +1458,172 @@ fn draw_docker(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     );
 }
 
+fn draw_databases(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
+    use crate::db_ui::{BUTTONS, Link, Row, Source};
+    let (d, l) = (&app.db, app.db.layout(pl.body));
+    let buttons = list::buttons(l.top, &BUTTONS);
+    let max = buttons.first().map_or(l.top.right(), |b| b.1.x);
+    put(
+        buf,
+        l.top.x + 1,
+        l.top.y,
+        max,
+        "≡ Databases",
+        theme::header(),
+    );
+    for (_, r, label) in buttons {
+        put(buf, r.x, r.y, r.right(), label, theme::tab_active());
+    }
+    fill(buf, l.line, "│", theme::border());
+    let keys = app.tab_has_keys(TabContent::Databases) && app.palette.is_none();
+    let (x, right) = (l.list.x + 1, l.list.right());
+    for (y, i) in (l.list.y..l.list.bottom()).zip(d.pos.scroll..d.rows.len()) {
+        let selected = i == d.pos.selected && !matches!(d.rows[i], Row::Schema(..));
+        let base = match selected {
+            true => theme::list_selected(keys && !d.in_rows),
+            false => theme::text(),
+        };
+        fill(buf, Rect::new(l.list.x, y, l.list.w, 1), " ", base);
+        let on = |style: Style| style.patch(bg_of(base));
+        let table = |c: usize, t: usize| match &d.all[c].link {
+            Link::Up(tables) => tables.get(t),
+            _ => None,
+        };
+        match d.rows[i] {
+            Row::Database(c) => {
+                let c = &d.all[c];
+                let (mark, style, state) = match &c.link {
+                    Link::Off => ("○", theme::dim(), ""),
+                    Link::Connecting => ("◌", theme::matched(), "connecting…"),
+                    Link::Up(_) => ("●", theme::link_up(), ""),
+                    Link::Failed(why) => {
+                        let error = theme::severity(clycody_lsp::Severity::Error);
+                        ("✖", error, why.as_str())
+                    }
+                };
+                put(buf, x, y, right, mark, on(style));
+                let x = put(buf, x + 2, y, right, &c.target.name(), base);
+                put(buf, x + 1, y, right, state, on(style));
+            }
+            Row::Schema(c, t) => {
+                let name = table(c, t).map_or("", |t| t.schema.as_str());
+                put(buf, x + 2, y, right, name, theme::dim());
+            }
+            Row::Table(c, t) => {
+                let Some(t) = table(c, t) else { continue };
+                let style = if t.view { on(theme::dim()) } else { base };
+                put(buf, x + 4, y, right, &t.name, style);
+            }
+        }
+    }
+    if d.all.is_empty() {
+        put(buf, x, l.list.y, right, "A adds a database.", theme::dim());
+    }
+
+    let mut hint = "Enter connect or open · Q query · A add · X remove from the list";
+    if let Some(s) = &d.sheet {
+        let rows = s.rows();
+        let (name, from) = match &s.source {
+            Source::Table(t, from) => (t.name.as_str(), *from),
+            Source::Query(sql) => (sql.as_str(), 0),
+        };
+        let title = l.title;
+        let count = rows
+            .filter(|g| !g.rows.is_empty())
+            .map_or_else(String::new, |g| {
+                let more = if g.more { "+" } else { "" };
+                format!(" rows {}-{}{more} ", from + 1, from + g.rows.len())
+            });
+        let end = title.right().saturating_sub(count.width() as u16);
+        put(buf, title.x + 1, title.y, end, name, theme::header());
+        put(buf, end, title.y, title.right(), &count, theme::dim());
+        match &s.grid {
+            None => drop(put(
+                buf,
+                l.head.x + 1,
+                l.head.y,
+                l.head.right(),
+                "Reading…",
+                theme::dim(),
+            )),
+            Some(Err(e)) => {
+                let error = theme::severity(clycody_lsp::Severity::Error);
+                let (w, mut rest) = (l.head.w.saturating_sub(2).max(1) as usize, e.clone());
+                for y in l.head.y..l.body.bottom() {
+                    let line: String = rest.chars().take(w).collect();
+                    rest = rest.chars().skip(w).collect();
+                    put(buf, l.head.x + 1, y, l.head.right(), &line, error);
+                }
+            }
+            Some(Ok(_)) => draw_sheet(buf, s, l.head, l.body, keys && d.in_rows),
+        }
+        if d.in_rows {
+            hint = "Enter change value · N set to NULL · X delete row · R read again · Q query · Esc list";
+        }
+    }
+    put(
+        buf,
+        l.hint.x + 1,
+        l.hint.y,
+        l.hint.right(),
+        hint,
+        theme::dim(),
+    );
+}
+
+/// Rows of a table or a query.
+fn draw_sheet(buf: &mut Buffer, s: &crate::db_ui::Sheet, head: Rect, body: Rect, focused: bool) {
+    use clycody_db::Cell;
+    let Some(g) = s.rows() else { return };
+    let columns: Vec<_> = s.columns_in(body).collect();
+    let end = |x: u16, w: u16| (x + w).min(body.right());
+    fill(buf, head, " ", theme::tab_inactive());
+    for &(c, x, w) in &columns {
+        let bold = theme::tab_inactive().add_modifier(Modifier::BOLD);
+        let style = if g.key.contains(&c) {
+            bold.add_modifier(Modifier::UNDERLINED)
+        } else {
+            bold
+        };
+        put(buf, x, head.y, end(x, w), &g.columns[c], style);
+    }
+    if g.rows.is_empty() {
+        put(
+            buf,
+            body.x + 1,
+            body.y,
+            body.right(),
+            "No rows",
+            theme::dim(),
+        );
+    }
+    for (y, i) in (body.y..body.bottom()).zip(s.pos.scroll..g.rows.len()) {
+        let current = i == s.pos.selected;
+        let base = match current {
+            true => theme::list_selected(false),
+            false => theme::text(),
+        };
+        fill(buf, Rect::new(body.x, y, body.w, 1), " ", base);
+        for &(c, x, w) in &columns {
+            let Some(cell) = g.rows[i].get(c) else {
+                continue;
+            };
+            let base = match current && c == s.column {
+                true => theme::list_selected(focused),
+                false => base,
+            };
+            if current && c == s.column {
+                fill(buf, Rect::new(x, y, end(x, w) - x, 1), " ", base);
+            }
+            let style = match cell {
+                Cell::Text(_) => base,
+                _ => theme::dim().patch(bg_of(base)),
+            };
+            put(buf, x, y, end(x, w), &crate::db_ui::one_line(cell), style);
+        }
+    }
+}
+
 fn draw_search(buf: &mut Buffer, app: &App, pl: &PaneLayout) {
     let (s, l) = (&app.search, search_ui::layout(pl.body));
     let fields = [
@@ -1777,6 +1944,8 @@ fn draw_prompt(buf: &mut Buffer, p: &Prompt) {
     let (x, max_x) = (rect.x + 2, rect.right() - 2);
     if let Some(input) = &p.input {
         let (text, _) = input.window((max_x - x) as usize);
+        let hidden = p.secret().then(|| "•".repeat(text.width()));
+        let text = hidden.as_deref().unwrap_or(text);
         put(buf, x, rect.y + 1, max_x, text, theme::overlay());
     }
     let fg = if p.failed {

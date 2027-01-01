@@ -3,6 +3,9 @@
 use clycody_layout::{Key, Rect};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use clycody_db::{Table, Target};
+
+use crate::db_ui::RowKey;
 use crate::input::KeyInput;
 
 /// Editable single line of text.
@@ -126,6 +129,18 @@ pub enum Purpose {
     AddServer,
     /// Add the tunnel typed, through this server.
     AddTunnel(String),
+    /// Add the database typed.
+    AddDatabase,
+    /// Connect with the password typed.
+    DbPassword(Target),
+    /// Run the SQL typed; `true`: the last one, now confirmed.
+    DbQuery(Target, bool),
+    /// Save the value typed in this column of a row.
+    DbCell(Target, Box<(Table, RowKey, String)>),
+    /// Empty this column of a row.
+    DbNull(Target, Box<(Table, RowKey, String)>),
+    /// Delete this row.
+    DbDelete(Target, Box<(Table, RowKey)>),
     /// Remove these from Docker.
     DockerRemove(clycody_docker::Verb, Vec<String>),
 }
@@ -148,6 +163,11 @@ pub struct Prompt {
 }
 
 impl Prompt {
+    /// What is typed must not be seen.
+    pub(crate) fn secret(&self) -> bool {
+        matches!(self.purpose, Purpose::DbPassword(_))
+    }
+
     /// Places the box in `area`.
     pub(crate) fn place(&mut self, area: Rect) {
         let w = area.w.saturating_sub(4).min(72);

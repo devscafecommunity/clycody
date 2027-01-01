@@ -10,7 +10,8 @@
       "terminal": { "nerd": "\uf120", "unicode": "⌨", "fg": "syntax.string" },
       "agents": { "nerd": "\udb81\udea9", "unicode": "✦", "fg": "syntax.keyword" },
       "tunnels": { "nerd": "\uf0ec", "unicode": "⇄", "fg": "syntax.type" },
-      "docker": { "nerd": "\uf308", "unicode": "▣", "fg": "syntax.number" }
+      "docker": { "nerd": "\uf308", "unicode": "▣", "fg": "syntax.number" },
+      "databases": { "nerd": "\uf1c0", "unicode": "≡", "fg": "syntax.property" }
     },
     "extensions": {
       "rs": { "nerd": "\ue7a8", "unicode": "◆", "fg": "syntax.escape" },

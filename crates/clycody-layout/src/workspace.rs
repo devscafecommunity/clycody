@@ -35,6 +35,8 @@ pub enum TabContent {
     Tunnels,
     /// Docker containers, images and volumes.
     Docker,
+    /// Databases.
+    Databases,
 }
 
 impl TabContent {
@@ -47,7 +49,8 @@ impl TabContent {
             | Self::Git
             | Self::Search
             | Self::Tunnels
-            | Self::Docker => None,
+            | Self::Docker
+            | Self::Databases => None,
         }
     }
 }
