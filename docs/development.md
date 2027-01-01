@@ -82,6 +82,15 @@ queries.
 - **Formatting:** `cargo fmt` reflows code, so re-check edits made by text replacement after formatting.
 - **Slow CI queues:** CI can sit queued on GitHub runners for a long time; that is not a failure.
 
+## Adding a language
+
+1. A row in `clycody-syntax/src/lang.rs` (`languages!`): name, LSP id, fence names, extensions, files.
+2. With a grammar: the crate in both `Cargo.toml` files, a `lang-*` feature and an arm in `load`.
+   Without one the language still gets its server.
+3. Its server in `clycody-lsp/src/servers.rs`, or its id in an existing group.
+4. A case in `clycody-lsp/tests/servers.rs`, then run the servers you have installed:
+   `cargo test -p clycody-lsp --test servers -- --ignored --nocapture`
+
 ## Environment variables
 
 | Variable | Effect |

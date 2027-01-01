@@ -1,7 +1,7 @@
 //! One language-server session, generic over its transport.
 
-use std::collections::VecDeque;
-use std::path::Path;
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{Value, json};
@@ -9,6 +9,7 @@ use tokio::io::{AsyncBufRead, AsyncWrite};
 use tokio::sync::mpsc;
 
 use crate::requests::{Pending, Reply, read_previews};
+use crate::servers::{needs_pull, server_settings};
 use crate::transport::{read_message, write_message};
 use crate::{
     Diagnostic, LspCommand, LspEvent, Position, PositionEncoding, Range, Severity, path_to_uri,
@@ -25,6 +26,34 @@ pub enum ClientMsg {
     Command(LspCommand),
     /// `shutdown` + `exit`, then stop.
     Shutdown,
+}
+
+/// Which server a session is with.
+#[derive(Debug, Clone)]
+pub struct Target {
+    /// Workspace folder.
+    pub root: PathBuf,
+    /// Server group; names the session in events.
+    pub id: String,
+    /// Shown until the server says its name.
+    pub name: String,
+}
+
+/// Messages for a session. What was queued before a server got ready is
+/// still here for the next one if it never does.
+#[derive(Debug)]
+pub struct Inbox {
+    rx: mpsc::Receiver<ClientMsg>,
+    queued: VecDeque<LspCommand>,
+}
+
+impl From<mpsc::Receiver<ClientMsg>> for Inbox {
+    fn from(rx: mpsc::Receiver<ClientMsg>) -> Self {
+        Self {
+            rx,
+            queued: VecDeque::new(),
+        }
+    }
 }
 
 const INIT_ID: i64 = 1;
@@ -98,6 +127,54 @@ struct Session {
     encoding: PositionEncoding,
     capabilities: Value,
     pending: Pending,
+    pulls: Option<Pulls>,
+}
+
+/// Diagnostics asked for, with a server that does not send them by itself.
+#[derive(Default)]
+struct Pulls {
+    last: u64,
+    /// Open files and the newest question about each.
+    open: BTreeMap<PathBuf, u64>,
+}
+
+impl Pulls {
+    /// Questions to send after `cmd`. An edit can change what is wrong in
+    /// any open file.
+    fn after(&mut self, cmd: &LspCommand) -> Vec<Value> {
+        match cmd {
+            LspCommand::DidOpen { path, .. } => {
+                self.open.insert(path.clone(), 0);
+            }
+            LspCommand::DidClose { path } => {
+                self.open.remove(path);
+                return Vec::new();
+            }
+            LspCommand::DidChange { .. } | LspCommand::DidSave { .. } => {}
+            LspCommand::Request(_) => return Vec::new(),
+        }
+        let last = &mut self.last;
+        let ask = |(path, id): (&PathBuf, &mut u64)| {
+            *last += 1;
+            *id = *last;
+            json!({ "jsonrpc": "2.0", "id": format!("pull-{id}"), "method": "textDocument/diagnostic",
+                "params": { "textDocument": { "uri": path_to_uri(path) } } })
+        };
+        self.open.iter_mut().map(ask).collect()
+    }
+
+    /// The answer in `msg`, unless a newer question is on its way.
+    fn resolve(&self, msg: &Value, encoding: PositionEncoding) -> Option<LspEvent> {
+        let id: u64 = msg["id"].as_str()?.strip_prefix("pull-")?.parse().ok()?;
+        let (path, _) = self.open.iter().find(|(_, newest)| **newest == id)?;
+        let items = msg["result"]["items"].as_array()?;
+        Some(LspEvent::Diagnostics {
+            path: path.clone(),
+            version: None,
+            diagnostics: items.iter().map(parse_diagnostic).collect(),
+            encoding,
+        })
+    }
 }
 
 impl Session {
@@ -109,7 +186,14 @@ impl Session {
         emit: &Emit,
     ) -> std::io::Result<()> {
         match self.message(cmd) {
-            Ok(msg) => write_message(writer, &msg).await,
+            Ok(msg) => {
+                write_message(writer, &msg).await?;
+                let pulls = self.pulls.as_mut().map(|p| p.after(cmd));
+                for ask in pulls.into_iter().flatten() {
+                    write_message(writer, &ask).await?;
+                }
+                Ok(())
+            }
             Err(refused) => {
                 emit(refused);
                 Ok(())
@@ -192,14 +276,17 @@ pub fn parse_diagnostic(v: &Value) -> Diagnostic {
 }
 
 /// Reply to a request the server sent us (we support none beyond no-ops).
-fn reply_to_server_request(msg: &Value) -> Value {
+/// `settings` holds what the server may ask for, by section.
+fn reply_to_server_request(msg: &Value, settings: &Value) -> Value {
     let result = match msg["method"].as_str() {
-        // One `null` per requested item: "use your defaults".
+        // One answer per item; `null` means "use your defaults".
         Some("workspace/configuration") => {
-            Value::Array(vec![
-                Value::Null;
-                msg["params"]["items"].as_array().map_or(0, Vec::len)
-            ])
+            let items = msg["params"]["items"].as_array();
+            let section = |i: &Value| match i["section"].as_str() {
+                Some(section) => settings[section].clone(),
+                None => settings.clone(),
+            };
+            items.into_iter().flatten().map(section).collect()
         }
         Some("workspace/workspaceFolders") => Value::Null,
         _ => Value::Null,
@@ -223,17 +310,15 @@ fn deliver(mut event: LspEvent, emit: &Emit) {
     });
 }
 
-/// Runs a session until shutdown, EOF or a transport error. Returns whether
-/// the server ever finished initializing (the caller reports the exit).
+/// Runs a session until shutdown, EOF or a transport error. Fails, with the
+/// server's reason if it gave one, when the server never got ready.
 pub async fn run<R, W>(
     mut reader: R,
     writer: W,
-    root: &Path,
-    language_id: String,
-    server_name: String,
-    rx: mpsc::Receiver<ClientMsg>,
+    target: &Target,
+    inbox: &mut Inbox,
     emit: Emit,
-) -> bool
+) -> Result<(), String>
 where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -251,7 +336,7 @@ where
         std::future::pending::<()>().await;
     };
     tokio::select! {
-        ready = drive(incoming, writer, root, language_id, server_name, rx, emit) => ready,
+        ended = drive(incoming, writer, target, inbox, emit) => ended,
         () = read => unreachable!("never completes"),
     }
 }
@@ -260,42 +345,45 @@ where
 async fn drive<W: AsyncWrite + Unpin>(
     mut incoming: mpsc::Receiver<Value>,
     mut writer: W,
-    root: &Path,
-    language_id: String,
-    server_name: String,
-    mut rx: mpsc::Receiver<ClientMsg>,
+    target: &Target,
+    inbox: &mut Inbox,
     emit: Emit,
-) -> bool {
+) -> Result<(), String> {
+    let (root, language_id) = (&target.root, &target.id);
     let init = json!({ "jsonrpc": "2.0", "id": INIT_ID, "method": "initialize", "params": initialize_params(root) });
     if write_message(&mut writer, &init).await.is_err() {
-        return false;
+        return Err(String::new());
     }
     let mut ready = false;
     let mut session = Session::default();
-    let mut queued: VecDeque<LspCommand> = VecDeque::new();
+    let settings = server_settings(language_id);
+    session.pulls = needs_pull(&target.name).then(Pulls::default);
     let mut progress: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     loop {
         tokio::select! {
             msg = incoming.recv() => {
                 let Some(msg) = msg else { break };
                 if msg.get("method").is_some() && msg.get("id").is_some() {
-                    if write_message(&mut writer, &reply_to_server_request(&msg)).await.is_err() {
+                    if write_message(&mut writer, &reply_to_server_request(&msg, &settings)).await.is_err() {
                         break;
                     }
                     continue;
                 }
                 if msg["id"].as_i64() == Some(INIT_ID) {
+                    if let Some(reason) = msg["error"]["message"].as_str() {
+                        return Err(reason.to_string());
+                    }
                     let caps = &msg["result"]["capabilities"];
                     session.capabilities = caps.clone();
                     session.encoding = caps["positionEncoding"].as_str().map_or(PositionEncoding::Utf16, PositionEncoding::from_wire);
-                    let name = msg["result"]["serverInfo"]["name"].as_str().map_or(server_name.clone(), str::to_string);
+                    let name = msg["result"]["serverInfo"]["name"].as_str().map_or(target.name.clone(), str::to_string);
                     if write_message(&mut writer, &notification("initialized", json!({}))).await.is_err() {
                         break;
                     }
                     ready = true;
                     let completion_triggers = completion_triggers(caps);
                     emit(LspEvent::Ready { language_id: language_id.clone(), server: name, encoding: session.encoding, completion_triggers });
-                    while let Some(cmd) = queued.pop_front() {
+                    while let Some(cmd) = inbox.queued.pop_front() {
                         if session.forward(&mut writer, &cmd, &emit).await.is_err() {
                             break;
                         }
@@ -304,6 +392,11 @@ async fn drive<W: AsyncWrite + Unpin>(
                 }
                 if let Some(event) = session.pending.resolve(&msg, session.encoding) {
                     deliver(event, &emit);
+                    continue;
+                }
+                let pulled = session.pulls.as_ref();
+                if let Some(event) = pulled.and_then(|p| p.resolve(&msg, session.encoding)) {
+                    emit(event);
                     continue;
                 }
                 match msg["method"].as_str() {
@@ -341,13 +434,13 @@ async fn drive<W: AsyncWrite + Unpin>(
                     _ => {}
                 }
             }
-            cmd = rx.recv() => match cmd {
+            cmd = inbox.rx.recv() => match cmd {
                 Some(ClientMsg::Command(c)) if ready => {
                     if session.forward(&mut writer, &c, &emit).await.is_err() {
                         break;
                     }
                 }
-                Some(ClientMsg::Command(c)) => queued.push_back(c),
+                Some(ClientMsg::Command(c)) => inbox.queued.push_back(c),
                 Some(ClientMsg::Shutdown) | None => {
                     let req = json!({ "jsonrpc": "2.0", "id": SHUTDOWN_ID, "method": "shutdown" });
                     if write_message(&mut writer, &req).await.is_ok() {
@@ -361,21 +454,96 @@ async fn drive<W: AsyncWrite + Unpin>(
                         let _ = tokio::time::timeout(Duration::from_millis(500), wait).await;
                         let _ = write_message(&mut writer, &notification("exit", Value::Null)).await;
                     }
-                    break;
+                    return Ok(());
                 }
             }
         }
     }
-    ready
+    if ready { Ok(()) } else { Err(String::new()) }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Request, RequestKind};
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use tokio::io::{BufReader, duplex};
+
+    fn target(root: &str) -> Target {
+        Target {
+            root: root.into(),
+            id: "rust".into(),
+            name: "fake".into(),
+        }
+    }
+
+    #[test]
+    fn configuration_requests_get_one_answer_per_item() {
+        let ask = json!({"id": 1, "method": "workspace/configuration",
+            "params": {"items": [{"section": "css"}, {"section": "other"}]}});
+        let r = reply_to_server_request(&ask, &server_settings("css"));
+        assert_eq!(r["result"], json!([{}, null]));
+        let r = reply_to_server_request(&ask, &server_settings("rust"));
+        assert_eq!(r["result"], json!([null, null]));
+    }
+
+    #[test]
+    fn pulled_diagnostics_follow_every_open_file() {
+        let open = |path: &str| LspCommand::DidOpen {
+            path: path.into(),
+            language_id: "typescript".into(),
+            version: 1,
+            text: String::new(),
+        };
+        let answer = |ask: &Value| json!({"id": ask["id"], "result": {"kind": "full", "items": [{"message": "m"}]}});
+        let mut p = Pulls::default();
+        let first = p.after(&open("/a.ts"));
+        assert_eq!(first[0]["params"]["textDocument"]["uri"], "file:///a.ts");
+        let both = p.after(&open("/b.ts"));
+        assert_eq!(both.len(), 2);
+        let got = |p: &Pulls, ask| p.resolve(&answer(ask), PositionEncoding::Utf16);
+        assert!(got(&p, &first[0]).is_none(), "a newer one was asked");
+        assert!(
+            matches!(got(&p, &both[1]), Some(LspEvent::Diagnostics { path, diagnostics, .. })
+            if path == Path::new("/b.ts") && diagnostics[0].message == "m")
+        );
+        let failed = json!({"id": both[0]["id"], "error": {"code": -32802}});
+        assert!(p.resolve(&failed, PositionEncoding::Utf16).is_none());
+        assert!(
+            p.after(&LspCommand::DidClose {
+                path: "/b.ts".into()
+            })
+            .is_empty()
+        );
+        let save = LspCommand::DidSave {
+            path: "/a.ts".into(),
+        };
+        assert_eq!(p.after(&save).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_refused_start_keeps_what_was_queued() {
+        let (client_side, server_side) = duplex(1 << 16);
+        let (tx, rx) = mpsc::channel(4);
+        let path = PathBuf::from("/x.rs");
+        let close = LspCommand::DidClose { path };
+        tx.send(ClientMsg::Command(close.clone())).await.unwrap();
+        let server = tokio::spawn(async move {
+            let (r, mut w) = tokio::io::split(server_side);
+            let init = read_message(&mut BufReader::new(r)).await.unwrap().unwrap();
+            // Time for the client to read its queue.
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            let no = json!({"jsonrpc":"2.0","id":init["id"],"error":{"code":-32603,"message":"no tsserver"}});
+            write_message(&mut w, &no).await.unwrap();
+        });
+        let (r, w) = tokio::io::split(client_side);
+        let mut inbox = Inbox::from(rx);
+        let emit: Emit = Arc::new(|e| panic!("{e:?}"));
+        let ended = run(BufReader::new(r), w, &target("/"), &mut inbox, emit).await;
+        assert_eq!(ended, Err("no tsserver".into()));
+        assert_eq!(inbox.queued, [close]);
+        server.await.unwrap();
+    }
 
     /// In-process fake server: answers initialize (utf-32), publishes one
     /// diagnostic per didOpen/didChange, asks for configuration once, and
@@ -468,15 +636,10 @@ mod tests {
             .unwrap();
         }
         let (r, w) = tokio::io::split(client_side);
-        let session = tokio::spawn(run(
-            BufReader::new(r),
-            w,
-            Path::new("/tmp"),
-            "rust".into(),
-            "fake".into(),
-            rx,
-            emit,
-        ));
+        let session = tokio::spawn(async move {
+            let mut inbox = Inbox::from(rx);
+            run(BufReader::new(r), w, &target("/tmp"), &mut inbox, emit).await
+        });
         tx.send(ClientMsg::Command(LspCommand::DidChange {
             path: path.clone(),
             version: 2,
@@ -508,7 +671,7 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         tx.send(ClientMsg::Shutdown).await.unwrap();
-        assert!(session.await.unwrap(), "session reached ready");
+        assert_eq!(session.await.unwrap(), Ok(()), "session reached ready");
         server.await.unwrap();
 
         let events = events.lock().unwrap().clone();
@@ -604,17 +767,8 @@ mod tests {
             let emit: Emit = Arc::new(move |e| {
                 let _ = etx.send(e);
             });
-            let root = Path::new("/");
-            run(
-                BufReader::new(r),
-                w,
-                root,
-                "rust".into(),
-                "x".into(),
-                rx,
-                emit,
-            )
-            .await
+            let mut inbox = Inbox::from(rx);
+            run(BufReader::new(r), w, &target("/"), &mut inbox, emit).await
         });
         let init = read_message(&mut sr).await.unwrap().unwrap();
         let reply = json!({"jsonrpc":"2.0","id":init["id"],"result":{"capabilities":{}}});
@@ -641,7 +795,7 @@ mod tests {
             "{got:?}"
         );
         drop((tx, sw, sr));
-        assert!(session.await.unwrap());
+        assert_eq!(session.await.unwrap(), Ok(()));
     }
 
     #[test]
@@ -655,10 +809,16 @@ mod tests {
         for (n, s) in [(3, Severity::Info), (4, Severity::Hint)] {
             assert_eq!(parse_diagnostic(&json!({"severity": n})).severity, s);
         }
-        let r = reply_to_server_request(&json!({"id": 7, "method": "client/registerCapability"}));
+        let r = reply_to_server_request(
+            &json!({"id": 7, "method": "client/registerCapability"}),
+            &Value::Null,
+        );
         assert_eq!(r["id"], 7);
         assert!(r["result"].is_null());
-        let r = reply_to_server_request(&json!({"id": 8, "method": "workspace/workspaceFolders"}));
+        let r = reply_to_server_request(
+            &json!({"id": 8, "method": "workspace/workspaceFolders"}),
+            &Value::Null,
+        );
         assert!(r["result"].is_null());
     }
 
@@ -670,17 +830,10 @@ mod tests {
         let sink = events.clone();
         let (_tx, rx) = mpsc::channel(1);
         let (r, w) = tokio::io::split(client_side);
-        let ready = run(
-            BufReader::new(r),
-            w,
-            Path::new("/"),
-            "rust".into(),
-            "x".into(),
-            rx,
-            Arc::new(move |e| sink.lock().unwrap().push(e)),
-        )
-        .await;
-        assert!(!ready);
+        let emit: Emit = Arc::new(move |e| sink.lock().unwrap().push(e));
+        let mut inbox = Inbox::from(rx);
+        let ended = run(BufReader::new(r), w, &target("/"), &mut inbox, emit).await;
+        assert!(ended.is_err());
         assert!(events.lock().unwrap().is_empty());
     }
 }

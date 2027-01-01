@@ -20,11 +20,11 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use clycody_layout::{Keymap, LayoutConfig, Workspace};
-use clycody_lsp::{SERVER_KEYS, ServerConfig, default_server, server_key};
+use clycody_lsp::{SERVERS, ServerConfig, default_server, server_key};
 
 pub use registry::{
-    DEFAULT_LSP_DEBOUNCE_MS, KeyOverride, Layer, SettingInfo, SettingKind, SettingValue,
-    language_name, setting, settings,
+    DEFAULT_LSP_DEBOUNCE_MS, KeyOverride, Layer, SettingInfo, SettingKind, SettingValue, setting,
+    settings,
 };
 pub use sources::{ConfigSources, Loaded, Watcher, user_config_path};
 
@@ -182,21 +182,24 @@ impl Default for Config {
 impl Config {
     /// Server for an LSP language id: the configured one over the built-in table.
     pub fn server(&self, language_id: &str) -> Option<ServerConfig> {
-        let builtin = default_server(language_id)?;
+        let mut server = default_server(language_id)?;
         let Some(custom) = self.lsp.get(server_key(language_id)) else {
-            return Some(builtin);
+            return Some(server);
         };
-        let command = custom.command.clone().unwrap_or(builtin.command.clone());
-        // The built-in arguments only make sense for the built-in command.
-        let default_args = if command == builtin.command {
-            builtin.args
-        } else {
-            Vec::new()
-        };
-        Some(ServerConfig {
-            command,
-            args: custom.args.clone().unwrap_or(default_args),
-        })
+        if let Some(command) = custom.command.as_ref().filter(|c| **c != server.command) {
+            // The built-in arguments only make sense for the built-in command.
+            server.command = command.clone();
+            server.args.clear();
+        }
+        if let Some(args) = &custom.args {
+            server.args = args.clone();
+        }
+        // What the user chose is what runs.
+        if custom.command.is_some() || custom.args.is_some() {
+            server.fallbacks.clear();
+            server.expected = true;
+        }
+        Some(server)
     }
 
     /// Configured delay between an edit and `didChange`.
@@ -206,8 +209,8 @@ impl Config {
 
     /// Would `other` start any language server differently?
     pub fn servers_differ(&self, other: &Config) -> bool {
-        SERVER_KEYS
+        SERVERS
             .iter()
-            .any(|k| self.server(k) != other.server(k))
+            .any(|s| self.server(s.key) != other.server(s.key))
     }
 }

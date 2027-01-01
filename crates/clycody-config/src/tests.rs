@@ -246,6 +246,10 @@ args = ["lsp"]
     assert_eq!(server("toml"), want("tombi", "lsp"));
     assert_eq!(server("shellscript"), want("bash-language-server", "start"));
     assert_eq!(server("cobol"), None);
+    assert_eq!(server("cpp"), want("clangd", ""));
+    // A server the user chose is the only one tried.
+    assert!(c.server("python").unwrap().fallbacks.is_empty());
+    assert!(!c.server("ruby").unwrap().fallbacks.is_empty());
     assert_eq!(c.lsp_debounce("rust"), None);
 }
 

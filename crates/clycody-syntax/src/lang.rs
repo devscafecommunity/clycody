@@ -7,25 +7,76 @@ use tree_sitter::{Language, Query};
 
 use crate::Highlight;
 
-/// Languages clycody can highlight (each behind a `lang-*` feature).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Lang {
-    /// Rust.
-    Rust,
-    /// Python.
-    Python,
-    /// JavaScript / JSX.
-    JavaScript,
-    /// TypeScript.
-    TypeScript,
-    /// TSX.
-    Tsx,
-    /// JSON.
-    Json,
-    /// TOML.
-    Toml,
-    /// Bash / sh.
-    Bash,
+macro_rules! languages {
+    ($($variant:ident $name:literal $id:literal
+        names $names:tt ext $exts:tt files $files:tt;)*) => {
+        /// Languages clycody knows. Most have a grammar (each behind a
+        /// `lang-*` feature); the others only get a language server.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum Lang {
+            $(#[doc = $name] $variant,)*
+        }
+
+        const TABLE: &[Entry] = &[$(Entry {
+            lang: Lang::$variant,
+            name: $name,
+            id: $id,
+            names: &$names,
+            exts: &$exts,
+            files: &$files,
+        }),*];
+
+        impl Lang {
+            /// Every language, with a grammar or not.
+            pub const ALL: &'static [Lang] = &[$(Lang::$variant),*];
+        }
+    };
+}
+
+struct Entry {
+    lang: Lang,
+    name: &'static str,
+    /// Identifier shared by editors and language servers.
+    id: &'static str,
+    /// Names on Markdown code fences, besides `id`.
+    names: &'static [&'static str],
+    /// File extensions, lower case.
+    exts: &'static [&'static str],
+    /// Whole file names.
+    files: &'static [&'static str],
+}
+
+languages! {
+    Rust "Rust" "rust" names ["rs"] ext ["rs"] files [];
+    Python "Python" "python" names ["py", "python3"] ext ["py", "pyi", "pyw"] files [];
+    JavaScript "JavaScript" "javascript" names ["js", "jsx", "mjs", "cjs", "node"]
+        ext ["js", "mjs", "cjs", "jsx"] files [];
+    TypeScript "TypeScript" "typescript" names ["ts"] ext ["ts", "mts", "cts"] files [];
+    Tsx "TSX" "typescriptreact" names ["tsx"] ext ["tsx"] files [];
+    Json "JSON" "json" names ["jsonc", "json5"] ext ["json", "jsonc"] files [];
+    Toml "TOML" "toml" names [] ext ["toml"] files ["Cargo.lock", "Pipfile"];
+    Bash "Bash" "shellscript" names ["bash", "sh", "shell", "zsh", "console"]
+        ext ["sh", "bash"] files [".bashrc", ".bash_profile", ".profile", "PKGBUILD"];
+    Go "Go" "go" names ["golang"] ext ["go"] files [];
+    C "C" "c" names ["h"] ext ["c", "h"] files [];
+    Cpp "C++" "cpp" names ["c++", "cc", "cxx", "hpp"]
+        ext ["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++", "ipp"] files [];
+    Java "Java" "java" names [] ext ["java"] files [];
+    CSharp "C#" "csharp" names ["cs", "c#"] ext ["cs", "csx"] files [];
+    Php "PHP" "php" names [] ext ["php", "phtml"] files [];
+    Ruby "Ruby" "ruby" names ["rb"] ext ["rb", "rake", "gemspec", "ru"]
+        files ["Gemfile", "Rakefile", "Vagrantfile", "Podfile"];
+    Lua "Lua" "lua" names [] ext ["lua"] files [];
+    Zig "Zig" "zig" names [] ext ["zig", "zon"] files [];
+    Yaml "YAML" "yaml" names ["yml"] ext ["yaml", "yml"] files [".clang-format", ".clangd"];
+    Html "HTML" "html" names ["htm"] ext ["html", "htm", "xhtml"] files [];
+    Css "CSS" "css" names [] ext ["css"] files [];
+    Scss "SCSS" "scss" names [] ext ["scss"] files [];
+    Less "Less" "less" names [] ext ["less"] files [];
+    Markdown "Markdown" "markdown" names ["md"] ext ["md", "markdown", "mdown", "mkd"] files [];
+    Dockerfile "Dockerfile" "dockerfile" names ["docker"] ext ["dockerfile"]
+        files ["Dockerfile", "Containerfile"];
+    Svelte "Svelte" "svelte" names [] ext ["svelte"] files [];
 }
 
 pub(crate) struct LangConfig {
@@ -36,30 +87,22 @@ pub(crate) struct LangConfig {
 }
 
 impl Lang {
-    /// Every language, compiled in or not.
-    pub const ALL: &'static [Lang] = &[
-        Lang::Rust,
-        Lang::Python,
-        Lang::JavaScript,
-        Lang::TypeScript,
-        Lang::Tsx,
-        Lang::Json,
-        Lang::Toml,
-        Lang::Bash,
-    ];
+    fn entry(self) -> &'static Entry {
+        &TABLE[self as usize]
+    }
+
+    fn find(want: impl Fn(&Entry) -> bool) -> Option<Lang> {
+        TABLE.iter().find(|e| want(e)).map(|e| e.lang)
+    }
 
     /// Display name.
     pub fn name(self) -> &'static str {
-        match self {
-            Lang::Rust => "Rust",
-            Lang::Python => "Python",
-            Lang::JavaScript => "JavaScript",
-            Lang::TypeScript => "TypeScript",
-            Lang::Tsx => "TSX",
-            Lang::Json => "JSON",
-            Lang::Toml => "TOML",
-            Lang::Bash => "Bash",
-        }
+        self.entry().name
+    }
+
+    /// Identifier editors and language servers use (`rust`, `shellscript`…).
+    pub fn id(self) -> &'static str {
+        self.entry().id
     }
 
     /// Language of a Markdown code fence info string (`rust`, `py`, `sh`…).
@@ -69,46 +112,28 @@ impl Lang {
             .split(|c: char| c == ',' || c.is_whitespace() || c == '{')
             .next()?
             .to_ascii_lowercase();
-        Some(match name.as_str() {
-            "rust" | "rs" => Lang::Rust,
-            "python" | "py" | "python3" => Lang::Python,
-            "javascript" | "js" | "jsx" | "mjs" | "cjs" | "node" => Lang::JavaScript,
-            "typescript" | "ts" => Lang::TypeScript,
-            "tsx" => Lang::Tsx,
-            "json" | "jsonc" | "json5" => Lang::Json,
-            "toml" => Lang::Toml,
-            "bash" | "sh" | "shell" | "zsh" | "console" | "shellscript" => Lang::Bash,
-            _ => return None,
-        })
+        Self::find(|e| e.id == name || e.names.contains(&name.as_str()))
     }
 
     /// Detects the language from a file name / extension.
     pub fn from_path(path: &Path) -> Option<Lang> {
         let name = path.file_name()?.to_str()?;
-        match name {
-            "Cargo.lock" | "Pipfile" => return Some(Lang::Toml),
-            ".bashrc" | ".bash_profile" | ".profile" | "PKGBUILD" => return Some(Lang::Bash),
-            _ => {}
+        if let Some(lang) = Self::find(|e| e.files.contains(&name)) {
+            return Some(lang);
+        }
+        // `Dockerfile.dev`
+        if name.starts_with("Dockerfile.") {
+            return Some(Lang::Dockerfile);
         }
         let ext = path.extension()?.to_str()?.to_ascii_lowercase();
-        Some(match ext.as_str() {
-            "rs" => Lang::Rust,
-            "py" | "pyi" | "pyw" => Lang::Python,
-            "js" | "mjs" | "cjs" | "jsx" => Lang::JavaScript,
-            "ts" | "mts" | "cts" => Lang::TypeScript,
-            "tsx" => Lang::Tsx,
-            "json" | "jsonc" => Lang::Json,
-            "toml" => Lang::Toml,
-            "sh" | "bash" => Lang::Bash,
-            _ => return None,
-        })
+        Self::find(|e| e.exts.contains(&ext.as_str()))
     }
 
     /// Grammar and highlight query; `None` if not compiled in or broken.
     pub(crate) fn config(self) -> Option<&'static LangConfig> {
-        static CELLS: [OnceLock<Option<LangConfig>>; 8] = [const { OnceLock::new() }; 8];
-        let idx = Lang::ALL.iter().position(|l| *l == self)?;
-        CELLS[idx].get_or_init(|| load(self)).as_ref()
+        static CELLS: [OnceLock<Option<LangConfig>>; TABLE.len()] =
+            [const { OnceLock::new() }; TABLE.len()];
+        CELLS[self as usize].get_or_init(|| load(self)).as_ref()
     }
 
     /// Whether this language's grammar is compiled in and its query loads.
@@ -188,7 +213,72 @@ fn load(lang: Lang) -> Option<LangConfig> {
             tree_sitter_bash::LANGUAGE.into(),
             tree_sitter_bash::HIGHLIGHT_QUERY,
         ),
-        #[allow(unreachable_patterns)]
+        #[cfg(feature = "lang-go")]
+        Lang::Go => build(
+            tree_sitter_go::LANGUAGE.into(),
+            tree_sitter_go::HIGHLIGHTS_QUERY,
+        ),
+        #[cfg(feature = "lang-c")]
+        Lang::C => build(
+            tree_sitter_c::LANGUAGE.into(),
+            tree_sitter_c::HIGHLIGHT_QUERY,
+        ),
+        // The C++ queries extend the C ones.
+        #[cfg(feature = "lang-cpp")]
+        Lang::Cpp => build(
+            tree_sitter_cpp::LANGUAGE.into(),
+            &format!(
+                "{}\n{}",
+                tree_sitter_cpp::HIGHLIGHT_QUERY,
+                tree_sitter_c::HIGHLIGHT_QUERY
+            ),
+        ),
+        #[cfg(feature = "lang-java")]
+        Lang::Java => build(
+            tree_sitter_java::LANGUAGE.into(),
+            tree_sitter_java::HIGHLIGHTS_QUERY,
+        ),
+        #[cfg(feature = "lang-csharp")]
+        Lang::CSharp => build(
+            tree_sitter_c_sharp::LANGUAGE.into(),
+            tree_sitter_c_sharp::HIGHLIGHTS_QUERY,
+        ),
+        #[cfg(feature = "lang-php")]
+        Lang::Php => build(
+            tree_sitter_php::LANGUAGE_PHP.into(),
+            tree_sitter_php::HIGHLIGHTS_QUERY,
+        ),
+        #[cfg(feature = "lang-ruby")]
+        Lang::Ruby => build(
+            tree_sitter_ruby::LANGUAGE.into(),
+            tree_sitter_ruby::HIGHLIGHTS_QUERY,
+        ),
+        #[cfg(feature = "lang-lua")]
+        Lang::Lua => build(
+            tree_sitter_lua::LANGUAGE.into(),
+            tree_sitter_lua::HIGHLIGHTS_QUERY,
+        ),
+        #[cfg(feature = "lang-zig")]
+        Lang::Zig => build(
+            tree_sitter_zig::LANGUAGE.into(),
+            tree_sitter_zig::HIGHLIGHTS_QUERY,
+        ),
+        #[cfg(feature = "lang-yaml")]
+        Lang::Yaml => build(
+            tree_sitter_yaml::LANGUAGE.into(),
+            tree_sitter_yaml::HIGHLIGHTS_QUERY,
+        ),
+        #[cfg(feature = "lang-html")]
+        Lang::Html => build(
+            tree_sitter_html::LANGUAGE.into(),
+            tree_sitter_html::HIGHLIGHTS_QUERY,
+        ),
+        #[cfg(feature = "lang-css")]
+        Lang::Css => build(
+            tree_sitter_css::LANGUAGE.into(),
+            tree_sitter_css::HIGHLIGHTS_QUERY,
+        ),
+        // No grammar, or not compiled in.
         _ => None,
     }
 }

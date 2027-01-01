@@ -42,18 +42,35 @@ fn detects_languages() {
         ("Cargo.lock", Some(Lang::Toml)),
         ("run.sh", Some(Lang::Bash)),
         (".bashrc", Some(Lang::Bash)),
-        ("README.md", None),
+        ("main.go", Some(Lang::Go)),
+        ("a.h", Some(Lang::C)),
+        ("a.HPP", Some(Lang::Cpp)),
+        ("Gemfile", Some(Lang::Ruby)),
+        ("ci.yml", Some(Lang::Yaml)),
+        ("x.scss", Some(Lang::Scss)),
+        ("README.md", Some(Lang::Markdown)),
+        ("Dockerfile.dev", Some(Lang::Dockerfile)),
+        ("prod.dockerfile", Some(Lang::Dockerfile)),
         ("Makefile", None),
     ];
     for (p, want) in cases {
         assert_eq!(Lang::from_path(Path::new(p)), want, "{p}");
     }
     assert_eq!(Lang::Tsx.name(), "TSX");
+    assert_eq!(Lang::Bash.id(), "shellscript");
+    for lang in Lang::ALL {
+        assert_eq!(Lang::from_name(lang.id()), Some(*lang));
+    }
 }
 
 #[test]
 fn every_default_language_loads() {
+    use Lang::{Dockerfile, Less, Markdown, Scss, Svelte};
     for lang in Lang::ALL {
+        if [Scss, Less, Markdown, Dockerfile, Svelte].contains(lang) {
+            assert!(Syntax::new(*lang).is_none(), "{lang:?} has no grammar");
+            continue;
+        }
         assert!(
             lang.is_available(),
             "{lang:?} grammar or highlight query failed to load"
@@ -170,6 +187,24 @@ fn other_languages_highlight() {
             Highlight::String,
         ),
         (Lang::Bash, "echo hi # c\n", "# c", Highlight::Comment),
+        (Lang::Go, "package a\n", "package", Highlight::Keyword),
+        (Lang::C, "int a = 1;\n", "int", Highlight::Type),
+        (Lang::Cpp, "class A {};\n", "class", Highlight::Keyword),
+        (Lang::Cpp, "int a = 1;\n", "int", Highlight::Type),
+        (Lang::Java, "class A {}\n", "class", Highlight::Keyword),
+        (Lang::CSharp, "class A {}\n", "class", Highlight::Keyword),
+        (Lang::Php, "<?php echo 'x';\n", "echo", Highlight::Keyword),
+        (Lang::Ruby, "def a\nend\n", "def", Highlight::Keyword),
+        (Lang::Lua, "local a = 'x'\n", "'x'", Highlight::String),
+        (Lang::Zig, "const a = 1;\n", "const", Highlight::Keyword),
+        (Lang::Yaml, "a: 1 # c\n", "# c", Highlight::Comment),
+        (Lang::Html, "<p class=\"x\">a</p>\n", "p", Highlight::Tag),
+        (
+            Lang::Css,
+            "/* c */ a { color: red; }\n",
+            "color",
+            Highlight::Property,
+        ),
     ];
     for (lang, src, text, kind) in cases {
         let rope = Rope::from_str(src);

@@ -33,6 +33,7 @@ Suggested order. Earlier items unblock later ones.
 Also planned for Phase 2:
 
 - [x] Unified diagnostics panel (#6)
+- [x] Servers for 20 groups of languages, with alternatives and install commands (`clycody-lsp/src/servers.rs`); 12 more grammars
 - [x] Go to definition / references, hover, go back (`Alt+-`)
 - [x] Completion: popup while typing or with `Ctrl+Space`, fuzzy filtering, server trigger characters, auto-imports (`additionalTextEdits`), `editor.auto_complete`
 - [x] Folding: syntax tree (indentation fallback), gutter markers, `Alt+Z`, fold/unfold all, `editor.fold_mode`
@@ -80,6 +81,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | Git | no push, pull, branch switching, discarding or staging of single hunks (use a terminal tab); one-line commit messages; diffs are cut at 512 KB; a commit that needs a passphrase typed in the terminal fails | add them to `clycody-git`; prompts through the UI |
 | Markdown preview | re-renders the whole document on each change (fine for docs, slow for huge files); no images, math is shown as code, HTML as raw text; no Markdown highlighting in the editor (no grammar compiled in) | incremental rendering; a markdown tree-sitter grammar |
 | Completion | snippets are inserted as plain text (placeholders dropped, no tab stops); no documentation side panel; commit characters ignored | snippet sessions; `completionItem/resolve` |
+| Languages | no grammar for SCSS, Less, Markdown, Dockerfile and Svelte (plain text, with their server); code embedded in HTML and PHP is not highlighted; the grammars add 14 MB to the binary | injections; optional features in packages |
 | LSP servers | `[lsp.*]` command changes need a restart | restart the affected server and re-open its documents |
 | Multiple views of one doc | other views' cursors shift with each edit, but their scroll does not | map scroll anchors through edits |
 | Explorer | no file watching: files changed by other programs show after the next file operation; language servers are not told about renames (`workspace/willRenameFiles`), so imports are not updated | a debounced watcher; the LSP request |

@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use clycody_layout::{Action, Chord, Scope};
-use clycody_lsp::SERVER_KEYS;
+use clycody_lsp::SERVERS;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
 
 use crate::sources::{ConfigSources, parse, read};
@@ -144,19 +144,6 @@ impl SettingInfo {
     }
 }
 
-/// Display name of a language-server key.
-pub fn language_name(key: &str) -> &str {
-    match key {
-        "rust" => "Rust",
-        "python" => "Python",
-        "typescript" => "JavaScript / TypeScript",
-        "json" => "JSON",
-        "toml" => "TOML",
-        "shellscript" => "Shell",
-        other => other,
-    }
-}
-
 /// Every setting, in display order.
 pub fn settings() -> Vec<SettingInfo> {
     let s = |key: &str, category, title: &str, description: &str, kind, project_safe| SettingInfo {
@@ -290,14 +277,14 @@ pub fn settings() -> Vec<SettingInfo> {
             true,
         ),
     ];
-    for k in SERVER_KEYS {
-        let name = language_name(k);
+    for server in SERVERS {
+        let (k, name) = (server.key, server.title);
         let key = |field: &str| format!("lsp.{k}.{field}");
         out.push(s(
             &key("command"),
             "Languages",
             &format!("{name}: Server Command"),
-            "Program started as the language server. Only your user settings can change it.",
+            &format!("Program started as the language server. To install the built-in one: {}. Only your user settings can change this.", server.install),
             SettingKind::Text,
             false,
         ));
