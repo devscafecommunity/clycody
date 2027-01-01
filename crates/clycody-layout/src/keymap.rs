@@ -310,6 +310,7 @@ actions! {
     TerminalToggle => "terminal.toggle", "View: Toggle Terminal";
     TerminalNew => "terminal.new", "Terminal: New Terminal";
     AgentsToggle => "agents.toggle", "View: Toggle Agents";
+    AgentsFocus => "agents.focus", "Agents: Go to Agents";
     AgentNew => "agents.new", "Agents: New Agent…";
     GitToggle => "git.toggle", "View: Toggle Git";
     GitCommit => "git.commit", "Git: Commit…";

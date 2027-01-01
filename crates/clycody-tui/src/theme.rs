@@ -176,6 +176,21 @@ pub fn folder_icon(name: &str, open: bool) -> Option<DrawnIcon> {
     a.draw(a.icons.folder(name, open))
 }
 
+/// Glyph and colour of a quick action. There is always one to click: with
+/// icons off, the plain symbol.
+pub fn action_icon(name: &str) -> (String, Option<Color>) {
+    let a = active();
+    let Some(icon) = a.icons.action(name) else {
+        return ("•".into(), None);
+    };
+    let glyph = match a.glyphs.of(icon) {
+        "" => icon.unicode.as_str(),
+        glyph => glyph,
+    };
+    let fg = icon.fg.map(|c| convert_color(c, a.truecolor));
+    (glyph.to_string(), fg)
+}
+
 /// Default text and background.
 pub fn text() -> Style {
     token("editor")

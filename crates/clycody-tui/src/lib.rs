@@ -31,6 +31,7 @@ pub mod markdown;
 pub mod nav;
 pub mod preview;
 pub mod prompt;
+pub mod quick;
 pub mod search;
 pub mod sessions;
 pub mod settings_ui;

@@ -5,6 +5,11 @@
     "file": { "nerd": "\uf016", "unicode": "·", "fg": "editor.dim" },
     "folder": { "nerd": "\uf07b", "unicode": "", "fg": "explorer.directory" },
     "folderOpen": { "nerd": "\uf07c", "unicode": "", "fg": "explorer.directory" },
+    "actions": {
+      "search": { "nerd": "\uf002", "unicode": "⌕", "fg": "syntax.function" },
+      "terminal": { "nerd": "\uf120", "unicode": "⌨", "fg": "syntax.string" },
+      "agents": { "nerd": "\udb81\udea9", "unicode": "✦", "fg": "syntax.keyword" }
+    },
     "extensions": {
       "rs": { "nerd": "\ue7a8", "unicode": "◆", "fg": "syntax.escape" },
       "py, pyi, pyw": { "nerd": "\ue73c", "unicode": "◆", "fg": "syntax.function" },

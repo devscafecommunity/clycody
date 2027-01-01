@@ -18,6 +18,7 @@ use crate::find::{COUNT_WIDTH as FIND_COUNT, Field, Find};
 use crate::magic::MagicMode;
 use crate::nav::{Hover, Panel, Place};
 use crate::prompt::Prompt;
+use crate::quick::{self, QUICK};
 use crate::theme::{self, DrawnIcon};
 
 fn r(rect: Rect) -> ratatui::layout::Rect {
@@ -285,6 +286,8 @@ fn fill(buf: &mut Buffer, rect: Rect, sym: &str, style: Style) {
     for y in rect.y..rect.bottom() {
         for x in rect.x..rect.right() {
             if let Some(c) = buf.cell_mut((x, y)) {
+                // Styles add up: without this, italics below would stay.
+                c.modifier = Modifier::empty();
                 c.set_symbol(sym).set_style(style);
             }
         }
@@ -1473,6 +1476,28 @@ fn draw_prompt(buf: &mut Buffer, p: &Prompt) {
     put(buf, x, rect.bottom() - 2, max_x, &p.note, style);
 }
 
+/// The column of icons of the command center.
+fn draw_quick(buf: &mut Buffer, p: &PaletteState) {
+    let line = Rect::new(p.bar.x, p.bar.y, p.bar.w.min(1), p.bar.h);
+    fill(buf, line, "│", theme::border().bg(theme::overlay_bg()));
+    for (i, rect) in quick::buttons(p.bar) {
+        let chosen = p.quick == Some(i);
+        let base = if chosen {
+            theme::list_selected(true)
+        } else {
+            theme::overlay()
+        };
+        fill(buf, Rect::new(rect.x, rect.y, rect.w, 1), " ", base);
+        let (glyph, fg) = theme::action_icon(QUICK[i].icon);
+        let style = match fg {
+            Some(fg) if !chosen => base.fg(fg),
+            _ => base,
+        };
+        let x = rect.x + rect.w.saturating_sub(glyph.width() as u16) / 2;
+        put(buf, x, rect.y, rect.right(), &glyph, style);
+    }
+}
+
 fn draw_palette(buf: &mut Buffer, p: &PaletteState) {
     let rect = p.rect;
     if rect.w < 4 || rect.h < 3 {
@@ -1506,10 +1531,15 @@ fn draw_palette(buf: &mut Buffer, p: &PaletteState) {
             let text = "Search commands, tabs, settings, themes and files";
             put(buf, inner_x + 1, rect.y + 1, max_x, text, dim);
         }
-        let keys = " ↑↓ choose  Tab section  Enter run  Esc close ";
+        let keys = match p.quick.and_then(|i| QUICK.get(i)) {
+            Some(q) => format!(" {} │ ↑↓ choose  ←→ list  Enter run ", q.label),
+            None => " ↑↓ choose  Tab section  ←→ actions  Enter run  Esc close ".into(),
+        };
         let x = max_x.saturating_sub(keys.width() as u16 + 1).max(inner_x);
-        put(buf, x, rect.bottom() - 1, max_x, keys, dim);
+        put(buf, x, rect.bottom() - 1, max_x, &keys, dim);
+        draw_quick(buf, p);
     }
+    let max_x = max_x.saturating_sub(p.bar.w);
     for row in 0..p.visible {
         let idx = p.palette.scroll + row;
         let Some(item) = p.items.get(idx) else { break };
@@ -1534,7 +1564,7 @@ fn draw_palette(buf: &mut Buffer, p: &PaletteState) {
         }
         let selected = idx == p.palette.selected;
         let base = if selected {
-            theme::list_selected(true)
+            theme::list_selected(p.quick.is_none())
         } else {
             theme::overlay()
         };

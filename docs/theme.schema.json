@@ -357,6 +357,13 @@
           "additionalProperties": {
             "$ref": "#/$defs/icon"
           }
+        },
+        "actions": {
+          "type": "object",
+          "description": "Quick action of the command center → icon: search, terminal, agents",
+          "additionalProperties": {
+            "$ref": "#/$defs/icon"
+          }
         }
       }
     },

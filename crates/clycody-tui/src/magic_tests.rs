@@ -145,7 +145,7 @@ fn j_toggles_the_bottom_panel() {
     key(&mut a, "s");
     assert!(a.magic.is_none() && a.status.is_some());
     key(&mut a, "ctrl+t");
-    key(&mut a, "k");
+    key(&mut a, "g");
     assert!(a.in_center());
 }
 
