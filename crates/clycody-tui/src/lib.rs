@@ -40,6 +40,7 @@ pub mod preview;
 pub mod prompt;
 pub mod quick;
 pub mod reload;
+pub mod runcode;
 pub mod search;
 pub mod search_ui;
 pub mod sessions;

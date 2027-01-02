@@ -74,6 +74,8 @@ pub enum SessionKind {
     Remote(String),
     /// The log of a container, or a shell in it.
     Docker,
+    /// A block of code of a document.
+    Code,
     /// A tunnel. It has a tab only while it asks for something.
     Tunnel(Saved),
 }
@@ -81,7 +83,10 @@ pub enum SessionKind {
 impl SessionKind {
     /// A terminal to work in, here or on a server.
     fn is_shell(&self) -> bool {
-        matches!(self, Self::Shell | Self::Remote(_) | Self::Docker)
+        matches!(
+            self,
+            Self::Shell | Self::Remote(_) | Self::Docker | Self::Code
+        )
     }
 
     fn is_agent(&self) -> bool {
@@ -99,7 +104,7 @@ pub struct TermSession {
     /// Name on its tab.
     pub label: String,
     /// Program and arguments, to start it again; no program is the shell.
-    run: (Option<String>, Vec<String>),
+    pub(crate) run: (Option<String>, Vec<String>),
     /// Screen.
     pub emu: Emulator,
     /// Why it ended, once it has.
@@ -346,6 +351,7 @@ impl App {
                     (None, SessionKind::Shell) => "⌨",
                     (None, SessionKind::Agent(_)) => "✦",
                     (None, SessionKind::Docker) => "▣",
+                    (None, SessionKind::Code) => "▸",
                     (None, SessionKind::Remote(_) | SessionKind::Tunnel(_)) => "⇄",
                 };
                 format!("{icon} {}", shorten(&s.label, TITLE_WIDTH))

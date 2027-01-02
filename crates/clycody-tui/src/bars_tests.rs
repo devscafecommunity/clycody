@@ -356,3 +356,79 @@ fn code_in_previews_has_a_copy_button() {
     mouse(&mut a, RELEASE, x, y, W);
     assert_eq!(a.clipboard, "");
 }
+
+#[test]
+fn shell_code_in_previews_has_a_run_button() {
+    use crate::sessions::TermRequest;
+    use clycody_term::TermEvent;
+    let long = "echo ".to_string() + &"z".repeat(150);
+    let text = format!("```bash\nmake\n```\n\n```php\nx();\n```\n\n```sh\n{long}\n```\n");
+    let mut a = editing("md-run", "t.md", &text, W);
+    a.run(clycody_layout::Action::MarkdownPreview);
+    a.prepare(Rect::new(0, 0, W, H));
+    let preview = a.ws.active_tab().unwrap().id;
+    let press = |a: &mut App, nth: usize| {
+        let pane = a.ws.tabs().find(|(_, t)| t.id == preview).unwrap().0;
+        a.ws.activate(pane, preview);
+        let rows = screen(a);
+        let found = rows.iter().enumerate().filter(|(_, r)| r.contains(" Run "));
+        let (y, row) = found.map(|(y, r)| (y as u16, r)).nth(nth).unwrap();
+        let x = row[..row.find(" Run ").unwrap()].chars().count() as u16 + 1;
+        mouse(a, PRESS, x, y, W);
+        mouse(a, RELEASE, x, y, W);
+    };
+    let runs = screen(&mut a)
+        .iter()
+        .filter(|r| r.contains(" Run "))
+        .count();
+    assert_eq!(runs, 2, "not for PHP");
+    a.term_out.clear();
+    press(&mut a, 0);
+    let Some(TermRequest::Spawn { id, spec }) = a.term_out.first().cloned() else {
+        panic!("{:?}", a.term_out);
+    };
+    assert_eq!(spec.command.as_deref(), Some("bash"));
+    assert_eq!(spec.args, ["-e", "-c", "make"]);
+    assert_eq!(spec.cwd, a.root);
+    assert!(screen(&mut a).concat().contains("▸ make"));
+
+    // While it runs the button only shows it; then it runs again there.
+    a.term_out.clear();
+    a.last_click_reset();
+    press(&mut a, 0);
+    let spawns = |a: &App| {
+        let spawn = |r: &&TermRequest| matches!(r, TermRequest::Spawn { .. });
+        a.term_out.iter().filter(spawn).count()
+    };
+    assert_eq!((spawns(&a), a.terms.sessions.len()), (0, 1));
+    a.term_event(TermEvent::Exited {
+        id,
+        code: Some(0),
+        error: None,
+    });
+    a.last_click_reset();
+    press(&mut a, 0);
+    assert_eq!((spawns(&a), a.terms.sessions.len()), (1, 1));
+
+    // Code that goes on out of view is not run by the first press.
+    a.term_out.clear();
+    a.ws.bottom.open = false;
+    a.previews.get_mut(&preview).unwrap().scroll = 99;
+    a.last_click_reset();
+    a.prepare(Rect::new(0, 0, W, H));
+    let pane = a.ws.tabs().find(|(_, t)| t.id == preview).unwrap().0;
+    a.ws.activate(pane, preview);
+    let last = screen(&mut a)
+        .iter()
+        .filter(|r| r.contains(" Run "))
+        .count()
+        - 1;
+    press(&mut a, last);
+    assert_eq!(spawns(&a), 0);
+    assert!(a.status.as_ref().unwrap().text.contains("Run again"));
+    press(&mut a, last);
+    assert_eq!(spawns(&a), 0, "a double click is no answer");
+    a.last_click_reset();
+    press(&mut a, last);
+    assert_eq!((spawns(&a), a.terms.sessions.len()), (1, 2));
+}
