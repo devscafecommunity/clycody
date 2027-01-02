@@ -6,10 +6,12 @@ use std::time::{Duration, Instant};
 
 use clycody_core::{DocId, DocVersion};
 use clycody_layout::{Axis, Key, PaneId, Rect, TabContent, TabId};
+use unicode_width::UnicodeWidthStr;
 
 use crate::app::{App, Focus};
 use crate::input::KeyInput;
-use crate::markdown::{self, Rendered};
+use crate::markdown::{self, CodeBlock, MdLine, Rendered};
+use crate::runcode::Script;
 
 /// Documents with more lines re-render only once typing pauses.
 const RENDER_DEBOUNCE_LINES: usize = 1000;
@@ -19,13 +21,29 @@ pub(crate) const RENDER_DEBOUNCE: Duration = Duration::from_millis(150);
 /// Cells that an arrow key scrolls sideways.
 const SIDE_STEP: isize = 4;
 
-/// Button in the heading of a block of code.
-pub(crate) const COPY: &str = " Copy ";
+/// A button in the heading of a block of code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CodeButton {
+    /// Run it in a terminal.
+    Run,
+    /// Copy it.
+    Copy,
+}
 
-/// Cells of that button in a preview with `width` cells of text.
-pub(crate) fn copy_cells(width: u16) -> std::ops::Range<usize> {
-    let end = width as usize;
-    end.saturating_sub(COPY.len())..end
+/// Buttons of `code` in a preview with `width` cells of text, and their cells.
+pub(crate) fn code_buttons(
+    width: u16,
+    code: &CodeBlock,
+) -> Vec<(CodeButton, std::ops::Range<usize>, &'static str)> {
+    let run = Script::of(code).map(|_| (CodeButton::Run, " Run "));
+    let mut end = width as usize;
+    let mut out = Vec::new();
+    for (button, label) in [(CodeButton::Copy, " Copy ")].into_iter().chain(run) {
+        let start = end.saturating_sub(label.len());
+        out.push((button, start..end, label));
+        end = start.saturating_sub(1);
+    }
+    out
 }
 
 /// State of one preview tab.
@@ -39,6 +57,9 @@ pub struct Preview {
     pub cache: Option<(DocVersion, u16, Rendered)>,
     /// When the rendering went out of date (large documents only).
     pub(crate) stale_since: Option<Instant>,
+    /// Block, by version and line, that was to be run without being all on
+    /// screen: the next time it is.
+    asked: Option<(DocVersion, usize)>,
     /// Selected text: anchor and head as `(rendered line, cell)`.
     pub sel: Option<((usize, usize), (usize, usize))>,
     /// A press that has not moved yet: a release there follows a link.
@@ -129,6 +150,19 @@ fn word_cells(line: &str, col: usize) -> (usize, usize) {
 }
 
 impl Preview {
+    /// Whether all of `code` is on a screen of `height` lines.
+    fn shows(&self, code: &CodeBlock, height: usize) -> bool {
+        let Some((_, width, r)) = &self.cache else {
+            return false;
+        };
+        let rows = code.row..code.row + 1 + code.code.split('\n').count();
+        let fits = |l: &MdLine| l.text().trim_end().width() <= *width as usize;
+        self.col == 0
+            && self.scroll <= rows.start
+            && rows.end <= self.scroll + height
+            && r.lines[rows].iter().all(fits)
+    }
+
     /// The current rendering, if any.
     pub fn rendered(&self) -> Option<&Rendered> {
         self.cache.as_ref().map(|(_, _, r)| r)
@@ -438,19 +472,49 @@ impl App {
         if let Some((row, col)) = p.pressed.take() {
             p.sel = None;
             let scroll = p.scroll;
-            // The button does not scroll sideways with the text.
-            let code = p.cache.as_ref().and_then(|(_, width, r)| {
-                let here = copy_cells(*width).contains(&col.checked_sub(p.col)?);
-                r.code.iter().find(|c| here && c.row == row)
+            // The buttons do not scroll sideways with the text.
+            let button = p.cache.as_ref().and_then(|(_, width, r)| {
+                let at = col.checked_sub(p.col)?;
+                let code = r.code.iter().find(|c| c.row == row)?;
+                let mut all = code_buttons(*width, code).into_iter();
+                let (button, ..) = all.find(|(_, cells, _)| cells.contains(&at))?;
+                Some((button, code.clone()))
             });
-            if let Some(code) = code.map(|c| c.code.clone()) {
-                let n = code.lines().count();
-                self.copy_text(code);
-                let s = if n == 1 { "" } else { "s" };
-                return self.info(format!("Copied {n} line{s} of code"));
+            match button {
+                Some((CodeButton::Copy, code)) => return self.copy_code(code),
+                Some((CodeButton::Run, code)) => return self.run_code(tab, &code),
+                None => {}
             }
             self.click_preview(tab, doc, col, row - scroll);
         }
+    }
+
+    fn copy_code(&mut self, code: CodeBlock) {
+        let n = code.code.lines().count();
+        self.copy_text(code.code);
+        let s = if n == 1 { "" } else { "s" };
+        self.info(format!("Copied {n} line{s} of code"));
+    }
+
+    /// Runs `code`. Documents come from anywhere, so one that is not all on
+    /// screen has to be asked for twice.
+    fn run_code(&mut self, tab: TabId, code: &CodeBlock) {
+        let Some(script) = Script::of(code) else {
+            return;
+        };
+        let pane = self.ws.tabs().find(|(_, t)| t.id == tab).map(|(p, _)| p);
+        let height = pane
+            .and_then(|p| self.frame.pane(p))
+            .map_or(0, |p| p.body.h);
+        if let Some(p) = self.previews.get_mut(&tab) {
+            let asked = p.cache.as_ref().map(|(version, ..)| (*version, code.row));
+            if !p.shows(code, height as usize) && p.asked != asked {
+                p.asked = asked;
+                return self.warn("Part of this code is out of view — Run again to confirm");
+            }
+            p.asked = None;
+        }
+        self.run_script(&script);
     }
 
     /// Selected text of the active preview, lines joined with `\n`.

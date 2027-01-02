@@ -767,15 +767,10 @@ fn draw_preview(buf: &mut Buffer, app: &App, tab: clycody_layout::TabId, body: R
                 name.trim_start(),
                 bg.patch(theme::dim()),
             );
-            let at = crate::preview::copy_cells(body.w.saturating_sub(2)).start as u16;
-            put(
-                buf,
-                left + at,
-                y,
-                right,
-                crate::preview::COPY,
-                theme::tab_active(),
-            );
+            for (_, cells, label) in crate::preview::code_buttons(body.w.saturating_sub(2), code) {
+                let x = left + cells.start as u16;
+                put(buf, x, y, right, label, theme::tab_active());
+            }
         }
         let selected = p
             .sel
