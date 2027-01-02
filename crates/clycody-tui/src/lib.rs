@@ -51,6 +51,7 @@ pub mod tunnels;
 pub mod ui_loop;
 pub mod view;
 pub mod walk;
+pub mod watch;
 pub mod words;
 
 #[cfg(test)]

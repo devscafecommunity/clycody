@@ -1,8 +1,10 @@
 //! File explorer: a lazily-expanded tree flattened into visible rows.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use crate::walk::list_dir;
+use crate::watch::{Folders, Stamp};
 
 /// One visible row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +38,10 @@ pub struct Explorer {
     hide_ignored: bool,
     /// Selection and height last brought into view.
     followed: Option<(usize, usize)>,
+    /// Folders read, as they were then.
+    stamps: HashMap<PathBuf, Stamp>,
+    /// The open folders are not those last given to watch.
+    unwatched: bool,
 }
 
 impl Explorer {
@@ -49,15 +55,20 @@ impl Explorer {
         e
     }
 
-    /// Re-reads the tree, keeping expanded directories expanded.
+    /// Re-reads the tree. Open folders stay open, and the highlight and the
+    /// rows on screen stay where they were.
     pub fn refresh(&mut self) {
+        let path = |i: usize| self.rows.get(i).map(|n| n.path.clone());
+        let (selected, top) = (path(self.selected), path(self.scroll));
         let expanded: Vec<PathBuf> = self
             .rows
             .iter()
             .filter(|n| n.expanded)
             .map(|n| n.path.clone())
             .collect();
-        self.rows = self.children(&self.root, 0, false);
+        self.stamps.clear();
+        let root = self.root.clone();
+        self.rows = self.children(&root, 0, false);
         let mut i = 0;
         while i < self.rows.len() {
             if self.rows[i].is_dir && expanded.contains(&self.rows[i].path) {
@@ -65,7 +76,37 @@ impl Explorer {
             }
             i += 1;
         }
-        self.selected = self.selected.min(self.rows.len().saturating_sub(1));
+        let find = |path: Option<PathBuf>| {
+            let path = path?;
+            self.rows.iter().position(|n| n.path == path)
+        };
+        let (at, top) = (find(selected), find(top));
+        let at = at.unwrap_or(self.selected);
+        let at = at.min(self.rows.len().saturating_sub(1));
+        // The same row further down is no reason to bring it into view.
+        if let Some((row, _)) = self.followed.as_mut().filter(|f| f.0 == self.selected) {
+            *row = at;
+        }
+        self.selected = at;
+        // At the top, something new above the first row is to be seen.
+        if let Some(top) = top.filter(|_| self.scroll > 0) {
+            self.scroll = top;
+        }
+    }
+
+    /// The open folders, if they are others than the last time.
+    pub fn to_watch(&mut self) -> Option<Folders> {
+        if !std::mem::take(&mut self.unwatched) {
+            return None;
+        }
+        let open = self.rows.iter().filter(|n| n.expanded).map(|n| &n.path);
+        let stamp = |p: &PathBuf| Some((p.clone(), *self.stamps.get(p)?));
+        Some(
+            std::iter::once(&self.root)
+                .chain(open)
+                .filter_map(stamp)
+                .collect(),
+        )
     }
 
     /// Shows or hides what Git ignores.
@@ -76,7 +117,9 @@ impl Explorer {
         }
     }
 
-    fn children(&self, dir: &Path, depth: usize, ignored: bool) -> Vec<Node> {
+    fn children(&mut self, dir: &Path, depth: usize, ignored: bool) -> Vec<Node> {
+        self.stamps.insert(dir.to_path_buf(), Stamp::of(dir));
+        self.unwatched = true;
         let entries = list_dir(dir, self.hide_ignored).into_iter();
         let node = |e: crate::walk::Entry| Node {
             path: e.path,
@@ -105,7 +148,8 @@ impl Explorer {
         if !n.is_dir || n.expanded {
             return;
         }
-        let kids = self.children(&n.path, n.depth + 1, n.ignored);
+        let (path, depth, ignored) = (n.path.clone(), n.depth + 1, n.ignored);
+        let kids = self.children(&path, depth, ignored);
         self.rows[row].expanded = true;
         self.rows.splice(row + 1..row + 1, kids);
     }
@@ -123,6 +167,7 @@ impl Explorer {
             .map_or(self.rows.len(), |p| row + 1 + p);
         self.rows.drain(row + 1..end);
         self.rows[row].expanded = false;
+        self.unwatched = true;
         if self.selected > row && self.selected < end {
             self.selected = row;
         } else if self.selected >= end {
@@ -281,6 +326,52 @@ mod tests {
         assert_eq!(e.rows[e.selected].name, "deep.rs");
         e.reveal(Path::new("/elsewhere"));
         e.reveal(&d.join("missing/x"));
+    }
+
+    #[test]
+    fn refresh_keeps_the_place() {
+        let d = fixture("place");
+        let mut e = Explorer::new(&d);
+        e.expand(0);
+        e.selected = e.rows.iter().position(|n| n.name == "b.txt").unwrap();
+        e.follow(3);
+        // Scrolled away from the highlight: it stays so.
+        e.scroll = 1;
+        e.follow(3);
+        let top = e.rows[1].name.clone();
+        fs::write(d.join("a.txt"), "").unwrap();
+        fs::create_dir(d.join("aaa")).unwrap();
+        e.refresh();
+        e.follow(3);
+        assert_eq!(e.rows[e.selected].name, "b.txt");
+        assert_eq!(e.rows[e.scroll].name, top);
+        // At the top, a new first row is seen.
+        e.scroll = 0;
+        fs::create_dir(d.join("aa")).unwrap();
+        e.refresh();
+        assert_eq!((e.scroll, e.rows[0].name.as_str()), (0, "aa"));
+    }
+
+    #[test]
+    fn open_folders_are_watched() {
+        let d = fixture("watch");
+        let mut e = Explorer::new(&d);
+        let stale = |f: &Folders| f.iter().filter(|(p, s)| Stamp::of(p) != *s).count();
+        let first = e.to_watch().unwrap();
+        assert_eq!((first.len(), stale(&first)), (1, 0), "the root");
+        assert!(e.to_watch().is_none(), "nothing new");
+        e.expand(0);
+        let open = e.to_watch().unwrap();
+        assert_eq!(open[1].0, d.join("src"));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(d.join("src/by-command.rs"), "").unwrap();
+        assert_eq!(stale(&open), 1);
+        fs::write(d.join(".gitignore"), "target/\nsrc/\n").unwrap();
+        assert_eq!(stale(&open), 2, "what is dimmed changes too");
+        e.refresh();
+        assert_eq!(stale(&e.to_watch().unwrap()), 0);
+        e.collapse(0);
+        assert_eq!(e.to_watch().unwrap().len(), 1);
     }
 
     #[test]
