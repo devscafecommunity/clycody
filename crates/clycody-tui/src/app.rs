@@ -118,7 +118,12 @@ pub struct IndexRequest {
     pub id: u64,
     /// Leave out what Git ignores.
     pub hide_ignored: bool,
+    /// There is a list already, maybe out of date.
+    pub again: bool,
 }
+
+/// Opening the palette looks for files again, but not sooner than this.
+const INDEX_AGAIN: Duration = Duration::from_secs(2);
 
 /// Transient status-bar message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,6 +238,8 @@ pub struct App {
     /// Index for the UI loop to start.
     pub index_out: Option<IndexRequest>,
     index_id: u64,
+    /// When the files were last looked for again.
+    indexed: Option<Instant>,
     /// The index has been delivered.
     pub files_ready: bool,
     /// Internal clipboard.
@@ -361,6 +368,7 @@ impl App {
             bulk_files: Vec::new(),
             index_out: Some(IndexRequest::default()),
             index_id: 0,
+            indexed: None,
             files_ready: false,
             clipboard: String::new(),
             status: None,
@@ -682,6 +690,15 @@ impl App {
         }
     }
 
+    fn ask_index(&mut self, hide_ignored: bool, again: bool) {
+        self.index_id += 1;
+        self.index_out = Some(IndexRequest {
+            id: self.index_id,
+            hide_ignored,
+            again,
+        });
+    }
+
     fn apply_settings(&mut self, new: Config) {
         // Only a changed setting moves a dock: the user may have resized it.
         if new.layout.left_dock_width != self.settings.layout.left_dock_width {
@@ -693,11 +710,7 @@ impl App {
         let hide_ignored = new.files.hide_ignored;
         if hide_ignored != self.settings.files.hide_ignored {
             self.explorer.set_hide_ignored(hide_ignored);
-            self.index_id += 1;
-            self.index_out = Some(IndexRequest {
-                id: self.index_id,
-                hide_ignored,
-            });
+            self.ask_index(hide_ignored, false);
         }
         self.keymap = new.keymap.clone();
         self.cfg = EditorConfig::from(&new.editor);
@@ -1613,6 +1626,12 @@ impl App {
             bar: Rect::default(),
             quick: None,
         });
+        // Other programs make files too: look again, showing those known.
+        let recent = self.indexed.is_some_and(|t| t.elapsed() < INDEX_AGAIN);
+        if self.files_ready && !recent {
+            self.indexed = Some(Instant::now());
+            self.ask_index(self.settings.files.hide_ignored, true);
+        }
         self.refresh_palette();
     }
 

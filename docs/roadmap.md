@@ -60,6 +60,7 @@ Also planned for Phase 2:
 - [x] Auto save (`files.auto_save`): half a second after the last key, never over a file changed from outside (`clycody-tui/src/autosave.rs`)
 - [x] SQL editor in the Databases tab, and colours for `.sql` files (`clycody-tui/src/db_ui.rs`)
 - [x] Tab strips that do not fit scroll with arrows and the wheel (`clycody-layout/src/frame.rs`)
+- [x] Files made or removed by other programs appear in the explorer and in `Ctrl+P` (`clycody-tui/src/watch.rs`)
 - [ ] Open and edit the files of a server
 - [x] Magic key (`Ctrl+T`): move the active tab with the arrows, previewing where it lands; close, full screen, swap, resize (`clycody-tui/src/magic.rs`)
 - [x] Move tabs between groups (drag and drop, `Ctrl+Alt+Arrows`), reorder tabs, resize splits and docks from the keyboard (`Alt+Shift+Arrows`) (`clycody-tui/src/arrange.rs`)
@@ -109,7 +110,7 @@ Design in [protocol-agent.md](protocol-agent.md) and [cli-lifecycle.md](cli-life
 | LSP servers | `[lsp.*]` and `[lint.*]` changes need a restart | restart the affected server and re-open its documents |
 | Multiple views of one doc | other views' cursors shift with each edit, but their scroll does not | map scroll anchors through edits |
 | Workspace search | also reads dependencies and build output (last), which takes a while in big projects; `files.hide_ignored` or `!vendor` in *Files* skips them | do not walk folders left out |
-| Explorer | no file watching: files changed by other programs show after the next file operation; language servers are not told about renames (`workspace/willRenameFiles`), so imports are not updated | a debounced watcher; the LSP request |
+| Explorer | files made by other programs show within about half a second in open folders, and in `Ctrl+P` when it opens; language servers are not told about renames (`workspace/willRenameFiles`), so imports are not updated | the LSP request |
 | Column math | goal column is counted in chars, not display cells (drifts on up/down across tabs and wide chars) | track the goal in display columns |
 | `Ctrl+Shift+…` chords | need the kitty keyboard protocol | keep non-shift fallbacks (F1, palette) for every action |
 | Async | the event loop uses threads + crossbeam; tokio only lives inside `LspManager` | fine for now; revisit when agents need streaming |

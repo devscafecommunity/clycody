@@ -240,3 +240,22 @@ fn files_ignored_by_git_are_shown_unless_hidden() {
     assert!(index(&mut a).hide_ignored);
     assert!(a.bulk_files.is_empty() && a.files.contains(&"main.php".into()));
 }
+
+#[test]
+fn the_palette_looks_for_new_files() {
+    let (mut a, d) = app("palette-again");
+    a.index_out = None;
+    a.set_files(vec!["old.txt".into()]);
+    fs::write(d.join("by-command.txt"), "").unwrap();
+    key(&mut a, "ctrl+p");
+    let req = a.index_out.take().expect("looks again");
+    assert!(req.again);
+    assert!(a.files.contains(&"old.txt".to_string()), "until it is done");
+    let index = crate::walk::index_files(&d, 99, req.hide_ignored, |_| {});
+    a.index_done(req.id, index);
+    let items = &a.palette.as_ref().unwrap().items;
+    assert!(items.iter().any(|i| i.label == "by-command.txt"));
+    key(&mut a, "esc");
+    key(&mut a, "ctrl+p");
+    assert!(a.index_out.is_none(), "not every time");
+}

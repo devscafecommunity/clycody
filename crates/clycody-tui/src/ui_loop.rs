@@ -24,6 +24,7 @@ use crate::search::{self, SearchBatch, SearchRequest};
 use crate::terminal::TerminalGuard;
 use crate::view;
 use crate::walk::{FileIndex, index_files};
+use crate::watch::{self, Folders};
 
 /// Events delivered to the UI thread.
 #[derive(Debug)]
@@ -42,6 +43,8 @@ pub enum AppEvent {
     Docker(DockerEvent),
     /// A formatter finished.
     Format(FormatJob, Result<String, FormatError>),
+    /// Another program changed a folder open in the explorer.
+    FoldersChanged,
     /// The config files changed.
     ConfigReloaded(Box<Loaded>),
     /// Answer from git.
@@ -95,11 +98,17 @@ fn spawn_indexer(tx: Sender<AppEvent>, root: std::path::PathBuf, req: IndexReque
             let send = |index| {
                 let _ = tx.send(AppEvent::FileIndex(req.id, index));
             };
+            let partial = |index| {
+                // The list there is now is better than half of the new one.
+                if !req.again {
+                    send(index);
+                }
+            };
             send(index_files(
                 &root,
                 MAX_INDEXED_FILES,
                 req.hide_ignored,
-                send,
+                partial,
             ));
         });
 }
@@ -148,6 +157,17 @@ fn spawn_git(tx: Sender<AppEvent>, root: std::path::PathBuf) -> Sender<clycody_g
     requests
 }
 
+/// Watches the folders it is sent. The thread ends with the sender.
+fn spawn_folder_watcher(tx: Sender<AppEvent>) -> Sender<Folders> {
+    let (folders, queue) = crossbeam_channel::unbounded();
+    let _ = thread::Builder::new()
+        .name("clycody-folders".into())
+        .spawn(move || {
+            watch::run(&queue, || drop(tx.send(AppEvent::FoldersChanged)));
+        });
+    folders
+}
+
 fn spawn_config_watcher(tx: Sender<AppEvent>, mut watcher: Watcher, stop: Arc<AtomicBool>) {
     let _ = thread::Builder::new()
         .name("clycody-config".into())
@@ -185,6 +205,7 @@ fn apply(app: &mut App, ev: AppEvent, pending_drag: &mut Option<InputEvent>) {
             }
             app.handle_lsp(ev);
         }
+        AppEvent::FoldersChanged => app.explorer.refresh(),
         AppEvent::ConfigReloaded(loaded) => app.reload_config(*loaded),
         AppEvent::Git(ev) => app.git_event(ev),
         AppEvent::Db(ev) => app.db_event(ev),
@@ -251,6 +272,7 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
     let mut databases = Pool::default();
     let latest_search = Arc::new(AtomicU64::new(0));
     let git = spawn_git(tx.clone(), app.root.clone());
+    let folders = spawn_folder_watcher(tx.clone());
 
     let mut dirty = true;
     let mut last_render = Instant::now() - FRAME_BUDGET;
@@ -270,6 +292,9 @@ pub fn run(mut app: App, watcher: Watcher) -> io::Result<()> {
         app.git_tick(Instant::now());
         for req in app.git_out.drain(..) {
             let _ = git.send(req);
+        }
+        if let Some(open) = app.explorer.to_watch() {
+            let _ = folders.send(open);
         }
         if let Some(req) = app.index_out.take() {
             spawn_indexer(tx.clone(), app.root.clone(), req);
